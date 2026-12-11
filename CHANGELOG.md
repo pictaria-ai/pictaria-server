@@ -5,6 +5,36 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+## 1.2.5 - 2026-12-10
+
+This patch updates the container's Node.js runtime to pick up the
+December 2026 security release. Pictaria Server's own code is unchanged
+from v1.2.4.
+
+### Security
+
+- **Node.js 22.24.0:** The container moves from 22.23.5 to
+  [22.24.0](https://nodejs.org/en/blog/release/v22.24.0), part of the
+  [December 2026 Node.js security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases).
+  It stays on Node 22 and Alpine 3.24, pinned to the official multi-platform
+  image index digest. CI and publication checks use the same exact Node
+  version through `.node-version`.
+- **Bare-Node installations** should run Node.js 22.24.0 or a later 22.x
+  release. Node 22 reaches end-of-life on April 30, 2027; Node 23 and 25 are
+  already end-of-life and receive no security fixes.
+
+### Upgrade notes
+
+- No new setting, data-folder change, or persisted-state migration from
+  v1.2.4: persistent-state contract 15, Enrich schema 12, and settings
+  version 7 are unchanged. Earlier releases still perform the v1.2 migrations
+  when upgrading directly to v1.2.5.
+- The `engines` range, the Pictaria Frame protocol, and the Immich
+  compatibility floor are unchanged. No Immich or Pictaria Frame upgrade is
+  required.
+- After updating, restart the container and confirm it stays healthy. See
+  [Upgrading](docs/UPGRADING.md#upgrading-to-v125).
+
 ## 1.2.4 - 2026-11-24
 
 This patch makes missing Immich API-key permissions visible on the home page

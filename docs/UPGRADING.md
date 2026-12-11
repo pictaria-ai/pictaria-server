@@ -31,7 +31,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.2.4 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -52,7 +52,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.2.4` uses image tag `1.2.4`). Next, make a
+source release you selected (`v1.2.5` uses image tag `1.2.5`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -79,7 +79,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.4 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose up -d --build
@@ -99,10 +99,9 @@ Both paths recreate the container. Your data survives because it lives on the
 
 ## Upgrade — bare Node
 
-Run **Node 22.23.5 or a later 22.x release**, the Node 22 line the container
+Run **Node 22.24.0 or a later 22.x release**, the Node 22 line the container
 uses. It includes the
-[October](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases)
-and [November 2026](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases)
+[December 2026](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
 Node.js security fixes. Node 22 reaches end-of-life on April 30, 2027; Node 23
 and 25 are already end-of-life and receive no security fixes. The package's
 broader `engines` range describes API compatibility only, including those
@@ -114,7 +113,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.4 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -275,6 +274,33 @@ pre-flight checklist — see
 
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
+
+## Upgrading to v1.2.5
+
+v1.2.5 moves the container image from Node.js 22.23.5 to
+[22.24.0](https://nodejs.org/en/blog/release/v22.24.0), which includes the
+[December 2026 Node.js security fixes](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases).
+Pictaria Server's own code is unchanged from v1.2.4. No new setting or
+data-folder change is needed, and no Immich or Pictaria Frame upgrade is
+required.
+
+From **v1.2.4**, this is a runtime-only update: **persistent-state contract 15,
+Enrich schema 12, and settings version 7 remain unchanged**. Create a complete
+backup, then install the matching v1.2.5 container image. For a bare-Node
+installation, switch to the v1.2.5 tag and update Node to 22.24.0 or a later
+22.x release; see [Upgrade — bare Node](#upgrade--bare-node). If needed, stop
+the server and return to v1.2.4 without restoring data, provided no other
+migration occurred; that image runs Node 22.23.5, without these fixes.
+
+v1.2.0 through v1.2.3 installations share the same contracts and can also
+update directly; they gain the fixes described in the notes below. Older
+v1.0.x and v1.1.0 installations can upgrade directly to v1.2.5. They still
+perform the [v1.2 data migrations](#upgrading-to-v120) described below;
+rollback to those older versions requires the complete pre-migration snapshot.
+
+After updating, confirm Settings → Server shows v1.2.5, then restart the
+container and confirm it stays healthy. With Docker Compose,
+`docker compose exec pictaria node --version` prints `v22.24.0`.
 
 ## Upgrading to v1.2.4
 
