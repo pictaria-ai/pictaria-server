@@ -1,4 +1,6 @@
 import { extractImageAssets } from '../immich.mjs';
+import { localDayInstantWindow, pickCaptureTime } from '../insights/dates.mjs';
+import { parseProgressingPage } from '../pagination.mjs';
 import {
   FRAME_ELIGIBLE_TAG,
   getRequiredFrameEligibleTagId,
@@ -6,6 +8,7 @@ import {
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
+const MAX_SEARCH_PAGES = 10;
 const MONTH_NAMES = new Map([
   ['january', 1],
   ['jan', 1],
@@ -71,6 +74,7 @@ export async function searchShowPhotos({ frameEligibleOnly = true, immich, limit
 
   const tagIds = frameEligibleOnly ? [await getRequiredFrameEligibleTagId(immich, createFrameEligibleTagMissingError)] : undefined;
   const person = parsed.personName ? await resolveSinglePerson(immich, parsed.personName) : null;
+  const dates = parsed.dateRange && localSearchDates(parsed.dateRange);
   const baseSearch = {
     isArchived: false,
     size: limit,
@@ -79,10 +83,10 @@ export async function searchShowPhotos({ frameEligibleOnly = true, immich, limit
     withExif: true,
     ...(tagIds ? { tagIds } : {}),
     ...(person ? { personIds: [person.id] } : {}),
-    ...(parsed.dateRange ?? {}),
+    ...dates?.wide,
   };
 
-  const assets = await searchAssets(immich, baseSearch, parsed.place, limit);
+  const assets = await searchAssets(immich, baseSearch, parsed.place, dates);
 
   return {
     query,
@@ -137,41 +141,116 @@ export function parseShowSearchQuery(query) {
   };
 }
 
-async function searchAssets(immich, baseSearch, place, limit) {
-  if (place) {
-    const metadataAssets = extractImageAssets(await immich.searchMetadata({
-      ...baseSearch,
-      city: place,
-      page: 1,
-      size: Math.min(Math.max(limit * 2, limit), MAX_LIMIT),
-    }));
-    const metadataPlaceMatches = filterAssetsByPlace(metadataAssets, place);
+// The public criteria end at the next month/year (exclusive). The shared
+// helper takes the first and last local days, both inclusive.
+function localSearchDates({ takenAfter, takenBefore }) {
+  const from = takenAfter.slice(0, 10);
+  const end = new Date(Date.parse(takenBefore) - 1).toISOString();
+  const to = end.slice(0, 10);
+  const { wide, core } = localDayInstantWindow(from, to);
+  // If a burst after midnight fills the page budget, first drop just the
+  // added hours at the end, keeping the early hours at the start.
+  // Then try the part of the period shared by every time zone.
+  return { from, to, wide, retries: [{ ...wide, takenBefore: end }, core] };
+}
 
-    if (metadataPlaceMatches.length > 0) {
-      return shuffleAssets(metadataPlaceMatches).slice(0, limit);
-    }
+function keepLocalDates(assets, dates) {
+  if (!dates) return assets;
+  return assets.filter((asset) => {
+    const day = pickCaptureTime(asset)?.slice(0, 10);
+    return day && day >= dates.from && day <= dates.to;
+  });
+}
 
-    try {
-      const smartAssets = extractImageAssets(await immich.searchSmart({
-        ...baseSearch,
-        page: 1,
-        query: place,
-        size: Math.min(Math.max(limit * 2, limit), MAX_LIMIT),
-      }));
-
-      const smartPlaceMatches = filterAssetsByPlace(smartAssets, place);
-
-      if (smartPlaceMatches.length > 0) {
-        return shuffleAssets(smartPlaceMatches).slice(0, limit);
-      }
-    } catch (error) {
-      console.warn('[Pictaria] Immich smart search failed; falling back to metadata city search.', summarizeError(error));
-    }
-
-    return [];
+async function searchAssets(immich, baseSearch, place, dates) {
+  const limit = baseSearch.size;
+  if (!place) {
+    const assets = await randomAssets(immich, baseSearch, dates);
+    return shuffleAssets(assets).slice(0, limit);
   }
 
-  return shuffleAssets(extractImageAssets(await immich.searchRandom(baseSearch))).slice(0, limit);
+  const size = Math.min(limit * 2, MAX_LIMIT);
+  const matches = new Map();
+  async function searchPlace(search) {
+    const addMatches = (assets) => {
+      for (const asset of filterAssetsByPlace(assets, place)) matches.set(asset.id, asset);
+    };
+    let page = 1;
+    for (let i = 0; i < MAX_SEARCH_PAGES; i += 1) {
+      const response = await search({ ...baseSearch, size, page });
+      const assets = extractImageAssets(response);
+      const local = keepLocalDates(assets, dates);
+      addMatches(local);
+      // Leave a place-only miss alone. Fetch more only if the date
+      // filter removed candidates from the original ranked page.
+      if (matches.size >= limit || (page === 1 && local.length === assets.length)) return;
+      page = nextSearchPage(response, page);
+      if (page === null) return;
+    }
+    for (const range of dates.retries) {
+      const response = await search({ ...baseSearch, ...range, size, page: 1 });
+      addMatches(keepLocalDates(extractImageAssets(response), dates));
+      if (matches.size >= limit) return;
+    }
+  }
+
+  await searchPlace((body) => immich.searchMetadata({ ...body, city: place }));
+  if (!matches.size) {
+    try {
+      await searchPlace((body) => immich.searchSmart({ ...body, query: place }));
+    } catch (error) {
+      console.warn('[Pictaria] Immich smart search failed.', summarizeError(error));
+    }
+  }
+
+  // Keep the same ranked pool size even when it spans more than one page.
+  return shuffleAssets([...matches.values()].slice(0, size)).slice(0, limit);
+}
+
+function nextSearchPage(response, page) {
+  return parseProgressingPage(response?.assets?.nextPage ?? response?.nextPage, page, {
+    label: 'Immich photo search',
+  });
+}
+
+async function randomAssets(immich, baseSearch, dates) {
+  if (!dates) return extractImageAssets(await immich.searchRandom(baseSearch));
+
+  const limit = baseSearch.size;
+  const matches = new Map();
+  const addMatches = (pool, assets) => {
+    for (const asset of keepLocalDates(assets, dates)) pool.set(asset.id, asset);
+  };
+
+  // Random search has no cursor. Give the whole month or year a chance on
+  // both draws. A short draw already contains every available photo.
+  for (const size of [Math.min(limit * 2, MAX_LIMIT), MAX_LIMIT]) {
+    const assets = extractImageAssets(await immich.searchRandom({ ...baseSearch, size }));
+    addMatches(matches, assets);
+    if (matches.size >= limit || assets.length < size) return [...matches.values()];
+  }
+
+  // Repeated draws can miss the same photos. Collect the full pool when
+  // possible so the final shuffle doesn't favor the newest metadata page.
+  const scanned = new Map(matches);
+  let page = 1;
+  for (let i = 0; i < MAX_SEARCH_PAGES; i += 1) {
+    const response = await immich.searchMetadata({ ...baseSearch, size: MAX_LIMIT, page });
+    addMatches(scanned, extractImageAssets(response));
+    page = nextSearchPage(response, page);
+    if (page === null) return [...scanned.values()];
+  }
+
+  // A partial scan favors recent photos. Prefer fresh samples and use
+  // those pages only to fill slots still missing after both retries.
+  for (const range of dates.retries) {
+    const assets = await immich.searchRandom({ ...baseSearch, ...range, size: MAX_LIMIT });
+    addMatches(matches, extractImageAssets(assets));
+    if (matches.size >= limit) return [...matches.values()];
+  }
+  for (const id of matches.keys()) scanned.delete(id);
+  const extra = shuffleAssets([...scanned.values()]).slice(0, limit - matches.size);
+  return [...matches.values(), ...extra];
 }
 
 function filterAssetsByPlace(assets, place) {

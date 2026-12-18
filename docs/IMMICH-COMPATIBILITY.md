@@ -96,20 +96,28 @@ selection. A photo skipped by the reorder is not recovered on those versions.
 
 ## Capture dates
 
-Insights and the voice answers count a photo's day in the local time where it
-was taken. They rely on three fields that Immich returns for every asset,
-including in `search/metadata` results. These were source-checked in Immich
-2.7.5 and 3.1.0 on December 18, 2026:
+Insights, voice answers and voice photo searches use the local date where a
+photo was taken. Immich returns the following fields in `search/metadata`,
+`search/smart` and `search/random` results. These were source-checked in Immich
+2.7.5 and 3.1.0 on December 18, 2026.
 
 - `localDateTime`: the wall-clock time where the photo was taken, written as if
   it were UTC. It is required in Immich's asset response.
-- `exifInfo.dateTimeOriginal` and `fileCreatedAt`: the real instant.
+- If that value is missing or invalid, Pictaria tries `exifInfo.dateTimeOriginal`
+  and then `fileCreatedAt`. Both give the real instant.
 
 Immich's `takenAfter` and `takenBefore` search filters compare `fileCreatedAt`,
-the instant. Insights widens each local-day window by 14 hours on both sides and
-keeps only the photos whose `localDateTime` falls inside it; see
-[How time is counted](INSIGHTS.md#how-time-is-counted). Immich search links
-opened from Insights pass the instant filter to Immich unchanged.
+the instant. Insights and voice search widen each date range by 14 hours on
+both sides and keep only the photos whose own day falls inside the requested
+range. See [How time is counted](INSIGHTS.md#how-time-is-counted). Immich
+search links opened from Insights pass the instant filter to Immich unchanged.
+
+For example, "show me photos from December 2026" and "show me photos from
+2026" can both show a photo taken at 19:30 on December 31 in California.
+January 2027 and 2027 searches exclude it. Photos without a time zone keep
+their dates. When filtering leaves too few photos, voice search can read
+more pages for a place or sample again for a random selection. It counts
+each photo once and limits the number of requests to Immich.
 
 ## Other compatibility caveat
 
