@@ -256,6 +256,29 @@ for (const method of ['searchMetadata', 'searchSmart']) {
   });
 }
 
+test('smart search stops at the first 40 local photos even when only one matches the place', async () => {
+  const smart = burst(500, true).map((asset, index) =>
+    index % 40 === 0 ? { ...asset, state: 'California' } : asset);
+  smart.splice(3, 0, ...burst(1, false));
+  const immich = fixtureImmich([], { smart });
+  const result = await searchShowPhotos({ immich, query: 'show me photos in California from December 2026' });
+
+  assert.deepEqual(immich.calls.map(([method]) => method), ['searchMetadata', 'searchSmart', 'searchSmart']);
+  assert.deepEqual(result.assets.map(({ id }) => id), ['in-0']);
+});
+
+test('city search refills all 40 local candidates before shuffling for 20 photos', async (t) => {
+  const immich = fixtureImmich([...burst(19, false), ...burst(200, true)]);
+  // Move the last candidate to the front and leave the rest in order.
+  const random = t.mock.method(Math, 'random', () => 0.9999);
+  random.mock.mockImplementationOnce(() => 0);
+  const result = await searchShowPhotos({ immich, query: 'show me photos in Paris from December 2026' });
+
+  assertDecemberCount(result, 20);
+  assert.equal(result.assets[0].id, 'in-39');
+  assert.deepEqual(immich.calls.map(([, body]) => body.page), [1, 2]);
+});
+
 test('a second full-window random draw fills the request without counting repeated IDs twice', async () => {
   const immich = fixtureImmich([...burst(35, false), ...burst(40, true)], {
     draw: (rows, call) => call === 1 ? rows : rows.reverse(),
@@ -298,6 +321,18 @@ test('a burst east of UTC cannot cause unlimited page reads or hide the middle o
     assertDecemberCount(response, 20);
     assert.equal(immich.calls.length, place ? 12 : 14);
     assert.equal(immich.calls.at(-1)[1].takenBefore, '2026-12-31T09:59:59.999Z');
+  }
+});
+
+test('a year search stops at the request cap even if neither place search finds a local match', async () => {
+  const outside = burst(401, false).map((asset) => ({ ...asset, fileCreatedAt: '2026-12-31T23:00:00Z' }));
+  const immich = fixtureImmich(outside, { smart: outside });
+  const result = await searchShowPhotos({ immich, query: 'show me photos in Paris from 2026' });
+  assert.deepEqual(result.assets, []);
+  for (const method of ['searchMetadata', 'searchSmart']) {
+    const searches = immich.calls.filter(([name]) => name === method);
+    assert.equal(searches.length, 12);
+    assert.equal(searches.at(-1)[1].takenAfter, '2026-01-01T14:00:00.000Z');
   }
 });
 
