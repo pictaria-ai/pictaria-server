@@ -745,6 +745,237 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     );
   });
 
+  await t.test('Insights reads capture years as written, never through the browser time zone', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    // Capture times are local wall-clock times written as UTC. West of UTC,
+    // new Date(...).getFullYear() would move a New Year's morning photo into
+    // the previous year and stretch the span by one.
+    await page.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+    try {
+      const span = await page.evaluate(`(() => {
+        render({
+          ...state.snapshot,
+          totals: {
+            ...state.snapshot.totals,
+            firstTakenAt: '2019-01-01T00:30:00.000Z',
+            lastTakenAt: '2024-12-31T23:30:00.000Z',
+          },
+        });
+        const tile = [...document.querySelectorAll('#heroTiles .tile')]
+          .find((node) => node.querySelector('.lbl')?.textContent === 'Collection span');
+        return tile?.querySelector('.num')?.textContent;
+      })()`);
+      assert.equal(span, '6 years');
+    } finally {
+      await page.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    }
+  });
+
+  await t.test('Insights follows the local-day rebuild into an open tab and retires the old views', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+      const base = state.snapshot;
+      // Snapshots published before local days: no dayBasis.
+      const legacy = { ...base, trips: base.trips ?? [], generatedAt: '2026-12-01T00:00:00.000Z' };
+      delete legacy.dayBasis;
+      const rebuilt = { ...legacy, generatedAt: '2026-12-02T00:00:00.000Z', dayBasis: 'local' };
+      const legacyAgain = { ...legacy, generatedAt: '2026-12-03T00:00:00.000Z' };
+      const quickRebuild = { ...legacy, generatedAt: '2026-12-04T00:00:00.000Z', dayBasis: 'local' };
+      let live = legacy;
+      let running = false;
+      let ribbonFails = false;
+      const weekRequests = [];
+      const lensRequests = [];
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        const status = { running, phase: running ? 'assets' : 'done', progress: {}, lastGeneratedAt: live.generatedAt };
+        if (url.pathname === '/api/insights') {
+          return json({ snapshot: live, status, immichUrl: null, favoritesTag: null, locationGroups: [] });
+        }
+        if (url.pathname === '/api/insights/status') return json(status);
+        if (url.pathname === '/api/insights/timeline' && !url.searchParams.has('from')) {
+          weekRequests.push(live.generatedAt);
+          return json({ weeks: [{ week: live.dayBasis ? '2026-11-30' : '2026-11-23', count: 1 }] });
+        }
+        if (url.pathname === '/api/insights/timeline') {
+          if (ribbonFails) return json({ error: { code: 'x', message: 'x' } }, 500);
+          return json({ days: [{ day: '2026-11-25', count: 1, city: 'Sample', country: null }], places: null });
+        }
+        if (url.pathname === '/api/insights/lens') {
+          lensRequests.push(live.generatedAt);
+          return json({ years: [{ year: 2026, count: live.dayBasis ? 1 : 2 }] });
+        }
+        return realFetch(input, init);
+      };
+      try {
+        state.timeline = null;
+        state.lens = null;
+        await load();
+        await settle();
+        const watching = state.dayBasisWatch !== null;
+        const legacyWeek = state.timeline?.weeks?.[0]?.week;
+        const legacyRibbon = document.getElementById('tlRibbon').children.length > 0;
+        // A tag lens and an open year panel, both from the UTC snapshot.
+        await applyLens({ type: 'tag', id: 'sample-tag', label: 'Sample', slice: { title: 'Sample', filters: { tagIds: ['sample-tag'] } } });
+        state.activeYear = 2026;
+        document.getElementById('yearPanel').hidden = false;
+        const legacyLens = state.lens?.years.get(2026);
+
+        // The server's first staleness check starts the rebuild; the watch's
+        // next status check sees it and follows it like any refresh. The
+        // rebuilt snapshot's ribbon request fails.
+        running = true;
+        await poll();
+        const following = state.polling !== null;
+        running = false;
+        ribbonFails = true;
+        live = rebuilt;
+        await poll();
+        await settle();
+        const after = {
+          dayBasis: state.snapshot.dayBasis,
+          watching: state.dayBasisWatch !== null,
+          week: state.timeline?.weeks?.[0]?.week,
+          staleRibbon: document.getElementById('tlRibbon').children.length,
+          yearPanelOpen: state.activeYear !== null || !document.getElementById('yearPanel').hidden,
+          lens: state.lens?.years.get(2026),
+          lensLabel: document.getElementById('lensBtn').textContent,
+        };
+        ribbonFails = false;
+
+        // A rebuild that starts and finishes between two status checks, with
+        // a year panel open and no lens.
+        clearLens();
+        live = legacyAgain;
+        await load();
+        await settle();
+        state.activeYear = 2026;
+        document.getElementById('yearPanel').hidden = false;
+        live = quickRebuild;
+        await poll();
+        await settle();
+        const quick = {
+          generatedAt: state.snapshot.generatedAt,
+          yearPanelOpen: state.activeYear !== null || !document.getElementById('yearPanel').hidden,
+        };
+
+        // The watch gives up after a bounded number of checks.
+        state.snapshot = legacy;
+        state.dayBasisChecks = 0;
+        for (let i = 0; i < 18; i += 1) watchDayBasisRebuild();
+        const armedAtLimit = state.dayBasisWatch !== null;
+        watchDayBasisRebuild();
+        const armedPastLimit = state.dayBasisWatch !== null;
+        return {
+          watching, legacyWeek, legacyRibbon, legacyLens, following, after, quick,
+          weekRequests, lensRequests, armedAtLimit, armedPastLimit,
+        };
+      } finally {
+        clearTimeout(state.dayBasisWatch);
+        if (state.polling) clearInterval(state.polling);
+        state.polling = null;
+        window.fetch = realFetch;
+        clearLens();
+        closeYear();
+        await load();
+      }
+    })()`);
+    assert.deepEqual(result, {
+      watching: true,
+      legacyWeek: '2026-11-23',
+      legacyRibbon: true,
+      legacyLens: 2,
+      following: true,
+      after: {
+        dayBasis: 'local',
+        watching: false,
+        week: '2026-11-30',
+        staleRibbon: 0,
+        yearPanelOpen: false,
+        lens: 1,
+        lensLabel: 'Sample ▾',
+      },
+      quick: { generatedAt: '2026-12-04T00:00:00.000Z', yearPanelOpen: false },
+      weekRequests: [
+        '2026-12-01T00:00:00.000Z',
+        '2026-12-02T00:00:00.000Z',
+        '2026-12-03T00:00:00.000Z',
+        '2026-12-04T00:00:00.000Z',
+      ],
+      // The lens stays applied and is counted again for the new snapshot.
+      lensRequests: ['2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z'],
+      armedAtLimit: true,
+      armedPastLimit: false,
+    });
+  });
+
+  await t.test('Insights shows each grid photo once and hides the lightbox Next after an empty last page', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const json = (body) => Promise.resolve(new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname === '/api/insights/photos') {
+          const { page } = JSON.parse(init.body);
+          // The server skips pages with no photo of the slice's days, so its
+          // last page can arrive empty; on Immich before 3.1 an offset page
+          // can also repeat a photo already shown.
+          const photo = { id: 'only-photo', type: 'IMAGE', takenAt: '2026-12-31T19:30:00.000Z' };
+          if (page === 1) return json({ items: [photo], page: 1, nextPage: 2 });
+          if (page === 2) return json({ items: [photo], page: 2, nextPage: 3 });
+          return json({ items: [], page, nextPage: null });
+        }
+        if (url.pathname.startsWith('/api/review/')) return json({});
+        return realFetch(input, init);
+      };
+      try {
+        openSlice({ title: 'One day', count: 1, filters: { day: '2026-12-31' } });
+        for (let i = 0; i < 50 && state.browser?.items.length !== 1; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        openLightbox(0);
+        const before = document.getElementById('lbNext').style.visibility;
+        await stepLightbox(1);
+        const afterRepeat = document.getElementById('lbNext').style.visibility;
+        await stepLightbox(1);
+        return {
+          before,
+          afterRepeat,
+          after: document.getElementById('lbNext').style.visibility,
+          index: state.lightboxIndex,
+          nextPage: state.browser.nextPage,
+          tiles: document.querySelectorAll('#photoGrid .ph').length,
+        };
+      } finally {
+        window.fetch = realFetch;
+        closeLightbox();
+      }
+    })()`);
+    assert.deepEqual(result, { before: 'visible', afterRepeat: 'visible', after: 'hidden', index: 0, nextPage: null, tiles: 1 });
+  });
+
   await t.test('Insights keeps a first-poll refresh failure visible', async () => {
     await page.navigate(`${server.base}/insights.html`);
     await page.waitFor(
