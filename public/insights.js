@@ -301,12 +301,17 @@ async function loadGridPage() {
       body: JSON.stringify({ filters: browser.slice.filters, page: browser.nextPage, size: 100 }),
     });
     if (state.browser !== browser) return; // modal was closed or replaced mid-flight
+    // Offset pages can repeat a photo (equal capture times on Immich before
+    // 3.1, or a photo added mid-browse); show each photo once.
+    browser.seen ??= new Set(browser.items.map((item) => item.id));
+    const fresh = result.items.filter((item) => !browser.seen.has(item.id));
+    for (const item of fresh) browser.seen.add(item.id);
     const startIndex = browser.items.length;
-    browser.items.push(...result.items);
+    browser.items.push(...fresh);
     browser.nextPage = result.nextPage;
     const grid = el('photoGrid');
     const pageButtons = [];
-    result.items.forEach((item, offset) => {
+    fresh.forEach((item, offset) => {
       const index = startIndex + offset;
       const button = document.createElement('button');
       button.className = 'ph';
@@ -578,6 +583,7 @@ async function initTimeline(snapshot) {
       if (state.timeline !== tl) return; // a newer snapshot replaced this timeline
       tl.weeks = weeks;
     } catch (error) {
+      if (state.timeline !== tl) return;
       if (error.unauthorized) { showLogin(); return; }
       block.hidden = true;
       return;
@@ -2044,7 +2050,9 @@ async function applyLens(selection) {
     const params = new URLSearchParams({ type: selection.type });
     if (selection.id) params.set('id', selection.id);
     if (selection.name) params.set('name', selection.name);
+    const generation = state.snapshot?.generatedAt;
     const response = await api(`/api/insights/lens?${params}`);
+    if (state.snapshot?.generatedAt !== generation) return; // counted for a replaced snapshot
     state.lens = {
       ...selection,
       years: new Map(response.years.map((entry) => [entry.year, entry.count])),
@@ -2056,6 +2064,8 @@ async function applyLens(selection) {
     renderHistogram();
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }
+    // A lens being fetched again for a new snapshot has no counts left.
+    if (!state.lens && el('lensBtn').classList.contains('active')) clearLens();
     toast(`Could not apply lens: ${error.message}`);
   }
 }
@@ -2625,13 +2635,27 @@ function renderPeopleTruncationBanner(snapshot) {
     + `${omitted === 1 ? 'entry' : 'entries'} out. Every photo and all non-people statistics were still counted.`;
 }
 
-function render(snapshot) {
-  // A newly published snapshot (a refresh finished) replaces everything the
-  // timeline fetched for the previous one: weeks, days, places, selection.
-  if (state.snapshot && state.snapshot.generatedAt !== snapshot.generatedAt && state.timeline) {
+// A newly published snapshot (a refresh finished, or the server rebuilt one
+// that counted days in UTC) replaces every view fetched for the previous one:
+// the timeline's weeks, days, places and selection and its drawn ribbon, the
+// open year panel, and the lens counts. Returns the lens to fetch again.
+function retireSnapshotViews() {
+  if (state.timeline) {
     state.timeline = {};
     el('tlRange').hidden = true;
+    el('tlRibbon').replaceChildren();
+    el('tripsList').replaceChildren();
   }
+  if (state.activeYear !== null) closeYear();
+  if (!state.lens) return null;
+  const { years: _years, ...selection } = state.lens;
+  state.lens = null;
+  return selection;
+}
+
+function render(snapshot) {
+  const replaced = Boolean(state.snapshot) && state.snapshot.generatedAt !== snapshot.generatedAt;
+  const lensToRefetch = replaced ? retireSnapshotViews() : null;
   state.snapshot = snapshot;
   el('content').hidden = false;
   el('empty').hidden = true;
@@ -2656,6 +2680,7 @@ function render(snapshot) {
   );
 
   renderHistogram();
+  if (lensToRefetch) void applyLens(lensToRefetch);
   void initTimeline(snapshot);
   renderConstellation(snapshot.graph);
   renderRecords(snapshot.superlatives);
@@ -2775,7 +2800,11 @@ async function poll() {
       }
       return;
     }
-    const shouldReload = Boolean(state.polling) || state.refreshPending;
+    // A run can start and finish between two status checks; a generation
+    // other than the one on screen means one did.
+    const published = Boolean(status.lastGeneratedAt)
+      && status.lastGeneratedAt !== (state.snapshot?.generatedAt ?? null);
+    const shouldReload = Boolean(state.polling) || state.refreshPending || published;
     if (state.polling) {
       clearInterval(state.polling);
       state.polling = null;

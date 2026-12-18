@@ -89,7 +89,10 @@ partial matching, visibility coverage, and work limits.
 
 This workaround is confined to Smart Album metadata reads. It does not change
 ranked search, Enrich inventory discovery, Insights collection, or Pictaria
-Frame's own pagination; those consumers are tracked separately.
+Frame's own pagination; those consumers are tracked separately. Insights photo
+grids and Send to Enrich slices detect a photo repeated across pages: the grid
+shows it once, and slice resolution fails rather than resolve an incomplete
+selection. A photo skipped by the reorder is not recovered on those versions.
 
 ## Capture dates
 

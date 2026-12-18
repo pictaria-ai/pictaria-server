@@ -357,6 +357,12 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
   const ids = [];
   const assets = [];
   const coveredAssetIds = [];
+  // Offset pages can repeat a photo and skip its neighbour: Immich before
+  // 3.1 has no tiebreak for equal capture times, and a photo added mid-read
+  // shifts every later page. A local-day window is wider than the day, so
+  // even a small day can span pages. A repeat means a photo may have been
+  // missed, and a queued job must not retire as "fully covered" on that.
+  const seenIds = new Set();
   let cursor;
   let truncated = false;
   let scannedImages = 0;
@@ -389,6 +395,12 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
       items = keepLocalDays(items, localDays);
       const nextPage = result?.assets?.nextPage;
       next = parseProgressingPage(nextPage, page, { label: 'Immich slice resolution' });
+    }
+    for (const item of items) {
+      if (seenIds.has(item.id)) {
+        throw new UpstreamPaginationError('Immich slice resolution returned repeated asset entries; nothing was resolved. Try again.');
+      }
+      seenIds.add(item.id);
     }
     const images = items.filter((item) => item.type === 'IMAGE'); // enrichment analyzes images only
     scannedImages += images.length;

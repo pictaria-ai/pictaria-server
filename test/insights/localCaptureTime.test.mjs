@@ -40,6 +40,19 @@ function zonedPhoto(id, local, offsetHours, { city = null, country = null } = {}
   };
 }
 
+// A photo with no time zone at an exact instant (all three fields equal).
+function atInstant(id, instant) {
+  return {
+    id,
+    type: 'IMAGE',
+    isFavorite: false,
+    isArchived: false,
+    localDateTime: instant,
+    fileCreatedAt: instant,
+    exifInfo: { dateTimeOriginal: instant, city: null, country: null },
+  };
+}
+
 // 19:30 on New Year's Eve in California: instant 2027-01-01T03:30:00.000Z.
 const WEST_EVENING = zonedPhoto('west-evening', '2026-12-31T19:30:00.000', -8, { city: 'Los Angeles' });
 const WEST_LATER = zonedPhoto('west-later', '2026-12-31T21:00:00.000', -8, { city: 'Los Angeles' });
@@ -73,9 +86,12 @@ function fakeNanos(value) {
 // takenBefore compare with fileCreatedAt, the instant (server/src/utils/
 // database.ts at v2.7.5 and v3.1.0), inclusively, newest first.
 class InstantFilteringImmich {
-  constructor(assets, { gate = null } = {}) {
+  // `tieOrder(page, a, b)` orders photos with equal instants; Immich before
+  // 3.1 has no tiebreak, so each page request can order them differently.
+  constructor(assets, { gate = null, tieOrder = () => 0 } = {}) {
     this.assets = assets;
     this.gate = gate;
+    this.tieOrder = tieOrder;
     this.baseUrl = 'http://immich.test';
     this.apiKey = 'test-key';
     this.metadataCalls = [];
@@ -101,7 +117,7 @@ class InstantFilteringImmich {
     const all = this.#matching(body)
       .sort((a, b) => {
         const order = fakeNanos(b.fileCreatedAt) - fakeNanos(a.fileCreatedAt);
-        return order > 0n ? 1 : order < 0n ? -1 : 0;
+        return order > 0n ? 1 : order < 0n ? -1 : this.tieOrder(page, a, b);
       });
     const start = (page - 1) * size;
     const items = all.slice(start, start + size).map((asset) => {
@@ -381,6 +397,36 @@ test('Send to Enrich and multi-city slices keep only the local days', async () =
   assert.ok(immich.metadataCalls.every((call) => call.cities === undefined));
 });
 
+test('Send to Enrich refuses a read in which Immich repeated a photo, rather than retiring the job', async () => {
+  // Two photos at the same instant on June 15, one already enriched, and
+  // 999 photos early on June 16. The widened June 15 window puts the 999
+  // first and the tie across the 1,000-photo page boundary; Immich before
+  // 3.1 can order the tie differently on page 2 and return tie-a twice.
+  // Counted as read, tie-b would never be seen and the queued job would
+  // retire as fully covered.
+  const nextDay = Array.from({ length: 999 }, (_, index) => atInstant(
+    `next-day-${index}`,
+    new Date(Date.parse('2026-06-16T00:00:00.000Z') + index * 1000).toISOString(),
+  ));
+  const library = [atInstant('tie-a', '2026-06-15T12:00:00.000Z'), atInstant('tie-b', '2026-06-15T12:00:00.000Z'), ...nextDay];
+  const immich = new InstantFilteringImmich(library, {
+    tieOrder: (page, a, b) => (page === 1 ? 1 : -1) * a.id.localeCompare(b.id),
+  });
+  const filterNeedsWork = async (ids) => ({
+    needy: new Set(ids.filter((id) => id !== 'tie-a')),
+    successful: new Set(ids.filter((id) => id === 'tie-a')),
+    failureLimited: new Set(),
+  });
+  await assert.rejects(
+    resolveSliceAssetIds({ immich, rawFilters: { day: '2026-06-15' }, filterNeedsWork }),
+    /repeated asset entries/,
+  );
+  // With a stable order both are read, and tie-b is resolved.
+  const stable = await resolveSliceAssetIds({ immich: new InstantFilteringImmich(library), rawFilters: { day: '2026-06-15' }, filterNeedsWork });
+  assert.deepEqual(stable.assetIds, ['tie-b']);
+  assert.deepEqual(stable.coveredAssetIds, ['tie-a']);
+});
+
 test('slice filters keep calendar days as local days and normalize to themselves', () => {
   const day = normalizeSliceFilters({ day: '2026-12-31', personIds: ['p1'] });
   assert.deepEqual(day, { personIds: ['p1'], takenAfter: '2026-12-31', takenBefore: '2026-12-31' });
@@ -505,15 +551,6 @@ test('a local-day count has no gap and no overlap where its core meets its edges
   // inclusive bounds count the two on the seams in the core and in an edge;
   // the one half a millisecond before the core fits between a bound that
   // stops 1 ms short of the core and the core itself.
-  const atInstant = (id, instant) => ({
-    id,
-    type: 'IMAGE',
-    isFavorite: false,
-    isArchived: false,
-    localDateTime: instant,
-    fileCreatedAt: instant,
-    exifInfo: { dateTimeOriginal: instant, city: null, country: null },
-  });
   const library = [
     atInstant('before-core', '2026-01-01T13:59:59.999500Z'),
     atInstant('core-start', '2026-01-01T14:00:00.000Z'),

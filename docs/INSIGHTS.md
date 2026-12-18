@@ -79,7 +79,11 @@ trips.
   then keeps the photos whose own local day is inside the range. A grid
   therefore holds exactly the photos its card counted, each shown on the card's
   day. Tag-lens and favorites-tag year counts make one statistics call for the
-  core of each year and check the photos near New Year one by one.
+  core of each year and check the photos near New Year one by one. Because the
+  window is wider than the day, even a small day can span several Immich
+  pages. Immich before 3.1 can repeat a photo across pages when capture times
+  are equal: the grid shows it once, and Send to Enrich refuses the read
+  rather than queue, or retire as fully covered, a job built on it.
 - **Voice.** "When was this taken?" and the Interesting prompt use the same
   local date.
 - **Outside Insights.** Open in Immich links and Smart Album handoffs use
@@ -93,8 +97,9 @@ That check runs about 30 seconds after boot, once Immich is connected. The old
 snapshot stays visible until the rebuilt one is published; until then, a card
 near midnight can disagree with the grid it opens. An Insights page showing
 such a snapshot checks the refresh status every 10 seconds for up to three
-minutes, follows the rebuild, and reloads when it is published. Every page
-fetches the timeline again whenever a newly published snapshot arrives.
+minutes, follows the rebuild, and reloads when it is published. Whenever a page
+loads a newly published snapshot, it fetches the timeline and an applied lens
+again and closes an open year panel.
 
 ## Endpoints
 
