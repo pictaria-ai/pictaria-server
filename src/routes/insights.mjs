@@ -2,7 +2,12 @@ import { readJsonBody, sendError, sendImage, sendJson } from '../http.mjs';
 import { SettingsError } from '../settings.mjs';
 import { MAX_INSIGHTS_TAG_ID_LENGTH } from '../insights/repository.mjs';
 import { createTraversalBudget, parseProgressingPage, UpstreamPaginationError } from '../pagination.mjs';
-import { isValidCalendarDay } from '../insights/dates.mjs';
+import {
+  instantNanos,
+  isValidCalendarDay,
+  localDayInstantWindow,
+  pickCaptureTime,
+} from '../insights/dates.mjs';
 
 const PHOTOS_MAX_PAGE_SIZE = 200;
 const SLICE_MAX_PAGES = 1_000;
@@ -143,7 +148,7 @@ export function createInsightsRoutes({ collector, repo, immich, config, settings
       const body = await readJsonBody(request);
       const filters = normalizeSliceFilters(body?.filters);
       if (!filters) {
-        sendError(response, 400, 'invalid_slice', 'At least one slice filter is required.');
+        sendError(response, 400, 'invalid_slice', 'At least one valid slice filter is required.');
         return true;
       }
       const size = clampInt(body?.size, 1, PHOTOS_MAX_PAGE_SIZE, 100);
@@ -155,19 +160,7 @@ export function createInsightsRoutes({ collector, repo, immich, config, settings
         return true;
       }
       const page = clampInt(body?.page, 1, 10_000, 1);
-      const result = await immich.searchMetadata({
-        ...filters,
-        order: 'desc',
-        page,
-        size,
-        withExif: false,
-      });
-      const nextPage = result?.assets?.nextPage;
-      sendJson(response, 200, {
-        items: mapPhotoItems(result),
-        page,
-        nextPage: nextPage === null || nextPage === undefined ? null : Number(nextPage),
-      });
+      sendJson(response, 200, await searchSlicePage({ immich, filters, page, size }));
       return true;
     }
 
@@ -330,7 +323,9 @@ function mapPhotoItems(result) {
   return items.map((asset) => ({
     id: asset.id,
     type: asset.type ?? 'IMAGE',
-    takenAt: asset.localDateTime ?? asset.fileCreatedAt ?? null,
+    // The same capture time Insights counts the photo by, so the day the
+    // grid shows is the day of the card that opened it.
+    takenAt: pickCaptureTime(asset),
     // Carried so slice resolution can upsert asset metadata locally
     // ("Send to Curate" needs filenames without per-asset Immich calls).
     originalPath: asset.originalPath ?? null,
@@ -358,9 +353,16 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
   if (!filters) {
     return null;
   }
+  const { query, localDays } = immichSliceQuery(filters);
   const ids = [];
   const assets = [];
   const coveredAssetIds = [];
+  // Offset pages can repeat a photo and skip its neighbour: Immich before
+  // 3.1 has no tiebreak for equal capture times, and a photo added mid-read
+  // shifts every later page. A local-day window is wider than the day, so
+  // even a small day can span pages. A repeat means a photo may have been
+  // missed, and a queued job must not retire as "fully covered" on that.
+  const seenIds = new Set();
   let cursor;
   let truncated = false;
   let scannedImages = 0;
@@ -376,7 +378,8 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
     // Unfiltered, fetch just past the remaining need so an overflow item
     // marks truncation. Filtered, always fetch full pages: most of a page
     // may be dropped, and each page is a single batched needs-work query.
-    const size = filterNeedsWork ? 1000 : Math.min(1000, max - ids.length + 1);
+    // A local-day bound drops the photos Immich's wider instant window adds.
+    const size = filterNeedsWork || localDays ? 1000 : Math.min(1000, max - ids.length + 1);
     let items;
     let next;
     if (Array.isArray(filters.cities)) {
@@ -386,11 +389,18 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
     } else {
       const page = typeof cursor === 'number' ? cursor : 1;
       budget.beginPage();
-      const result = await immich.searchMetadata({ ...filters, order: 'desc', page, size, withExif: false });
+      const result = await immich.searchMetadata({ ...query, order: 'desc', page, size, withExif: false });
       items = mapPhotoItems(result);
       budget.recordItems(items.length);
+      items = keepLocalDays(items, localDays);
       const nextPage = result?.assets?.nextPage;
       next = parseProgressingPage(nextPage, page, { label: 'Immich slice resolution' });
+    }
+    for (const item of items) {
+      if (seenIds.has(item.id)) {
+        throw new UpstreamPaginationError('Immich slice resolution returned repeated asset entries; nothing was resolved. Try again.');
+      }
+      seenIds.add(item.id);
     }
     const images = items.filter((item) => item.type === 'IMAGE'); // enrichment analyzes images only
     scannedImages += images.length;
@@ -422,7 +432,8 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
 // with an object cursor { ci, p } the client echoes back verbatim. Exhausting
 // one city hands the cursor to the next; empty cities are skipped inline.
 export async function searchCitiesPage({ immich, filters, cursor, size, budget = null }) {
-  const { cities, ...rest } = filters;
+  const { cities } = filters;
+  const { query: rest, localDays } = immichSliceQuery(filters);
   const traversal = budget ?? createTraversalBudget({
     label: 'Immich multi-city search',
     maxPages: SLICE_MAX_PAGES,
@@ -445,17 +456,22 @@ export async function searchCitiesPage({ immich, filters, cursor, size, budget =
       size,
       withExif: false,
     });
-    const items = mapPhotoItems(result);
-    traversal.recordItems(items.length);
+    const mapped = mapPhotoItems(result);
+    traversal.recordItems(mapped.length);
+    const items = keepLocalDays(mapped, localDays);
     const nextPage = result?.assets?.nextPage;
     if (nextPage !== null && nextPage !== undefined) {
+      const next = parseProgressingPage(nextPage, page, { label: 'Immich multi-city search' });
+      if (localDays && items.length === 0) {
+        // Every photo on this page fell outside the local days: read on in
+        // the same city rather than hand the grid an empty page.
+        page = next;
+        continue;
+      }
       return {
         items,
         page: { ci: cityIndex, p: page },
-        nextPage: {
-          ci: cityIndex,
-          p: parseProgressingPage(nextPage, page, { label: 'Immich multi-city search' }),
-        },
+        nextPage: { ci: cityIndex, p: next },
       };
     }
     const moreCities = cityIndex + 1 < cities.length;
@@ -478,12 +494,12 @@ async function yearFavoritesTagCount({ repo, immich, config, year }) {
     return cached.count;
   }
   try {
-    const stats = await immich.searchStatistics({
-      tagIds: [tagId],
-      takenAfter: `${year}-01-01T00:00:00.000Z`,
-      takenBefore: `${year}-12-31T23:59:59.999Z`,
+    const count = await countLocalDays({
+      immich,
+      filters: { tagIds: [tagId] },
+      fromDay: `${year}-01-01`,
+      toDay: `${year}-12-31`,
     });
-    const count = Number(stats?.total ?? 0);
     repo.setMeta(cacheKey, { generatedAt: snapshot?.generatedAt ?? null, tagId, count });
     return count;
   } catch {
@@ -537,12 +553,12 @@ async function tagLens({ repo, immich, config, tagId }) {
   const snapshotYears = (snapshot?.years ?? []).map((entry) => entry.year);
   const years = [];
   await mapWithConcurrency(snapshotYears, config.insights.statConcurrency, async (year) => {
-    const stats = await immich.searchStatistics({
-      tagIds: [tagId],
-      takenAfter: `${year}-01-01T00:00:00.000Z`,
-      takenBefore: `${year}-12-31T23:59:59.999Z`,
+    const count = await countLocalDays({
+      immich,
+      filters: { tagIds: [tagId] },
+      fromDay: `${year}-01-01`,
+      toDay: `${year}-12-31`,
     });
-    const count = Number(stats?.total ?? 0);
     if (count > 0) {
       years.push({ year, count });
     }
@@ -553,7 +569,14 @@ async function tagLens({ repo, immich, config, tagId }) {
 }
 
 // Whitelist and shape the slice filters this endpoint will forward to Immich.
-// `day` expands to a takenAfter/takenBefore day window.
+// `day` expands to a takenAfter/takenBefore window of that one day.
+//
+// A calendar day (YYYY-MM-DD) in takenAfter/takenBefore is a local day: the
+// date where the photo was taken, the day Insights counts it on. It stays
+// date-only here, so the result normalizes to itself (the Enrich queue
+// stores it and normalizes it again when it runs); immichSliceQuery() turns
+// it into Immich's instants. A full timestamp is an instant and is kept as
+// one.
 export function normalizeSliceFilters(raw) {
   if (!raw || typeof raw !== 'object') {
     return null;
@@ -590,17 +613,28 @@ export function normalizeSliceFilters(raw) {
   if (typeof raw.isFavorite === 'boolean') {
     filters.isFavorite = raw.isFavorite;
   }
+  // A date bound that was supplied but cannot be honored (2026-13-01,
+  // 2026-02-31, an unparseable string) rejects the whole slice: dropping it
+  // would quietly widen the slice to every date.
   const day = String(raw.day ?? '').trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-    filters.takenAfter = `${day}T00:00:00.000Z`;
-    filters.takenBefore = `${day}T23:59:59.999Z`;
+  if (day) {
+    if (!isValidCalendarDay(day)) {
+      return null;
+    }
+    filters.takenAfter = day;
+    filters.takenBefore = day;
   } else {
-    for (const [key, boundary] of [['takenAfter', 'start'], ['takenBefore', 'end']]) {
+    for (const key of ['takenAfter', 'takenBefore']) {
       const value = String(raw[key] ?? '').trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        filters[key] = boundary === 'end' ? `${value}T23:59:59.999Z` : `${value}T00:00:00.000Z`;
-      } else if (value && !Number.isNaN(Date.parse(value))) {
+      if (!value) {
+        continue;
+      }
+      if (isValidCalendarDay(value)) {
+        filters[key] = value;
+      } else if (!/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))) {
         filters[key] = new Date(value).toISOString();
+      } else {
+        return null;
       }
     }
   }
@@ -608,6 +642,136 @@ export function normalizeSliceFilters(raw) {
     filters.type = String(raw.type).toUpperCase();
   }
   return Object.keys(filters).length > 0 ? filters : null;
+}
+
+// The Immich search body for normalized slice filters, and the local days
+// its results must be narrowed to (null when the slice has no local-day
+// bound). Immich compares takenAfter/takenBefore with the instant a photo
+// was taken, so a local-day bound becomes the widest instant window that
+// can fall on that day somewhere; keepLocalDays() then drops the photos
+// whose own local day lies outside. `cities` never reaches Immich.
+export function immichSliceQuery(filters) {
+  const query = { ...filters };
+  delete query.cities;
+  const fromDay = isValidCalendarDay(query.takenAfter) ? query.takenAfter : null;
+  const toDay = isValidCalendarDay(query.takenBefore) ? query.takenBefore : null;
+  if (!fromDay && !toDay) {
+    return { query, localDays: null };
+  }
+  const { wide } = localDayInstantWindow(fromDay, toDay);
+  if (fromDay) query.takenAfter = wide.takenAfter;
+  if (toDay) query.takenBefore = wide.takenBefore;
+  return { query, localDays: { from: fromDay, to: toDay } };
+}
+
+// Items (mapPhotoItems shape) whose local day is inside `localDays`.
+function keepLocalDays(items, localDays) {
+  if (!localDays) {
+    return items;
+  }
+  return items.filter((item) => {
+    const day = typeof item.takenAt === 'string' ? item.takenAt.slice(0, 10) : null;
+    return day !== null
+      && (!localDays.from || day >= localDays.from)
+      && (!localDays.to || day <= localDays.to);
+  });
+}
+
+// One page of a single-search slice for the photo grid. With a local-day
+// bound, a page whose photos all fall outside it is skipped, so the grid
+// never receives an empty page with more to come.
+async function searchSlicePage({ immich, filters, page, size }) {
+  const { query, localDays } = immichSliceQuery(filters);
+  if (!localDays) {
+    const result = await immich.searchMetadata({ ...query, order: 'desc', page, size, withExif: false });
+    const nextPage = result?.assets?.nextPage;
+    return {
+      items: mapPhotoItems(result),
+      page,
+      nextPage: nextPage === null || nextPage === undefined ? null : Number(nextPage),
+    };
+  }
+  const budget = createTraversalBudget({
+    label: 'Immich slice page',
+    maxPages: SLICE_MAX_PAGES,
+    maxItems: SLICE_MAX_ITEMS,
+    timeoutMs: SLICE_TRAVERSAL_TIMEOUT_MS,
+  });
+  let current = page;
+  while (true) {
+    budget.beginPage();
+    const result = await immich.searchMetadata({ ...query, order: 'desc', page: current, size, withExif: false });
+    const mapped = mapPhotoItems(result);
+    budget.recordItems(mapped.length);
+    const items = keepLocalDays(mapped, localDays);
+    const nextPage = parseProgressingPage(result?.assets?.nextPage, current, { label: 'Immich slice page' });
+    if (items.length > 0 || nextPage === null) {
+      return { items, page, nextPage };
+    }
+    current = nextPage;
+  }
+}
+
+// How many photos matching `filters` have a local day in [fromDay, toDay]
+// (both required). Immich counts by instant. In the core of the range every time zone agrees
+// on the day, so one statistics call counts it; at the two edges the photo's
+// own time zone decides, so those photos are listed and checked one by one.
+export async function countLocalDays({ immich, filters, fromDay, toDay }) {
+  const { wide, core } = localDayInstantWindow(fromDay, toDay);
+  const localDays = { from: fromDay, to: toDay };
+  let count = 0;
+  let edges = [[wide.takenAfter, wide.takenBefore]];
+  let countedByCore = () => false;
+  if (core) {
+    const stats = await immich.searchStatistics({
+      ...filters,
+      takenAfter: core.takenAfter,
+      takenBefore: core.takenBefore,
+    });
+    count += Number(stats?.total ?? 0);
+    // Immich's bounds are inclusive, and a stored capture time can be finer
+    // than the millisecond a bound can name. Stopping each edge 1 ms short of
+    // the core would leave a gap a photo can fall into; instead each edge
+    // shares its boundary instant with the core, and a listed photo whose
+    // instant the core covered is skipped. (Where a response drops digits
+    // finer than the millisecond, a photo less than 1 ms after the core's
+    // end still reads as inside it.)
+    const coreFrom = instantNanos(core.takenAfter);
+    const coreTo = instantNanos(core.takenBefore);
+    countedByCore = (item) => {
+      const instant = instantNanos(item.fileCreatedAt);
+      return instant !== null && instant >= coreFrom && instant <= coreTo;
+    };
+    edges = [
+      [wide.takenAfter, core.takenAfter],
+      [core.takenBefore, wide.takenBefore],
+    ];
+  }
+  const budget = createTraversalBudget({
+    label: 'Immich local-day count',
+    maxPages: SLICE_MAX_PAGES,
+    maxItems: SLICE_MAX_ITEMS,
+    timeoutMs: SLICE_TRAVERSAL_TIMEOUT_MS,
+  });
+  for (const [takenAfter, takenBefore] of edges) {
+    let page = 1;
+    while (page !== null) {
+      budget.beginPage();
+      const result = await immich.searchMetadata({
+        ...filters,
+        takenAfter,
+        takenBefore,
+        page,
+        size: 1000,
+        withExif: false,
+      });
+      const items = mapPhotoItems(result);
+      budget.recordItems(items.length);
+      count += keepLocalDays(items.filter((item) => !countedByCore(item)), localDays).length;
+      page = parseProgressingPage(result?.assets?.nextPage, page, { label: 'Immich local-day count' });
+    }
+  }
+  return count;
 }
 
 function clampInt(value, min, max, fallback) {

@@ -15,6 +15,8 @@ const state = {
   personCard: null, // { stack: [detail…], seq } — chain-navigable person popup
   placeCard: null, // { seq, loading, detail } — location card popup
   locationGroups: [], // synthetic locations: [{ name, cities }]
+  dayBasisWatch: null, // timer while waiting for the server to rebuild a UTC-day snapshot
+  dayBasisChecks: 0,
 };
 
 const DAY_MS = 86_400_000;
@@ -299,12 +301,17 @@ async function loadGridPage() {
       body: JSON.stringify({ filters: browser.slice.filters, page: browser.nextPage, size: 100 }),
     });
     if (state.browser !== browser) return; // modal was closed or replaced mid-flight
+    // Offset pages can repeat a photo (equal capture times on Immich before
+    // 3.1, or a photo added mid-browse); show each photo once.
+    browser.seen ??= new Set(browser.items.map((item) => item.id));
+    const fresh = result.items.filter((item) => !browser.seen.has(item.id));
+    for (const item of fresh) browser.seen.add(item.id);
     const startIndex = browser.items.length;
-    browser.items.push(...result.items);
+    browser.items.push(...fresh);
     browser.nextPage = result.nextPage;
     const grid = el('photoGrid');
     const pageButtons = [];
-    result.items.forEach((item, offset) => {
+    fresh.forEach((item, offset) => {
       const index = startIndex + offset;
       const button = document.createElement('button');
       button.className = 'ph';
@@ -442,7 +449,12 @@ async function stepLightbox(delta) {
   if (next >= browser.items.length) {
     if (browser.nextPage === null) return;
     await loadGridPage();
-    if (next >= browser.items.length) return;
+    if (next >= browser.items.length) {
+      // The last page can hold no photo of the slice's days: redraw so Next
+      // hides once there is nothing left to load.
+      if (state.browser === browser) renderLightbox();
+      return;
+    }
   }
   state.lightboxIndex = next;
   renderLightbox();
@@ -567,8 +579,11 @@ async function initTimeline(snapshot) {
   const tl = state.timeline;
   if (!tl.weeks) {
     try {
-      tl.weeks = (await api('/api/insights/timeline')).weeks;
+      const { weeks } = await api('/api/insights/timeline');
+      if (state.timeline !== tl) return; // a newer snapshot replaced this timeline
+      tl.weeks = weeks;
     } catch (error) {
+      if (state.timeline !== tl) return;
       if (error.unauthorized) { showLogin(); return; }
       block.hidden = true;
       return;
@@ -711,6 +726,7 @@ async function loadTimelineRibbon() {
   const { from, to } = tl.window;
   try {
     const payload = await api(`/api/insights/timeline?from=${from}&to=${to}`);
+    if (state.timeline !== tl) return; // a newer snapshot replaced this timeline
     tl.days = payload.days;
     tl.places = payload.places ?? null; // absent on servers older than this page
   } catch (error) {
@@ -2034,7 +2050,9 @@ async function applyLens(selection) {
     const params = new URLSearchParams({ type: selection.type });
     if (selection.id) params.set('id', selection.id);
     if (selection.name) params.set('name', selection.name);
+    const generation = state.snapshot?.generatedAt;
     const response = await api(`/api/insights/lens?${params}`);
+    if (state.snapshot?.generatedAt !== generation) return; // counted for a replaced snapshot
     state.lens = {
       ...selection,
       years: new Map(response.years.map((entry) => [entry.year, entry.count])),
@@ -2046,6 +2064,8 @@ async function applyLens(selection) {
     renderHistogram();
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }
+    // A lens being fetched again for a new snapshot has no counts left.
+    if (!state.lens && el('lensBtn').classList.contains('active')) clearLens();
     toast(`Could not apply lens: ${error.message}`);
   }
 }
@@ -2615,7 +2635,27 @@ function renderPeopleTruncationBanner(snapshot) {
     + `${omitted === 1 ? 'entry' : 'entries'} out. Every photo and all non-people statistics were still counted.`;
 }
 
+// A newly published snapshot (a refresh finished, or the server rebuilt one
+// that counted days in UTC) replaces every view fetched for the previous one:
+// the timeline's weeks, days, places and selection and its drawn ribbon, the
+// open year panel, and the lens counts. Returns the lens to fetch again.
+function retireSnapshotViews() {
+  if (state.timeline) {
+    state.timeline = {};
+    el('tlRange').hidden = true;
+    el('tlRibbon').replaceChildren();
+    el('tripsList').replaceChildren();
+  }
+  if (state.activeYear !== null) closeYear();
+  if (!state.lens) return null;
+  const { years: _years, ...selection } = state.lens;
+  state.lens = null;
+  return selection;
+}
+
 function render(snapshot) {
+  const replaced = Boolean(state.snapshot) && state.snapshot.generatedAt !== snapshot.generatedAt;
+  const lensToRefetch = replaced ? retireSnapshotViews() : null;
   state.snapshot = snapshot;
   el('content').hidden = false;
   el('empty').hidden = true;
@@ -2624,8 +2664,10 @@ function render(snapshot) {
   renderPeopleTruncationBanner(snapshot);
 
   const t = snapshot.totals;
+  // Capture times are local wall-clock times written as UTC: read the year
+  // from the string, never through the browser's own time zone.
   const spanYears = t.firstTakenAt && t.lastTakenAt
-    ? Math.max(1, new Date(t.lastTakenAt).getFullYear() - new Date(t.firstTakenAt).getFullYear() + 1)
+    ? Math.max(1, Number(String(t.lastTakenAt).slice(0, 4)) - Number(String(t.firstTakenAt).slice(0, 4)) + 1)
     : null;
   const tiles = el('heroTiles');
   tiles.replaceChildren(
@@ -2638,6 +2680,7 @@ function render(snapshot) {
   );
 
   renderHistogram();
+  if (lensToRefetch) void applyLens(lensToRefetch);
   void initTimeline(snapshot);
   renderConstellation(snapshot.graph);
   renderRecords(snapshot.superlatives);
@@ -2757,7 +2800,11 @@ async function poll() {
       }
       return;
     }
-    const shouldReload = Boolean(state.polling) || state.refreshPending;
+    // A run can start and finish between two status checks; a generation
+    // other than the one on screen means one did.
+    const published = Boolean(status.lastGeneratedAt)
+      && status.lastGeneratedAt !== (state.snapshot?.generatedAt ?? null);
+    const shouldReload = Boolean(state.polling) || state.refreshPending || published;
     if (state.polling) {
       clearInterval(state.polling);
       state.polling = null;
@@ -2765,10 +2812,34 @@ async function poll() {
     state.refreshPending = false;
     if (shouldReload) {
       await load();
+    } else {
+      watchDayBasisRebuild();
     }
   } catch {
     // transient; next poll retries
+    watchDayBasisRebuild();
   }
+}
+
+// A snapshot published before Insights counted local days carries no
+// dayBasis. The server rebuilds it at its first staleness check after boot,
+// but this page polls only while a refresh runs, so a tab opened before that
+// run starts would keep the UTC days. Check the status every
+// DAY_BASIS_WATCH_MS, for a bounded while, until the run starts; poll() then
+// follows it and reloads the rebuilt snapshot.
+const DAY_BASIS_WATCH_MS = 10_000;
+const DAY_BASIS_WATCH_CHECKS = 18; // three minutes
+
+function watchDayBasisRebuild() {
+  clearTimeout(state.dayBasisWatch);
+  state.dayBasisWatch = null;
+  if (!state.snapshot || state.snapshot.dayBasis === 'local') {
+    state.dayBasisChecks = 0;
+    return;
+  }
+  if (state.polling || state.dayBasisChecks >= DAY_BASIS_WATCH_CHECKS) return;
+  state.dayBasisChecks += 1;
+  state.dayBasisWatch = setTimeout(() => void poll(), DAY_BASIS_WATCH_MS);
 }
 
 async function refresh() {
@@ -2802,6 +2873,8 @@ async function load() {
     renderRefreshStatus(status);
     if (status.running) {
       await poll();
+    } else {
+      watchDayBasisRebuild();
     }
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }

@@ -14,7 +14,7 @@ function fakeResponse() {
 }
 
 function makeHarness() {
-  const state = { requireImmich: 0, searches: [], writes: [] };
+  const state = { requireImmich: 0, searches: [], edgeSearches: [], writes: [] };
   const repo = {
     hasKnownTag: (id) => id === 'known-tag',
     getMeta(key) {
@@ -32,6 +32,11 @@ function makeHarness() {
       async searchStatistics(query) {
         state.searches.push(query);
         return { total: query.takenAfter.startsWith('2020') ? 2 : 3 };
+      },
+      // The New Year edges of each year, checked photo by photo: empty here.
+      async searchMetadata(query) {
+        state.edgeSearches.push(query);
+        return { assets: { items: [], nextPage: null } };
       },
     },
     config: { insights: { statConcurrency: 2 } },
@@ -63,6 +68,7 @@ test('tag lenses reject unknown IDs before upstream work or persistent cache acc
 
   assert.equal(state.requireImmich, 0);
   assert.deepEqual(state.searches, []);
+  assert.deepEqual(state.edgeSearches, []);
   assert.deepEqual(state.writes, []);
 
   const known = await requestLens(handler, 'known-tag');
@@ -70,6 +76,7 @@ test('tag lenses reject unknown IDs before upstream work or persistent cache acc
   assert.deepEqual(known.body.years, [{ year: 2020, count: 2 }, { year: 2021, count: 3 }]);
   assert.equal(state.requireImmich, 1);
   assert.equal(state.searches.length, 2);
+  assert.equal(state.edgeSearches.length, 4);
   assert.equal(state.writes.length, 1);
   assert.equal(state.writes[0].key, 'tagLens:known-tag');
 });
