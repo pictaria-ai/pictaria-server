@@ -745,6 +745,36 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     );
   });
 
+  await t.test('Insights reads capture years as written, never through the browser time zone', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    // Capture times are local wall-clock times written as UTC. West of UTC,
+    // new Date(...).getFullYear() would move a New Year's morning photo into
+    // the previous year and stretch the span by one.
+    await page.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+    try {
+      const span = await page.evaluate(`(() => {
+        render({
+          ...state.snapshot,
+          totals: {
+            ...state.snapshot.totals,
+            firstTakenAt: '2019-01-01T00:30:00.000Z',
+            lastTakenAt: '2024-12-31T23:30:00.000Z',
+          },
+        });
+        const tile = [...document.querySelectorAll('#heroTiles .tile')]
+          .find((node) => node.querySelector('.lbl')?.textContent === 'Collection span');
+        return tile?.querySelector('.num')?.textContent;
+      })()`);
+      assert.equal(span, '6 years');
+    } finally {
+      await page.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+    }
+  });
+
   await t.test('Insights keeps a first-poll refresh failure visible', async () => {
     await page.navigate(`${server.base}/insights.html`);
     await page.waitFor(

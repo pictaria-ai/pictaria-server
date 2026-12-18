@@ -1,4 +1,32 @@
 const ISO_CAPTURE_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))?$/;
+const DAY_MS = 86_400_000;
+
+// Immich returns three capture times for an asset (metadata.service.ts at
+// v2.7.5 and v3.1.0):
+//
+// - `localDateTime` is the wall-clock time where the photo was taken,
+//   written as if it were UTC. A photo taken at 19:30 on 2026-12-31 in
+//   California is "2026-12-31T19:30:00.000Z".
+// - `exifInfo.dateTimeOriginal` and `fileCreatedAt` are the real instant:
+//   "2027-01-01T03:30:00.000Z" for that photo.
+//
+// A photo whose file has no time zone gets the same value in all of them.
+// Insights and the voice answers count a photo's day, month and year in the
+// local time where it was taken, so `localDateTime` comes first and the
+// instants are the fallback. The day is the first ten characters of the
+// chosen value: never convert it through a time zone, which would shift it
+// a second time.
+export const CAPTURE_TIME_SOURCES = Object.freeze([
+  Object.freeze({ field: 'localDateTime', read: (asset) => asset?.localDateTime }),
+  Object.freeze({ field: 'dateTimeOriginal', read: (asset) => asset?.exifInfo?.dateTimeOriginal }),
+  Object.freeze({ field: 'fileCreatedAt', read: (asset) => asset?.fileCreatedAt }),
+]);
+
+// Immich's search filters `takenAfter`/`takenBefore` compare against
+// `fileCreatedAt`, the instant. A local calendar day spans the instants from
+// 14 hours before its UTC midnight (UTC+14) to 12 hours after its UTC end
+// (UTC-12); a 14-hour margin on both sides covers every offset.
+export const MAX_CAPTURE_OFFSET_MS = 14 * 3600_000;
 
 export function isValidCalendarDay(value) {
   if (typeof value !== 'string') return false;
@@ -26,6 +54,40 @@ export function isValidCaptureTimestamp(value) {
     if (offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute !== 0)) return false;
   }
   return Number.isFinite(Date.parse(value));
+}
+
+// The first capture time `accept` takes, in CAPTURE_TIME_SOURCES order, or
+// null. A missing source is skipped; so is one `accept` rejects.
+export function pickCaptureTime(asset, accept = isValidCaptureTimestamp) {
+  for (const { read } of CAPTURE_TIME_SOURCES) {
+    const value = read(asset);
+    if (value === null || value === undefined) continue;
+    if (accept(value)) return value;
+  }
+  return null;
+}
+
+// Instant bounds for Immich's takenAfter/takenBefore that contain every
+// photo whose local day falls in [fromDay, toDay]. Either day may be null
+// (open-ended). `core` is the part of that span in which every offset gives
+// a local day inside the range, or null when the range is too short to have
+// one; photos outside the core must be checked one by one.
+export function localDayInstantWindow(fromDay, toDay) {
+  const start = fromDay ? Date.parse(`${fromDay}T00:00:00.000Z`) : null;
+  const end = toDay ? Date.parse(`${toDay}T00:00:00.000Z`) + DAY_MS - 1 : null;
+  const wide = {
+    takenAfter: start === null ? null : new Date(start - MAX_CAPTURE_OFFSET_MS).toISOString(),
+    takenBefore: end === null ? null : new Date(end + MAX_CAPTURE_OFFSET_MS).toISOString(),
+  };
+  const coreStart = start === null ? null : start + MAX_CAPTURE_OFFSET_MS;
+  const coreEnd = end === null ? null : end - MAX_CAPTURE_OFFSET_MS;
+  const core = coreStart !== null && coreEnd !== null && coreStart > coreEnd
+    ? null
+    : {
+      takenAfter: coreStart === null ? null : new Date(coreStart).toISOString(),
+      takenBefore: coreEnd === null ? null : new Date(coreEnd).toISOString(),
+    };
+  return { wide, core };
 }
 
 function isLeapYear(year) {

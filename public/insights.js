@@ -2624,8 +2624,10 @@ function render(snapshot) {
   renderPeopleTruncationBanner(snapshot);
 
   const t = snapshot.totals;
+  // Capture times are local wall-clock times written as UTC: read the year
+  // from the string, never through the browser's own time zone.
   const spanYears = t.firstTakenAt && t.lastTakenAt
-    ? Math.max(1, new Date(t.lastTakenAt).getFullYear() - new Date(t.firstTakenAt).getFullYear() + 1)
+    ? Math.max(1, Number(String(t.lastTakenAt).slice(0, 4)) - Number(String(t.firstTakenAt).slice(0, 4)) + 1)
     : null;
   const tiles = el('heroTiles');
   tiles.replaceChildren(

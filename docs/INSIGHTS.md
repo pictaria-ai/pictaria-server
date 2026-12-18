@@ -58,6 +58,40 @@ and before publish. If the volume cannot provide it, the refresh refuses
 without touching the live generation; dropping staging is intentionally used
 instead of `VACUUM`, which could itself require more temporary disk.
 
+## How time is counted
+
+Insights counts every photo on the day, month and year of the local time where
+it was taken: the clock on the camera or phone, as in Immich's own timeline. A
+photo taken at 19:30 on December 31 in California counts on December 31, not on
+January 1 in UTC. The same time orders photos (the oldest photo, first and last
+dates), measures the longest gap, and builds the timeline, the weekly strip and
+trips.
+
+- **Source.** Pictaria reads Immich's `localDateTime`: the local wall-clock
+  time, written as if it were UTC. When it is missing or invalid, Pictaria uses
+  `exifInfo.dateTimeOriginal`, then `fileCreatedAt`. Both are the real instant,
+  so such a photo counts on its UTC day. A photo whose file has no time zone has
+  the same value in all three. A photo with none of them valid stays in the
+  totals but counts on no day.
+- **Photo grids.** Immich's search compares `takenAfter` and `takenBefore` with
+  the instant. For a day, month, year or range, Pictaria asks Immich for every
+  instant that can fall on those local days somewhere (14 hours either side). It
+  then keeps the photos whose own local day is inside the range. A grid
+  therefore holds exactly the photos its card counted, each shown on the card's
+  day. Tag-lens and favorites-tag year counts make one statistics call for the
+  core of each year and check the photos near New Year one by one.
+- **Voice.** "When was this taken?" and the Interesting prompt use the same
+  local date.
+- **Outside Insights.** Open in Immich links and Smart Album handoffs use
+  Immich's own filter, so near midnight they can include slightly different
+  photos.
+
+A snapshot records this rule as `dayBasis: "local"`. A snapshot without it was
+built by an earlier version that counted days in UTC. The first staleness check
+after the server starts rebuilds it, whatever `INSIGHTS_REFRESH_HOURS` says.
+That check runs about 30 seconds after boot, once Immich is connected. The old
+snapshot stays visible until the rebuilt one is published.
+
 ## Endpoints
 
 - `GET /api/insights` — `{ snapshot, status, immichUrl, favoritesTag,
@@ -72,7 +106,9 @@ instead of `VACUUM`, which could itself require more temporary disk.
 - `POST /api/insights/photos` — insight → action: run a slice's filters
   (`personIds`, `tagIds`, `city`, `cities`, `state`, `country`,
   `make`/`model`, `takenAfter`/`takenBefore`, `day`, `isFavorite`, `type`)
-  against Immich and return a page of assets for the browser grid. `cities`
+  against Immich and return a page of assets for the browser grid. Calendar
+  days (`day`, or `YYYY-MM-DD` in `takenAfter`/`takenBefore`) are local days;
+  see [How time is counted](#how-time-is-counted). `cities`
   (an array) fans out one Immich search per member city for
   synthetic-location groups. `city`, `state`, and `country` also accept an
   explicit `null`, meaning "field is unset" — this is how a country-labeled
@@ -110,6 +146,7 @@ camera slices.
 ```json
 {
   "generatedAt": "…",
+  "dayBasis": "local",
   "peopleTruncation": {
     "assets": 0, "relationshipsOmitted": 0, "perAssetLimit": 100
   },

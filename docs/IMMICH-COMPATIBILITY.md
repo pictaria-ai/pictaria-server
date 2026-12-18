@@ -91,6 +91,23 @@ This workaround is confined to Smart Album metadata reads. It does not change
 ranked search, Enrich inventory discovery, Insights collection, or Pictaria
 Frame's own pagination; those consumers are tracked separately.
 
+## Capture dates
+
+Insights and the voice answers count a photo's day in the local time where it
+was taken. They rely on three fields that Immich returns for every asset,
+including in `search/metadata` results. These were source-checked in Immich
+2.7.5 and 3.1.0 on December 18, 2026:
+
+- `localDateTime`: the wall-clock time where the photo was taken, written as if
+  it were UTC. It is required in Immich's asset response.
+- `exifInfo.dateTimeOriginal` and `fileCreatedAt`: the real instant.
+
+Immich's `takenAfter` and `takenBefore` search filters compare `fileCreatedAt`,
+the instant. Insights widens each local-day window by 14 hours on both sides and
+keeps only the photos whose `localDateTime` falls inside it; see
+[How time is counted](INSIGHTS.md#how-time-is-counted). Immich search links
+opened from Insights pass the instant filter to Immich unchanged.
+
 ## Other compatibility caveat
 
 Optional Enrich caption writeback currently uses Immich's deprecated but still

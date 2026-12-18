@@ -25,6 +25,9 @@ const CONFIG = {
   favoritesTagValue: 'favorites',
 };
 
+// A fixture that sets only exifInfo.dateTimeOriginal describes a photo whose
+// file has no time zone: Immich then gives localDateTime the same value.
+// Tests of zoned photos set localDateTime explicitly.
 function makeAsset(id, overrides = {}) {
   const { exifInfo: exifOverrides, ...assetOverrides } = overrides;
   return {
@@ -32,7 +35,9 @@ function makeAsset(id, overrides = {}) {
     type: 'IMAGE',
     isFavorite: false,
     isArchived: false,
-    localDateTime: '2020-06-01T12:00:00.000Z',
+    localDateTime: exifOverrides && 'dateTimeOriginal' in exifOverrides
+      ? exifOverrides.dateTimeOriginal
+      : '2020-06-01T12:00:00.000Z',
     exifInfo: {
       dateTimeOriginal: '2020-06-01T12:00:00.000Z',
       city: 'San Francisco',

@@ -1,4 +1,4 @@
-import { formatPlace, parseDateParts } from './photoAnswers.mjs';
+import { formatPlace, localCaptureDateParts } from './photoAnswers.mjs';
 import { generateProse, ProseGenerationError, proseTimeoutFallback, resolveProseProvider } from './prose.mjs';
 import { DEFAULT_INTERESTING_PROMPT, renderPromptTemplate } from './promptTemplates.mjs';
 
@@ -148,9 +148,7 @@ export function buildInterestingPhotoPrompt(asset, promptTemplate = '') {
 }
 
 export function buildInterestingPhotoContext(asset) {
-  const dateTaken = formatDateForPrompt(
-    asset?.exifInfo?.dateTimeOriginal || asset?.localDateTime || asset?.fileCreatedAt,
-  );
+  const dateTaken = formatDateForPrompt(localCaptureDateParts(asset));
   const rawLocation = {
     city: asset?.city || asset?.exifInfo?.city,
     state: asset?.state || asset?.exifInfo?.state,
@@ -174,9 +172,7 @@ function normalizeImageDetail(value) {
   return ['low', 'high', 'original', 'auto'].includes(value) ? value : DEFAULT_IMAGE_DETAIL;
 }
 
-function formatDateForPrompt(value) {
-  const date = parseDateParts(value);
-
+function formatDateForPrompt(date) {
   if (!date) {
     return '';
   }
