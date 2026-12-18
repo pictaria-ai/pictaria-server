@@ -476,7 +476,10 @@ All notable changes to Pictaria Server are documented here. This project follows
     each shown on the card's day.
   - A snapshot built by an earlier version is rebuilt shortly after the server
     starts, whatever the refresh interval. It stays visible until the rebuilt
-    one is ready.
+    one is ready, and an open Insights page picks up the rebuilt one without a
+    reload. The timeline now refreshes after every Insights refresh, too.
+  - A photo slice with an impossible date (such as February 31) is refused
+    instead of quietly matching every date.
   - Open in Immich links and Smart Album handoffs still use Immich's own date
     filter, which compares the UTC instant, so near midnight they can include
     slightly different photos. Slices queued for Enrich before the upgrade keep

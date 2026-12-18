@@ -80,6 +80,7 @@ test('the Interesting prompt gets the local date where the photo was taken', () 
   // Missing or invalid localDateTime: dateTimeOriginal, then fileCreatedAt.
   assert.equal(buildInterestingPhotoContext({ ...westEvening, localDateTime: null }).dateTaken, 'January 1, 2027');
   assert.equal(buildInterestingPhotoContext({ ...westEvening, localDateTime: '2026-13-01T00:00:00Z' }).dateTaken, 'January 1, 2027');
+  assert.equal(buildInterestingPhotoContext({ ...westEvening, localDateTime: '2026-12-31T24:30:00Z' }).dateTaken, 'January 1, 2027');
   assert.equal(
     buildInterestingPhotoContext({ localDateTime: 'bad', exifInfo: {}, fileCreatedAt: '2025-03-04T05:06:07.000Z' }).dateTaken,
     'March 4, 2025',

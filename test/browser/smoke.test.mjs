@@ -775,6 +775,134 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     }
   });
 
+  await t.test('Insights follows the local-day rebuild into an open tab and its timeline', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const json = (body) => Promise.resolve(new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      const base = state.snapshot;
+      // A snapshot published before local days: no dayBasis.
+      const legacy = { ...base, trips: base.trips ?? [], generatedAt: '2026-12-01T00:00:00.000Z' };
+      delete legacy.dayBasis;
+      const rebuilt = { ...legacy, generatedAt: '2026-12-02T00:00:00.000Z', dayBasis: 'local' };
+      let live = legacy;
+      let running = false;
+      const weekRequests = [];
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        const status = { running, phase: running ? 'assets' : 'done', progress: {} };
+        if (url.pathname === '/api/insights') {
+          return json({ snapshot: live, status, immichUrl: null, favoritesTag: null, locationGroups: [] });
+        }
+        if (url.pathname === '/api/insights/status') return json(status);
+        if (url.pathname === '/api/insights/timeline' && !url.searchParams.has('from')) {
+          weekRequests.push(live.generatedAt);
+          return json({ weeks: [{ week: live === legacy ? '2026-11-23' : '2026-11-30', count: 1 }] });
+        }
+        if (url.pathname === '/api/insights/timeline') return json({ days: [], places: [] });
+        return realFetch(input, init);
+      };
+      try {
+        state.timeline = null;
+        await load();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const watching = state.dayBasisWatch !== null;
+        const legacyWeek = state.timeline?.weeks?.[0]?.week;
+        // The server's first staleness check starts the rebuild; the watch's
+        // next status check sees it and follows it like any refresh.
+        running = true;
+        await poll();
+        const following = state.polling !== null;
+        running = false;
+        live = rebuilt;
+        await poll();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const after = {
+          dayBasis: state.snapshot.dayBasis,
+          watching: state.dayBasisWatch !== null,
+          week: state.timeline?.weeks?.[0]?.week,
+        };
+        // The watch gives up after a bounded number of checks.
+        state.snapshot = legacy;
+        state.dayBasisChecks = 0;
+        for (let i = 0; i < 18; i += 1) watchDayBasisRebuild();
+        const armedAtLimit = state.dayBasisWatch !== null;
+        watchDayBasisRebuild();
+        const armedPastLimit = state.dayBasisWatch !== null;
+        return { watching, legacyWeek, following, after, weekRequests, armedAtLimit, armedPastLimit };
+      } finally {
+        clearTimeout(state.dayBasisWatch);
+        if (state.polling) clearInterval(state.polling);
+        state.polling = null;
+        window.fetch = realFetch;
+        await load();
+      }
+    })()`);
+    assert.deepEqual(result, {
+      watching: true,
+      legacyWeek: '2026-11-23',
+      following: true,
+      after: { dayBasis: 'local', watching: false, week: '2026-11-30' },
+      weekRequests: ['2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z'],
+      armedAtLimit: true,
+      armedPastLimit: false,
+    });
+  });
+
+  await t.test('Insights hides the lightbox Next when the last page holds none of the slice\'s days', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const json = (body) => Promise.resolve(new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname === '/api/insights/photos') {
+          const { page } = JSON.parse(init.body);
+          // The server skips pages with no photo of the slice's days, so its
+          // last page can arrive empty.
+          return json(page === 1
+            ? { items: [{ id: 'only-photo', type: 'IMAGE', takenAt: '2026-12-31T19:30:00.000Z' }], page: 1, nextPage: 2 }
+            : { items: [], page, nextPage: null });
+        }
+        if (url.pathname.startsWith('/api/review/')) return json({});
+        return realFetch(input, init);
+      };
+      try {
+        openSlice({ title: 'One day', count: 1, filters: { day: '2026-12-31' } });
+        for (let i = 0; i < 50 && state.browser?.items.length !== 1; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        openLightbox(0);
+        const before = document.getElementById('lbNext').style.visibility;
+        await stepLightbox(1);
+        return {
+          before,
+          after: document.getElementById('lbNext').style.visibility,
+          index: state.lightboxIndex,
+          nextPage: state.browser.nextPage,
+        };
+      } finally {
+        window.fetch = realFetch;
+        closeLightbox();
+      }
+    })()`);
+    assert.deepEqual(result, { before: 'visible', after: 'hidden', index: 0, nextPage: null });
+  });
+
   await t.test('Insights keeps a first-poll refresh failure visible', async () => {
     await page.navigate(`${server.base}/insights.html`);
     await page.waitFor(

@@ -15,6 +15,8 @@ const state = {
   personCard: null, // { stack: [detail…], seq } — chain-navigable person popup
   placeCard: null, // { seq, loading, detail } — location card popup
   locationGroups: [], // synthetic locations: [{ name, cities }]
+  dayBasisWatch: null, // timer while waiting for the server to rebuild a UTC-day snapshot
+  dayBasisChecks: 0,
 };
 
 const DAY_MS = 86_400_000;
@@ -442,7 +444,12 @@ async function stepLightbox(delta) {
   if (next >= browser.items.length) {
     if (browser.nextPage === null) return;
     await loadGridPage();
-    if (next >= browser.items.length) return;
+    if (next >= browser.items.length) {
+      // The last page can hold no photo of the slice's days: redraw so Next
+      // hides once there is nothing left to load.
+      if (state.browser === browser) renderLightbox();
+      return;
+    }
   }
   state.lightboxIndex = next;
   renderLightbox();
@@ -567,7 +574,9 @@ async function initTimeline(snapshot) {
   const tl = state.timeline;
   if (!tl.weeks) {
     try {
-      tl.weeks = (await api('/api/insights/timeline')).weeks;
+      const { weeks } = await api('/api/insights/timeline');
+      if (state.timeline !== tl) return; // a newer snapshot replaced this timeline
+      tl.weeks = weeks;
     } catch (error) {
       if (error.unauthorized) { showLogin(); return; }
       block.hidden = true;
@@ -711,6 +720,7 @@ async function loadTimelineRibbon() {
   const { from, to } = tl.window;
   try {
     const payload = await api(`/api/insights/timeline?from=${from}&to=${to}`);
+    if (state.timeline !== tl) return; // a newer snapshot replaced this timeline
     tl.days = payload.days;
     tl.places = payload.places ?? null; // absent on servers older than this page
   } catch (error) {
@@ -2616,6 +2626,12 @@ function renderPeopleTruncationBanner(snapshot) {
 }
 
 function render(snapshot) {
+  // A newly published snapshot (a refresh finished) replaces everything the
+  // timeline fetched for the previous one: weeks, days, places, selection.
+  if (state.snapshot && state.snapshot.generatedAt !== snapshot.generatedAt && state.timeline) {
+    state.timeline = {};
+    el('tlRange').hidden = true;
+  }
   state.snapshot = snapshot;
   el('content').hidden = false;
   el('empty').hidden = true;
@@ -2767,10 +2783,34 @@ async function poll() {
     state.refreshPending = false;
     if (shouldReload) {
       await load();
+    } else {
+      watchDayBasisRebuild();
     }
   } catch {
     // transient; next poll retries
+    watchDayBasisRebuild();
   }
+}
+
+// A snapshot published before Insights counted local days carries no
+// dayBasis. The server rebuilds it at its first staleness check after boot,
+// but this page polls only while a refresh runs, so a tab opened before that
+// run starts would keep the UTC days. Check the status every
+// DAY_BASIS_WATCH_MS, for a bounded while, until the run starts; poll() then
+// follows it and reloads the rebuilt snapshot.
+const DAY_BASIS_WATCH_MS = 10_000;
+const DAY_BASIS_WATCH_CHECKS = 18; // three minutes
+
+function watchDayBasisRebuild() {
+  clearTimeout(state.dayBasisWatch);
+  state.dayBasisWatch = null;
+  if (!state.snapshot || state.snapshot.dayBasis === 'local') {
+    state.dayBasisChecks = 0;
+    return;
+  }
+  if (state.polling || state.dayBasisChecks >= DAY_BASIS_WATCH_CHECKS) return;
+  state.dayBasisChecks += 1;
+  state.dayBasisWatch = setTimeout(() => void poll(), DAY_BASIS_WATCH_MS);
 }
 
 async function refresh() {
@@ -2804,6 +2844,8 @@ async function load() {
     renderRefreshStatus(status);
     if (status.running) {
       await poll();
+    } else {
+      watchDayBasisRebuild();
     }
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }

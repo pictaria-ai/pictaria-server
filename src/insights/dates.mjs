@@ -56,6 +56,17 @@ export function isValidCaptureTimestamp(value) {
   return Number.isFinite(Date.parse(value));
 }
 
+// An ISO timestamp as nanoseconds since the epoch, keeping any precision
+// finer than the millisecond a Date (and so an Immich query bound) can name.
+// Null when the value is not an ISO timestamp.
+export function instantNanos(value) {
+  const match = typeof value === 'string'
+    && value.match(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d{1,9}))?(?:Z|[+-]\d{2}:\d{2})$/);
+  const ms = match ? Date.parse(value) : NaN;
+  if (!Number.isSafeInteger(ms)) return null;
+  return BigInt(ms) * 1_000_000n + BigInt((match[1] || '').padEnd(9, '0').slice(3));
+}
+
 // The first capture time `accept` takes, in CAPTURE_TIME_SOURCES order, or
 // null. A missing source is skipped; so is one `accept` rejects.
 export function pickCaptureTime(asset, accept = isValidCaptureTimestamp) {

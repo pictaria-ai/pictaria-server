@@ -14,6 +14,7 @@ import {
 } from '../../src/insights/collector.mjs';
 import { localDayInstantWindow, pickCaptureTime } from '../../src/insights/dates.mjs';
 import {
+  countLocalDays,
   createInsightsRoutes,
   normalizeSliceFilters,
   resolveSliceAssetIds,
@@ -61,6 +62,13 @@ const CONFIG = {
   statConcurrency: 2,
 };
 
+// Nanoseconds since the epoch: Postgres keeps capture times finer than the
+// millisecond a query bound (a JavaScript Date) can name.
+function fakeNanos(value) {
+  const fraction = String(value).match(/\.(\d+)/)?.[1] ?? '';
+  return BigInt(Date.parse(value)) * 1_000_000n + BigInt(fraction.padEnd(9, '0').slice(3, 9));
+}
+
 // An Immich stand-in that filters the way Immich does: takenAfter and
 // takenBefore compare with fileCreatedAt, the instant (server/src/utils/
 // database.ts at v2.7.5 and v3.1.0), inclusively, newest first.
@@ -76,9 +84,9 @@ class InstantFilteringImmich {
 
   #matching({ takenAfter, takenBefore, city, tagIds, type }) {
     return this.assets.filter((asset) => {
-      const instant = Date.parse(asset.fileCreatedAt);
-      if (takenAfter && instant < Date.parse(takenAfter)) return false;
-      if (takenBefore && instant > Date.parse(takenBefore)) return false;
+      const instant = fakeNanos(asset.fileCreatedAt);
+      if (takenAfter && instant < fakeNanos(takenAfter)) return false;
+      if (takenBefore && instant > fakeNanos(takenBefore)) return false;
       if (city !== undefined && asset.exifInfo.city !== city) return false;
       if (type && asset.type !== type) return false;
       if (tagIds && !tagIds.every((id) => id === TAG_ID)) return false;
@@ -91,7 +99,10 @@ class InstantFilteringImmich {
     if (this.gate) await this.gate;
     const { page = 1, size = 250, withExif = false } = body;
     const all = this.#matching(body)
-      .sort((a, b) => Date.parse(b.fileCreatedAt) - Date.parse(a.fileCreatedAt));
+      .sort((a, b) => {
+        const order = fakeNanos(b.fileCreatedAt) - fakeNanos(a.fileCreatedAt);
+        return order > 0n ? 1 : order < 0n ? -1 : 0;
+      });
     const start = (page - 1) * size;
     const items = all.slice(start, start + size).map((asset) => {
       if (withExif) return asset;
@@ -383,9 +394,39 @@ test('slice filters keep calendar days as local days and normalize to themselves
     normalizeSliceFilters({ takenAfter: '2026-12-31T00:00:00.000Z', takenBefore: '2026-12-31T23:59:59.999Z' }),
     { takenAfter: '2026-12-31T00:00:00.000Z', takenBefore: '2026-12-31T23:59:59.999Z' },
   );
-  // An impossible calendar day is dropped, not sent to Immich.
-  assert.equal(normalizeSliceFilters({ day: '2026-02-31' }), null);
-  assert.equal(normalizeSliceFilters({ takenAfter: '2026-02-31' }), null);
+  // A date bound that was supplied but cannot be honored rejects the whole
+  // slice; dropping it would widen the slice to every date.
+  for (const raw of [
+    { day: '2026-02-31' },
+    { day: '2026-13-01', type: 'IMAGE' },
+    { day: 'yesterday', personIds: ['p1'] },
+    { takenAfter: '2026-02-31' },
+    { takenAfter: '2026-02-31', takenBefore: '2026-03-05', personIds: ['p1'] },
+    { takenAfter: '2026-01-01', takenBefore: '2026-04-31', tagIds: ['t1'] },
+    { takenBefore: 'not a date', personIds: ['p1'] },
+  ]) {
+    assert.equal(normalizeSliceFilters(raw), null, JSON.stringify(raw));
+  }
+  // An absent or empty bound is simply not a bound.
+  assert.deepEqual(normalizeSliceFilters({ day: '', takenAfter: null, personIds: ['p1'] }), { personIds: ['p1'] });
+});
+
+test('a grid or Send to Enrich slice with an impossible date is refused, not widened', async () => {
+  const immich = new InstantFilteringImmich(LIBRARY);
+  const handler = routes({ repo: null, immich });
+  const response = fakeResponse();
+  await handler(
+    jsonRequest('POST', { filters: { day: '2026-13-01', type: 'IMAGE' }, page: 1, size: 100 }),
+    response,
+    new URL('http://x/api/insights/photos'),
+  );
+  assert.equal(response.out.statusCode, 400);
+  assert.equal(response.out.body.error.code, 'invalid_slice');
+  assert.equal(
+    await resolveSliceAssetIds({ immich, rawFilters: { takenAfter: '2026-02-31', takenBefore: '2026-03-05', type: 'IMAGE' } }),
+    null,
+  );
+  assert.equal(immich.metadataCalls.length, 0);
 });
 
 test('local-day windows cover every UTC offset', () => {
@@ -438,20 +479,75 @@ test('tag lens and favorites-tag year counts match the local-year grid they open
   });
 });
 
+test('a photo with an unusable localDateTime falls back to the same day in the card and the grid', async () => {
+  await withRepo(async (repo) => {
+    // The sweep reads EXIF and falls back to dateTimeOriginal; the grid reads
+    // without EXIF and falls back to fileCreatedAt. Immich writes both from
+    // the same instant (metadata.service.ts), so both land on its UTC day.
+    const broken = { ...WEST_EVENING, id: 'broken-local', localDateTime: '2026-12-31T24:30:00Z' };
+    const immich = new InstantFilteringImmich([broken, WEST_LATER]);
+    const collector = await sweep(repo, immich);
+    assert.deepEqual(
+      repo.timelineDays().map((entry) => [entry.day, entry.count]),
+      [['2026-12-31', 1], ['2027-01-01', 1]],
+    );
+    const handler = routes({ repo, immich, collector });
+    const sweepCalls = immich.metadataCalls.length;
+    assert.deepEqual((await openAllPages(handler, { day: '2027-01-01' })).map((item) => item.id), ['broken-local']);
+    assert.deepEqual((await openAllPages(handler, { day: '2026-12-31' })).map((item) => item.id), ['west-later']);
+    assert.ok(immich.metadataCalls.slice(sweepCalls).every((call) => call.withExif === false));
+  });
+});
+
+test('a local-day count has no gap and no overlap where its core meets its edges', async () => {
+  // Photos with no time zone (equal fields) right at the seams of 2026's
+  // core, 2026-01-01T14:00:00.000Z to 2026-12-31T09:59:59.999Z. Immich's
+  // inclusive bounds count the two on the seams in the core and in an edge;
+  // the one half a millisecond before the core fits between a bound that
+  // stops 1 ms short of the core and the core itself.
+  const atInstant = (id, instant) => ({
+    id,
+    type: 'IMAGE',
+    isFavorite: false,
+    isArchived: false,
+    localDateTime: instant,
+    fileCreatedAt: instant,
+    exifInfo: { dateTimeOriginal: instant, city: null, country: null },
+  });
+  const library = [
+    atInstant('before-core', '2026-01-01T13:59:59.999500Z'),
+    atInstant('core-start', '2026-01-01T14:00:00.000Z'),
+    atInstant('core-end', '2026-12-31T09:59:59.999Z'),
+  ];
+  const immich = new InstantFilteringImmich(library);
+  const count = await countLocalDays({ immich, filters: { tagIds: [TAG_ID] }, fromDay: '2026-01-01', toDay: '2026-12-31' });
+  assert.equal(count, 3);
+  const handler = routes({ repo: null, immich });
+  const grid = await openAllPages(handler, { tagIds: [TAG_ID], takenAfter: '2026-01-01', takenBefore: '2026-12-31' });
+  assert.deepEqual(grid.map((item) => item.id).sort(), ['before-core', 'core-end', 'core-start']);
+});
+
 test('a snapshot that counted days in UTC is rebuilt at the next staleness check', async () => {
   await withRepo(async (repo) => {
-    const collector = await sweep(repo, new InstantFilteringImmich(LIBRARY));
-    const current = collector.snapshot();
+    const yearCounts = (snapshot) => snapshot.years.map(({ year, count }) => [year, count]);
+    const current = (await sweep(repo, new InstantFilteringImmich(LIBRARY))).snapshot();
+    assert.deepEqual(yearCounts(current), [[2026, 4], [2027, 1]]);
 
     // A fresh snapshot in local time is left alone.
     const idle = new InsightsCollector({ repo, immich: new InstantFilteringImmich(LIBRARY), config: CONFIG });
     idle.checkStaleness();
     assert.equal(idle.isRunning(), false);
 
-    // A fresh snapshot from before the change (no dayBasis) is rebuilt,
-    // while it stays live until the new generation publishes.
-    const { dayBasis: _dayBasis, ...legacy } = current;
+    // A generation published before the change: it read the instant
+    // (dateTimeOriginal first), so its rows and snapshot count UTC days, and
+    // its snapshot has no dayBasis.
+    const asReadBefore = LIBRARY.map((asset) => ({ ...asset, localDateTime: asset.exifInfo.dateTimeOriginal }));
+    const { dayBasis: _dayBasis, ...legacy } = (await sweep(repo, new InstantFilteringImmich(asReadBefore))).snapshot();
     repo.setMeta('snapshot', { ...legacy, generatedAt: new Date().toISOString() });
+    assert.deepEqual(yearCounts(legacy), [[2025, 1], [2026, 1], [2027, 3]]);
+
+    // It is rebuilt although it is fresh, and stays live until the rebuilt
+    // generation publishes.
     let release;
     const gate = new Promise((resolvePromise) => { release = resolvePromise; });
     const logs = [];
@@ -468,6 +564,7 @@ test('a snapshot that counted days in UTC is rebuilt at the next staleness check
     await waitForIdle(rebuilding);
     assert.equal(rebuilding.status().phase, 'done', rebuilding.status().error);
     assert.equal(rebuilding.snapshot().dayBasis, INSIGHTS_DAY_BASIS);
+    assert.deepEqual(yearCounts(rebuilding.snapshot()), [[2026, 4], [2027, 1]]);
     assert.ok(logs.some((line) => /counts days in UTC/.test(line)));
   });
 });

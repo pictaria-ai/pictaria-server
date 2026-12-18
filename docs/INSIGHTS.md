@@ -90,7 +90,11 @@ A snapshot records this rule as `dayBasis: "local"`. A snapshot without it was
 built by an earlier version that counted days in UTC. The first staleness check
 after the server starts rebuilds it, whatever `INSIGHTS_REFRESH_HOURS` says.
 That check runs about 30 seconds after boot, once Immich is connected. The old
-snapshot stays visible until the rebuilt one is published.
+snapshot stays visible until the rebuilt one is published; until then, a card
+near midnight can disagree with the grid it opens. An Insights page showing
+such a snapshot checks the refresh status every 10 seconds for up to three
+minutes, follows the rebuild, and reloads when it is published. Every page
+fetches the timeline again whenever a newly published snapshot arrives.
 
 ## Endpoints
 
@@ -108,7 +112,11 @@ snapshot stays visible until the rebuilt one is published.
   `make`/`model`, `takenAfter`/`takenBefore`, `day`, `isFavorite`, `type`)
   against Immich and return a page of assets for the browser grid. Calendar
   days (`day`, or `YYYY-MM-DD` in `takenAfter`/`takenBefore`) are local days;
-  see [How time is counted](#how-time-is-counted). `cities`
+  see [How time is counted](#how-time-is-counted). A date that was supplied
+  but is impossible or unparseable (`2026-02-31`) is refused with
+  `400 invalid_slice` rather than dropped. A page can come back empty, with
+  `nextPage: null`, when the last photos Immich returned fall outside the
+  slice's local days. `cities`
   (an array) fans out one Immich search per member city for
   synthetic-location groups. `city`, `state`, and `country` also accept an
   explicit `null`, meaning "field is unset" — this is how a country-labeled

@@ -3,6 +3,7 @@ import { SettingsError } from '../settings.mjs';
 import { MAX_INSIGHTS_TAG_ID_LENGTH } from '../insights/repository.mjs';
 import { createTraversalBudget, parseProgressingPage, UpstreamPaginationError } from '../pagination.mjs';
 import {
+  instantNanos,
   isValidCalendarDay,
   localDayInstantWindow,
   pickCaptureTime,
@@ -147,7 +148,7 @@ export function createInsightsRoutes({ collector, repo, immich, config, settings
       const body = await readJsonBody(request);
       const filters = normalizeSliceFilters(body?.filters);
       if (!filters) {
-        sendError(response, 400, 'invalid_slice', 'At least one slice filter is required.');
+        sendError(response, 400, 'invalid_slice', 'At least one valid slice filter is required.');
         return true;
       }
       const size = clampInt(body?.size, 1, PHOTOS_MAX_PAGE_SIZE, 100);
@@ -600,17 +601,28 @@ export function normalizeSliceFilters(raw) {
   if (typeof raw.isFavorite === 'boolean') {
     filters.isFavorite = raw.isFavorite;
   }
+  // A date bound that was supplied but cannot be honored (2026-13-01,
+  // 2026-02-31, an unparseable string) rejects the whole slice: dropping it
+  // would quietly widen the slice to every date.
   const day = String(raw.day ?? '').trim();
-  if (isValidCalendarDay(day)) {
+  if (day) {
+    if (!isValidCalendarDay(day)) {
+      return null;
+    }
     filters.takenAfter = day;
     filters.takenBefore = day;
   } else {
     for (const key of ['takenAfter', 'takenBefore']) {
       const value = String(raw[key] ?? '').trim();
+      if (!value) {
+        continue;
+      }
       if (isValidCalendarDay(value)) {
         filters[key] = value;
-      } else if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))) {
+      } else if (!/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))) {
         filters[key] = new Date(value).toISOString();
+      } else {
+        return null;
       }
     }
   }
@@ -697,6 +709,7 @@ export async function countLocalDays({ immich, filters, fromDay, toDay }) {
   const localDays = { from: fromDay, to: toDay };
   let count = 0;
   let edges = [[wide.takenAfter, wide.takenBefore]];
+  let countedByCore = () => false;
   if (core) {
     const stats = await immich.searchStatistics({
       ...filters,
@@ -704,10 +717,22 @@ export async function countLocalDays({ immich, filters, fromDay, toDay }) {
       takenBefore: core.takenBefore,
     });
     count += Number(stats?.total ?? 0);
-    // Immich's bounds are inclusive; the edges stop 1 ms short of the core.
+    // Immich's bounds are inclusive, and a stored capture time can be finer
+    // than the millisecond a bound can name. Stopping each edge 1 ms short of
+    // the core would leave a gap a photo can fall into; instead each edge
+    // shares its boundary instant with the core, and a listed photo whose
+    // instant the core covered is skipped. (Where a response drops digits
+    // finer than the millisecond, a photo less than 1 ms after the core's
+    // end still reads as inside it.)
+    const coreFrom = instantNanos(core.takenAfter);
+    const coreTo = instantNanos(core.takenBefore);
+    countedByCore = (item) => {
+      const instant = instantNanos(item.fileCreatedAt);
+      return instant !== null && instant >= coreFrom && instant <= coreTo;
+    };
     edges = [
-      [wide.takenAfter, new Date(Date.parse(core.takenAfter) - 1).toISOString()],
-      [new Date(Date.parse(core.takenBefore) + 1).toISOString(), wide.takenBefore],
+      [wide.takenAfter, core.takenAfter],
+      [core.takenBefore, wide.takenBefore],
     ];
   }
   const budget = createTraversalBudget({
@@ -730,7 +755,7 @@ export async function countLocalDays({ immich, filters, fromDay, toDay }) {
       });
       const items = mapPhotoItems(result);
       budget.recordItems(items.length);
-      count += keepLocalDays(items, localDays).length;
+      count += keepLocalDays(items.filter((item) => !countedByCore(item)), localDays).length;
       page = parseProgressingPage(result?.assets?.nextPage, page, { label: 'Immich local-day count' });
     }
   }

@@ -32,8 +32,11 @@ export function buildWhereAnswer(asset) {
 
 // The date in the local time where the photo was taken — the day Insights
 // counts it on (see CAPTURE_TIME_SOURCES), not the UTC date of the instant.
+// Each source must pass the same whole-timestamp check Insights applies, so
+// a value with an impossible time (T24:30) falls through to the next source
+// here exactly as it does there.
 export function localCaptureDateParts(asset) {
-  return parseDateParts(pickCaptureTime(asset, (value) => parseDateParts(value) !== null));
+  return parseDateParts(pickCaptureTime(asset));
 }
 
 export function buildWhenAnswer(asset) {

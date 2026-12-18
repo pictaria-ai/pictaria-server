@@ -155,7 +155,11 @@ test('"When was this taken?" answers with the local date where the photo was tak
 });
 
 test('"When was this taken?" falls back to dateTimeOriginal, then fileCreatedAt', () => {
-  for (const localDateTime of [undefined, null, '', '2026-02-31T19:30:00.000Z', 'not a date']) {
+  // An impossible time (T24:30) is as invalid as an impossible date: the
+  // same whole-timestamp check Insights applies, so both fall back alike.
+  for (const localDateTime of [
+    undefined, null, '', '2026-02-31T19:30:00.000Z', '2026-12-31T24:30:00Z', '2026-12-31T19:60:00Z', 'not a date',
+  ]) {
     assert.equal(
       buildWhenAnswer({ ...WEST_EVENING, localDateTime }).text,
       'This was taken on January 1, 2027.',
