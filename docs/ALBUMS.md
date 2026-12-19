@@ -125,6 +125,22 @@ the rule matches right now:
   but no existing member is removed. A deliberate Top-N limit or Best-of cutoff
   is still a complete rule-defined selection and reconciles normally.
 
+**Repeated photos in a text search.** Immich 2.x, 3.0.x and 4.0 order
+text-search results by score alone (Immich 3.1.0 to 3.4.3 also order them by
+ID), so photos with the same score, such as exact copies, can change places
+between two page requests. A photo can then come back on a later page while
+another is never returned. When a Search or Best of rule reads more than one
+page, Pictaria drops the repeat, keeps reading, and writes one line to the
+server log with the number of repeats it dropped. The photo that was never
+returned is missing from that run: it is not added, and if it was already in
+the album, the run can take it out. It comes back only when Immich returns it,
+which may not happen while the tie stays at a page boundary. A Search rule
+whose Limit fits in one page (1,000 photos by default) reads only one page and
+is not affected. A photo repeated within one page, and any repeat in a
+filters-only rule, is still malformed pagination: the run records an error and
+leaves the album unchanged. See
+[Smart Album text-search pagination](IMMICH-COMPATIBILITY.md#smart-album-text-search-pagination).
+
 **Older Immich versions.** Immich 2.x and 3.0.x can reorder photos with equal
 capture timestamps between metadata-search pages. Pictaria uses complete,
 overlapping date windows for metadata matching, blanket exclusions, and

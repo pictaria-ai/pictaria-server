@@ -87,12 +87,42 @@ also leave the album unchanged. A count check cannot detect every concurrent
 library change, such as an equal-count swap. See [Smart Albums](ALBUMS.md) for
 partial matching, visibility coverage, and work limits.
 
-This workaround is confined to Smart Album metadata reads. It does not change
-ranked search, Enrich inventory discovery, Insights collection, or Pictaria
-Frame's own pagination; those consumers are tracked separately. Insights photo
-grids and Send to Enrich slices detect a photo repeated across pages: the grid
-shows it once, and slice resolution fails rather than resolve an incomplete
-selection. A photo skipped by the reorder is not recovered on those versions.
+This workaround is confined to Smart Album metadata reads. Ranked and Best of
+reads handle repeats on their own; see
+[Smart Album text-search pagination](#smart-album-text-search-pagination). The
+workaround does not change Enrich inventory discovery, Insights collection, or
+Pictaria Frame's own pagination; those consumers are tracked separately.
+Insights photo grids and Send to Enrich slices detect a photo repeated across
+pages: the grid shows it once, and slice resolution fails rather than resolve
+an incomplete selection. A photo skipped by the reorder is not recovered on
+those versions.
+
+## Smart Album text-search pagination
+
+Immich 2.x, 3.0.x and 4.0 order text-search (smart search) results by score
+alone. Immich 3.1.0 to 3.4.3 also order photos with the same score by their ID.
+This was source-checked on December 18, 2026, in Immich 2.0.0, 2.7.5, 3.0.0 to
+3.0.2, 3.1.0, 3.2.0, 3.3.0, 3.4.3 and 4.0.0.
+
+Without that tie-break, photos with the same score, such as exact copies, can
+change places between two page requests when a ranked or Best of read spans
+more than one page (1,000 results by default). One photo then comes back on a
+later page, and another is never returned. This was reproduced on a disposable
+Immich 4.0.0 server; for 2.x and 3.0.x it follows from the source and was not
+run live.
+
+Pictaria Server 1.2.6 and later drop the repeat, keep reading, and write one
+line to the server log with the number dropped. The photo that was never
+returned is missing from that run. It comes back only when Immich returns it,
+which may not happen while the tie stays at a page boundary; see
+[What a run does](ALBUMS.md#what-a-run-does). Earlier versions stop the run
+with "Immich smart search returned repeated asset entries" (ranked) or "Immich
+Best of search returned repeated asset entries" (Best of) and leave the album
+unchanged.
+
+Smart Albums built from filters alone keep the strict check. From Immich 3.1,
+their metadata search orders photos with the same capture time by ID; earlier
+versions use the legacy traversal described above.
 
 ## Capture dates
 
@@ -121,12 +151,12 @@ each photo once and limits the number of requests to Immich.
 
 ## Other compatibility caveat
 
-Optional Enrich caption writeback currently uses Immich's deprecated but still
-supported `PUT /assets/:id` endpoint. Immich 3.1.0 stages a `PATCH` replacement,
-but does not yet include it in the public API contract, and Immich 2.7.5 does
-not provide that replacement. Pictaria therefore keeps the established route
-while both tested Immich generations are supported and will migrate when the
-replacement is published or removal of the old route is scheduled.
+Optional Enrich caption writeback uses Immich's `PUT /assets/{id}` endpoint.
+Immich 2.7.5 has only `PUT`. Immich 3.x also serves a `PATCH /assets/{id}`
+replacement but leaves it out of its published API specification. Immich 4.0
+publishes `PATCH`, still serves `PUT` without listing it, and marks `PUT` for
+removal in Immich 5. Pictaria keeps `PUT` because every supported Immich
+version serves it; it must move to `PATCH` before Immich 5.
 
 This affects only the optional caption-writeback path, which is off by default.
 Location-metadata writeback uses a separate, non-deprecated endpoint.
@@ -152,6 +182,44 @@ the intended person. Refresh Insights to update cached people data, and
 recheck person-based selections in Frame where used. A cache refresh does not
 repair a saved filter pointing at an obsolete person ID. Pictaria's backup
 does not restore Immich's recognition data.
+
+## Immich 4.0
+
+Pictaria Server works with Immich 4.0.0, with the change to ranked and Best of
+Smart Albums described below. Immich 4.0.0 is not yet in the tested list at
+the top of this guide, because the full
+[release-validation checklist](#release-validation-checklist) has not been run
+on it.
+
+What was checked, on December 18, 2026:
+
+- Immich's 4.0.0 source code and API specification, compared with 3.4.3, for
+  each Immich call Pictaria Server makes.
+- A disposable Immich 4.0.0 server with 16 generated photos and no real
+  library, connected to Pictaria Server 1.2.5 and to a development build. It
+  covered the home-page connection status and API-key permissions, Enrich,
+  caption writeback, metadata and ranked Smart Albums, Insights, and voice
+  searches by month and year.
+- Not covered: libraries larger than 1,000 photos, upgrading an existing
+  Immich in place, faces and people, backup and restore, and Pictaria Frame
+  on a device.
+
+**Ranked and Best of Smart Albums.** Like Immich 2.x and 3.0.x, Immich 4.0
+orders text-search results by score alone, without the ID tie-break of Immich
+3.1.0 to 3.4.3. A ranked or Best of read that spans more than one page can then
+see a photo repeated on a later page. Pictaria Server 1.2.6 and later drop the
+repeat; see
+[Smart Album text-search pagination](#smart-album-text-search-pagination).
+Metadata search in Immich 4.0 keeps its ID tie-break, so Smart Albums built
+from filters alone are not affected.
+
+**Caption writeback** keeps working: Immich 4.0 still serves
+`PUT /assets/{id}`, which Immich marks for removal in Immich 5. See
+[Other compatibility caveat](#other-compatibility-caveat).
+
+**Numbered search pages.** Immich deprecates the `page` field of its search
+requests in favor of a cursor. Immich 4.0 still accepts it, and Pictaria Server
+still uses it. No removal date has been announced.
 
 ## Before upgrading Immich
 

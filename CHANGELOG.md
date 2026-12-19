@@ -9,6 +9,23 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Ranked and Best of Smart Albums no longer fail with "Immich smart search
+  returned repeated asset entries" or "Immich Best of search returned repeated
+  asset entries" when Immich repeats a photo across result pages (PIC-493).
+  Immich 2.x, 3.0.x and 4.0 order text-search results by score alone, so photos
+  with the same score can change places between pages: one comes back on a
+  later page and another is never returned. Immich 3.1.0 to 3.4.3 also order
+  them by ID. A read that spans more than one page now drops the repeat, keeps
+  going, and writes one log line with the number dropped. The photo that was
+  never returned is missing from that run, and comes back only when Immich
+  returns it. Smart Albums built from filters alone still refuse a repeat and
+  leave the album unchanged. See
+  [Smart Album text-search pagination](docs/IMMICH-COMPATIBILITY.md#smart-album-text-search-pagination).
+  - The [Immich compatibility guide](docs/IMMICH-COMPATIBILITY.md#immich-40)
+    has an Immich 4.0 section saying what was checked (PIC-494). Its caption
+    writeback note is corrected: Immich 4.0 still serves `PUT /assets/{id}`,
+    and Immich marks it for removal in Immich 5.
+
 - Voice searches such as "show me photos from December 2026" or "from 2026"
   now use the local date where each photo was taken (PIC-485). An evening
   photo from New Year's Eve in California stays in December and in that year.
