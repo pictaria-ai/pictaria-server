@@ -11,7 +11,7 @@ Pictaria Server includes:
 - **Curate** — the human review workflow that decides what your frame shows (`/curate.html`). Same-moment photos collapse into **Stacks** with a suggested keeper: a silver ★ from frame-worthiness scores, or a gold ★ when the optional AI referee has compared the group side by side.
 - **Smart Albums** — saved Immich searches (people, tags, places, dates, cameras, or free-text ranked search) that keep real Immich albums up to date on a schedule (`/albums.html`). A free-text rule can run in **Best of** mode: each search hit is double-checked against your own enrichment data and the keepers are ranked by your Curate decisions and photo scores — a "Top 50" that is your best 50, not Immich's first 50. Each run re-syncs the album to its rule, and deleting a rule never deletes the Immich album itself. ([Rules, Best of, the sync.](docs/ALBUMS.md))
 - **Frame Remote** — see what each frame is showing and control it live from your phone (`/remote.html`). Multiple frames run off one server: each device reports under its own name, and a device picker appears when more than one is known so commands reach only the frame you chose. Retired or re-onboarded devices are cleaned up under Settings → Devices.
-- **Voice** — intent parsing, photo Q&A ("where was this taken?"), "what's interesting about this photo", one-shot general Q&A ("tell me …"), photo show-search, and TTS for Pictaria Frame. Try-it testers live in Settings → Voice TTS.
+- **Voice** — intent parsing, photo Q&A ("where was this taken?"), "what's interesting about this photo", one-shot general Q&A ("tell me …"), photo search and TTS for Pictaria Frame. Searches like "show me photos from December 2026" or "from 2026" use the [local date where each photo was taken](docs/IMMICH-COMPATIBILITY.md#capture-dates). Try-it testers live in Settings → Voice TTS.
 - **Frame Metrics** — what your frames have actually shown and which voice commands get used (`/metrics.html`, the "Frame" nav item). Counts only; voice transcripts are never stored.
 - **Settings** — nearly all configuration is editable at runtime from the web UI (`/settings.html`); changes apply immediately, no restart.
 - **Activity** — a local chronological history of Enrich, Curate, Frame, voice, settings, and server events (`/activity.html`), with filters and bounded JSON/CSV downloads. Sensitive content such as prompts, transcripts, captions, job logs, and provider errors is never projected into the feed.
@@ -52,7 +52,7 @@ Production installs should select an explicit reviewed release. The source
 tag and matching versioned GHCR image keep the deployment inputs aligned.
 
 ```sh
-PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
 mkdir pictaria-server && cd pictaria-server
 curl -fsSLO \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
@@ -89,7 +89,7 @@ at boot. Its inclusion of older patches and odd-numbered lines is not a
 security-update recommendation.
 
 ```sh
-PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
 git clone --branch "$PICTARIA_RELEASE" --depth 1 \
   https://github.com/pictaria-ai/pictaria-server.git
 cd pictaria-server

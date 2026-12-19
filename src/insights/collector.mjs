@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 
 import { awaitDrain } from '../lifecycle.mjs';
 import { createTraversalBudget, parseProgressingPage, UpstreamPaginationError } from '../pagination.mjs';
-import { isValidCalendarDay, isValidCaptureTimestamp } from './dates.mjs';
+import { CAPTURE_TIME_SOURCES, isValidCalendarDay, isValidCaptureTimestamp } from './dates.mjs';
 import { MAX_INSIGHTS_KNOWN_TAGS, MAX_INSIGHTS_TAG_ID_LENGTH } from './repository.mjs';
 
 const SWEEP_TRAVERSAL_TIMEOUT_MS = 2 * 60 * 60_000;
@@ -33,6 +33,13 @@ export const INSIGHTS_SWEEP_HEADROOM_MULTIPLIER = 4;
 export const INSIGHTS_GENERATED_ROW_ESTIMATE_BYTES = 256;
 
 const IMMICH_OPAQUE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+// How a snapshot counts days, months and years: in the local time where each
+// photo was taken. A snapshot without this marker predates that rule
+// (PIC-477) and counted them in UTC. The staleness check rebuilds it at the
+// next boot instead of waiting out the refresh interval, so its cards stop
+// disagreeing with the photo grids they open.
+export const INSIGHTS_DAY_BASIS = 'local';
 
 export class InsightsCollector {
   constructor({
@@ -152,8 +159,12 @@ export class InsightsCollector {
     }
     const snapshot = this.repo.getMeta('snapshot');
     const ageMs = snapshot?.generatedAt ? Date.now() - Date.parse(snapshot.generatedAt) : Infinity;
-    if (ageMs > this.config.refreshIntervalHours * 3600_000) {
-      this.log('insights snapshot stale; starting refresh');
+    // The previous snapshot stays live until the rebuilt one publishes.
+    const otherDayBasis = Boolean(snapshot) && snapshot.dayBasis !== INSIGHTS_DAY_BASIS;
+    if (ageMs > this.config.refreshIntervalHours * 3600_000 || otherDayBasis) {
+      this.log(otherDayBasis
+        ? 'insights snapshot counts days in UTC; rebuilding it in local capture time'
+        : 'insights snapshot stale; starting refresh');
       try {
         this.start();
       } catch {
@@ -576,6 +587,7 @@ export class InsightsCollector {
     });
     return {
       generatedAt: new Date().toISOString(),
+      dayBasis: INSIGHTS_DAY_BASIS,
       sweepDurationMs,
       // True when the page cap ended the sweep early: the numbers below
       // describe a bounded slice of the library, not all of it.
@@ -847,20 +859,28 @@ export function mapAsset(asset, { budget = null } = {}) {
   let nestedItems = 0;
 
   const type = boundedMetadataString(asset.type ?? 'IMAGE', `type on asset ${id}`, { required: true });
-  const rawTakenAt = exif.dateTimeOriginal ?? asset.localDateTime ?? asset.fileCreatedAt ?? null;
-  if (rawTakenAt !== null && typeof rawTakenAt !== 'string') {
-    throw new UpstreamPaginationError(`Immich asset ${id} returned an invalid capture timestamp.`);
+  // The capture time is the local wall-clock time where the photo was taken
+  // (`localDateTime`), falling back to the instants; see
+  // CAPTURE_TIME_SOURCES. Every source examined keeps the same bounds: a
+  // non-string or oversized value is a protocol-shape or resource-limit
+  // violation and fails closed. A bounded but semantically impossible date
+  // falls through to the next source; an asset with none left is retained
+  // while omitting all derived date fields.
+  let takenAt = null;
+  const examinedCaptureTimes = [];
+  for (const { field, read } of CAPTURE_TIME_SOURCES) {
+    const raw = read(asset) ?? null;
+    if (raw === null) continue;
+    if (typeof raw !== 'string') {
+      throw new UpstreamPaginationError(`Immich asset ${id} returned an invalid capture timestamp.`);
+    }
+    const bounded = boundedMetadataString(raw, `capture time on asset ${id}`);
+    examinedCaptureTimes.push([field, bounded]);
+    if (isValidCaptureTimestamp(bounded)) {
+      takenAt = bounded;
+      break;
+    }
   }
-  const boundedTakenAt = boundedMetadataString(
-    rawTakenAt,
-    `capture time on asset ${id}`,
-  );
-  // A bounded but semantically impossible camera date does not invalidate an
-  // otherwise useful asset. Retain the photo while omitting all derived date
-  // fields; protocol-shape and resource-limit violations still fail closed.
-  const takenAt = boundedTakenAt !== null && isValidCaptureTimestamp(boundedTakenAt)
-    ? boundedTakenAt
-    : null;
   const city = boundedMetadataString(exif.city, `city on asset ${id}`);
   const state = boundedMetadataString(exif.state, `state on asset ${id}`);
   const country = boundedMetadataString(exif.country, `country on asset ${id}`);
@@ -892,9 +912,11 @@ export function mapAsset(asset, { budget = null } = {}) {
   // large descriptions, profile metadata, and future fields that Insights
   // never reads; measuring those values made an unused field able to abort the
   // entire staged sweep. The field name is charged as well as the bounded
-  // value so retained metadata remains fully accounted for.
+  // value so retained metadata remains fully accounted for. Every capture
+  // time examined is charged, even one that proved invalid, so an invalid
+  // string cannot evade the decoded-byte sweep budget.
   for (const [field, value] of [
-    ['dateTimeOriginal', boundedTakenAt],
+    ...examinedCaptureTimes,
     ['city', city],
     ['state', state],
     ['country', country],

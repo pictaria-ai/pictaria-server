@@ -5,6 +5,73 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+## 1.2.6 - 2026-12-18
+
+### Fixed
+
+- Ranked and Best of Smart Albums no longer fail with "Immich smart search
+  returned repeated asset entries" or "Immich Best of search returned repeated
+  asset entries" when Immich repeats a photo across result pages (PIC-493).
+  Immich 2.x, 3.0.x and 4.0 order text-search results by score alone, so photos
+  with the same score can change places between pages. One comes back on a
+  later page and another is never returned. Immich 3.1.0 to 3.4.3 break ties
+  by photo ID. Pictaria drops the repeat, keeps reading and writes one log
+  line with the number dropped. The album still syncs normally. On a complete
+  read, a photo Immich skipped is left out and removed from the album if it
+  was already a member. It can come back only when Immich returns it.
+  A repeat within a single page or in a filters-only Smart Album still
+  stops the run and leaves the album unchanged. See
+  [Smart Album text-search pagination](docs/IMMICH-COMPATIBILITY.md#smart-album-text-search-pagination).
+  - The [Immich compatibility guide](docs/IMMICH-COMPATIBILITY.md#immich-40)
+    describes the limited checks on Immich 4.0.0 (PIC-494). That version
+    has yet to complete the full compatibility checklist. Immich 4.0 still
+    serves `PUT /assets/{id}` for caption writeback and marks it for removal
+    in Immich 5.
+
+- Voice searches such as "show me photos from December 2026" or "from 2026"
+  now use the local date where each photo was taken (PIC-485). An evening
+  photo from New Year's Eve in California stays in December and in that year.
+  The search looks for replacements when it drops photos from nearby dates.
+
+- Insights and the voice answers now count a photo's day, month and year in the
+  local time where it was taken, as Immich's own timeline does (PIC-477). They
+  previously used UTC. A photo taken at 19:30 on New Year's Eve in California
+  counted on January 1 of the next year. An early-morning photo east of UTC
+  could count on the previous day. After the next Insights refresh, photos
+  taken near midnight can change daily and yearly counts and which day or
+  month was busiest.
+  "When was this taken?" and the Interesting prompt give the local date, and
+  the collection span no longer depends on the browser's time zone. A photo
+  whose file has no time zone keeps its date.
+  - Photo grids, Send to Enrich and Send to Curate use the same local dates
+    as the Insights cards that open them.
+  - Send to Curate and queued Enrich runs still select up to 1,000 photos.
+    Coverage summaries sample up to 5,000. Each read reports truncation
+    only if another eligible photo exists beyond its limit (PIC-491).
+  - A snapshot built by an earlier version is rebuilt shortly after the server
+    starts, whatever the refresh interval. It stays visible until the rebuilt
+    one is ready, and an open Insights page picks up the rebuilt one without a
+    reload. After every Insights refresh, an open page now also fetches its
+    timeline and applied lens again and closes an open year panel.
+  - On Immich before 3.1, a photo can repeat across pages of a slice when
+    capture times tie. Send to Enrich and Send to Curate refuse the read in
+    that case. The grid shows the repeated photo once but can miss another.
+  - A photo slice with an impossible date (such as February 31) is refused
+    instead of quietly matching every date.
+  - Open in Immich links and Smart Album handoffs still use Immich's own date
+    filter, which compares the UTC instant, so near midnight they can include
+    slightly different photos. Slices queued for Enrich before the upgrade keep
+    their original window.
+  See [How time is counted](docs/INSIGHTS.md#how-time-is-counted).
+
+### Upgrade notes
+
+- Insights starts a one-time rebuild of the previous snapshot about 30 seconds
+  after the first start with Immich connected. Node.js stays at 22.24.0.
+- No persisted-state migration is needed from v1.2.5. See
+  [Upgrading to v1.2.6](docs/UPGRADING.md#upgrading-to-v126) for the checks
+  and how to return to UTC counts after rollback.
+
 ## 1.2.5 - 2026-12-18
 
 This patch updates the container's Node.js runtime to pick up the

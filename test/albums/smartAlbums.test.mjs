@@ -578,14 +578,13 @@ test('people-only search rejects malformed people metadata', async () => {
   );
 });
 
-test('searchAllAssets rejects repeated asset IDs across pages', async () => {
+// A repeat across pages is dropped (PIC-493, test/albums/smartSearchRepeats.test.mjs).
+test('searchAllAssets rejects an asset ID repeated within one page', async () => {
   await assert.rejects(
     searchAllAssets({
       immich: { getServerVersion,
-        async searchSmart({ page }) {
-          return page === 1
-            ? { assets: { items: [{ id: 'repeated', type: 'IMAGE' }], nextPage: 2 } }
-            : { assets: { items: [{ id: 'repeated', type: 'IMAGE' }], nextPage: null } };
+        async searchSmart() {
+          return { assets: { items: [{ id: 'repeated', type: 'IMAGE' }, { id: 'repeated', type: 'IMAGE' }], nextPage: null } };
         },
       },
       config: { searchPageSize: 10, maxSearchPages: 2 },
@@ -1805,10 +1804,9 @@ test('runSmartAlbumJob fails before any membership mutation when an upstream tra
       searchMetadata: async () => ({ assets: { items: [{ id: 'existing' }], nextPage: null } }),
     },
     {
-      name: 'desired search that repeats an asset across pages',
-      searchSmart: async ({ page }) => (page === 1
-        ? { assets: { items: [{ id: 'existing' }], nextPage: 2 } }
-        : { assets: { items: [{ id: 'existing' }], nextPage: null } }),
+      // A ranked repeat across pages is dropped instead (PIC-493).
+      name: 'desired search that repeats an asset within one page',
+      searchSmart: async () => ({ assets: { items: [{ id: 'existing' }, { id: 'existing' }], nextPage: null } }),
       searchMetadata: async () => ({ assets: { items: [{ id: 'existing' }], nextPage: null } }),
     },
     {

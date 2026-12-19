@@ -55,3 +55,34 @@ test('interesting photo prompt asks for a concise grounded interesting answer', 
 test('cleans provider answer for display and speech', () => {
   assert.equal(cleanProseAnswer('  "A cool thing\\nabout this photo."  '), 'A cool thing about this photo.');
 });
+
+test('the Interesting prompt gets the local date where the photo was taken', () => {
+  const westEvening = {
+    localDateTime: '2026-12-31T19:30:00.000Z',
+    fileCreatedAt: '2027-01-01T03:30:00.000Z',
+    exifInfo: { dateTimeOriginal: '2027-01-01T03:30:00.000Z' },
+  };
+  assert.equal(buildInterestingPhotoContext(westEvening).dateTaken, 'December 31, 2026');
+  assert.equal(
+    buildInterestingPhotoContext({
+      localDateTime: '2026-01-01T00:30:00.000Z',
+      exifInfo: { dateTimeOriginal: '2025-12-31T15:30:00.000Z' },
+    }).dateTaken,
+    'January 1, 2026',
+  );
+  assert.equal(
+    buildInterestingPhotoContext({
+      localDateTime: '2026-06-15T23:30:00.000Z',
+      exifInfo: { dateTimeOriginal: '2026-06-15T23:30:00.000Z' },
+    }).dateTaken,
+    'June 15, 2026',
+  );
+  // Missing or invalid localDateTime: dateTimeOriginal, then fileCreatedAt.
+  assert.equal(buildInterestingPhotoContext({ ...westEvening, localDateTime: null }).dateTaken, 'January 1, 2027');
+  assert.equal(buildInterestingPhotoContext({ ...westEvening, localDateTime: '2026-13-01T00:00:00Z' }).dateTaken, 'January 1, 2027');
+  assert.equal(buildInterestingPhotoContext({ ...westEvening, localDateTime: '2026-12-31T24:30:00Z' }).dateTaken, 'January 1, 2027');
+  assert.equal(
+    buildInterestingPhotoContext({ localDateTime: 'bad', exifInfo: {}, fileCreatedAt: '2025-03-04T05:06:07.000Z' }).dateTaken,
+    'March 4, 2025',
+  );
+});

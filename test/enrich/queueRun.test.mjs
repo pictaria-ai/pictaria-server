@@ -25,7 +25,7 @@ function fakeResponse() {
   };
 }
 
-// A slice of five images, served two per page like the paged Immich search.
+// By default, serve five images with a two-row page limit to exercise paging.
 // `covered` ids resolve as already-successful; `stuck` ids as at the
 // content-failure limit. Per-item filter behavior for run-all comes from
 // `filters` (one entry per needsWorkFilter call, i.e. per queue item).
@@ -33,6 +33,7 @@ function makeHarness({
   covered = ['a1', 'a2', 'a3'],
   stuck = [],
   all = ['a1', 'a2', 'a3', 'a4', 'a5'],
+  pageSizeLimit = 2,
   filters = null,
   currentMembers = null,
   decisionError = null,
@@ -69,13 +70,14 @@ function makeHarness({
     return { running: true };
   };
   const immich = {
-      async searchMetadata({ page }) {
-        state.searches += 1;
-        const start = (page - 1) * 2;
-        const items = all.slice(start, start + 2).map((id) => ({ id, type: 'IMAGE' }));
-        return { assets: { items, nextPage: start + 2 < all.length ? page + 1 : null } };
-      },
-    };
+    async searchMetadata({ page, size }) {
+      state.searches += 1;
+      const pageSize = Math.min(size, pageSizeLimit);
+      const start = (page - 1) * pageSize;
+      const items = all.slice(start, start + pageSize).map((id) => ({ id, type: 'IMAGE' }));
+      return { assets: { items, nextPage: start + pageSize < all.length ? page + 1 : null } };
+    },
+  };
   const enrichRunner = {
     isRunning: () => state.runnerRunning,
     isBusy: () => state.runnerRunning || state.runnerReserved,
@@ -132,6 +134,11 @@ function makeHarness({
     config: { enrichEnabled: true },
     immich,
     repo: {
+      upsertAsset() {},
+      coverageFor(assetIds) {
+        state.coverageIds = assetIds;
+        return {};
+      },
       queueGet: (id) => state.queue.find((item) => item.id === id) ?? null,
       queueMaintain: ({ protectedIds = [] } = {}) => {
         state.maintenanceProtected.push([...protectedIds]);
@@ -292,6 +299,54 @@ test('a slice matching no photos stays queued with the empty_slice error', async
   assert.equal(response.out.statusCode, 400);
   assert.equal(response.out.body.error.code, 'empty_slice');
   assert.deepEqual(state.removed, []); // could be transient — never auto-removed
+});
+
+for (const count of [1000, 1001, 1500]) {
+  test(`Send to Curate resolves the first 1,000 of ${count} photos without a date filter`, async () => {
+    const all = Array.from({ length: count }, (_, i) => `photo-${i}`);
+    const { handler, state } = makeHarness({ all, pageSizeLimit: 1000 });
+    const response = fakeResponse();
+    await handler(
+      jsonRequest('POST', { filters: { personIds: ['p1'] } }),
+      response,
+      new URL('http://x/api/review/send'),
+    );
+    assert.equal(response.out.statusCode, 200);
+    assert.deepEqual(state.reviewListed, [{ assetIds: all.slice(0, 1000), source: 'send' }]);
+    assert.equal(response.out.body.truncated, count > 1000);
+  });
+}
+
+test('coverage samples the first 5,000 of 6,000 photos without a date filter', async () => {
+  const all = Array.from({ length: 6000 }, (_, i) => `photo-${i}`);
+  const { handler, state } = makeHarness({ all, pageSizeLimit: 1000 });
+  const response = fakeResponse();
+  await handler(
+    jsonRequest('POST', { filters: { tagIds: ['t1'] } }),
+    response,
+    new URL('http://x/api/review/coverage-summary'),
+  );
+  assert.equal(response.out.statusCode, 200);
+  assert.deepEqual(state.coverageIds, all.slice(0, 5000));
+  assert.equal(response.out.body.truncated, true);
+});
+
+test('re-opening a capped queue item includes covered photos while a normal run skips them', async () => {
+  const all = Array.from({ length: 1001 }, (_, i) => `photo-${i}`);
+  for (const reopenDecided of [false, true]) {
+    const { handler, state } = makeHarness({ all, covered: [all[0]], pageSizeLimit: 1000 });
+    const response = fakeResponse();
+    await handler(
+      jsonRequest('POST', { reopenDecided }),
+      response,
+      new URL('http://x/api/enrich/queue/88/run'),
+    );
+    assert.equal(response.out.statusCode, 202);
+    assert.deepEqual(state.started[0].assetIds, reopenDecided ? all.slice(0, 1000) : all.slice(1));
+    assert.equal(response.out.body.queuedRemaining, reopenDecided);
+    state.started[0].onFinished();
+    assert.deepEqual(state.removed, reopenDecided ? [] : [88]);
+  }
 });
 
 test('re-open runs resolve unfiltered so the finish clears decisions on the whole slice', async () => {

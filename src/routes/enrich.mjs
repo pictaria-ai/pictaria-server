@@ -643,7 +643,7 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
       }
       const filters = normalizeSliceFilters(body?.filters);
       if (!filters) {
-        sendError(response, 400, 'invalid_slice', 'At least one slice filter is required.');
+        sendError(response, 400, 'invalid_slice', 'At least one valid slice filter is required.');
         return true;
       }
       for (const key of ['personIds', 'tagIds', 'cities']) {

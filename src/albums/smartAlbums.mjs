@@ -491,87 +491,95 @@ export async function searchBestOfAssets({ immich, config, enrichRepo, query, fi
   let cutoff = 'page-limit';
   let page = 1;
   const seenPageAssetIds = new Set();
+  let droppedRepeats = 0;
   // Density is measured per full page, so the page size must not shrink to the
   // cap the way the plain path's does.
   const pageSize = config.searchPageSize;
 
-  while (pagesScanned < config.maxSearchPages) {
-    const response = await albumRead(config, () => immich.searchSmart({
-      ...buildSearchFilters(normalizedFilters),
-      query: normalizedQuery,
-      page,
-      size: pageSize,
-      type: 'IMAGE',
-      visibility: 'timeline',
-      withExif: false,
-    }));
-    const { items, nextPage } = parseSmartAlbumSearchPage(response, page, pageSize, {
-      label: 'Immich Best of search',
-      seenAssetIds: seenPageAssetIds,
-    });
-    const rawAssets = items.filter(isImageAsset);
-    pagesScanned += 1;
-    collectBestOfSignalsFor(
-      enrichRepo,
-      signals,
-      rawAssets.map((asset) => asset.id).filter((id) => !seen.has(id)),
-    );
+  try {
+    while (pagesScanned < config.maxSearchPages) {
+      const response = await albumRead(config, () => immich.searchSmart({
+        ...buildSearchFilters(normalizedFilters),
+        query: normalizedQuery,
+        page,
+        size: pageSize,
+        type: 'IMAGE',
+        visibility: 'timeline',
+        withExif: false,
+      }));
+      const parsed = parseSmartAlbumSearchPage(response, page, pageSize, {
+        label: 'Immich Best of search',
+        seenAssetIds: seenPageAssetIds,
+        dropEarlierPageRepeats: true,
+      });
+      droppedRepeats += parsed.droppedRepeats;
+      const { items, nextPage } = parsed;
+      const rawAssets = items.filter(isImageAsset);
+      pagesScanned += 1;
+      collectBestOfSignalsFor(
+        enrichRepo,
+        signals,
+        rawAssets.map((asset) => asset.id).filter((id) => !seen.has(id)),
+      );
 
-    let enrichedOnPage = 0;
-    let corroboratedOnPage = 0;
-    for (const asset of rawAssets) {
-      if (seen.has(asset.id)) {
-        continue;
-      }
-      seen.add(asset.id);
-      // Excluded photos can never join the album: skip them before any
-      // counting so they neither consume headroom nor vote on page density.
-      if (excludedAssetIds.has(asset.id)) {
-        droppedExcluded += 1;
-        continue;
-      }
-      if (!signals.enriched.has(asset.id)) {
-        notEnriched += 1;
-        continue;
-      }
-      enrichedOnPage += 1;
-      if (assetIsCorroborated(asset.id, signals)) {
-        corroboratedOnPage += 1;
-        if (survivors.size < collectLimit) {
-          survivors.set(asset.id, asset);
+      let enrichedOnPage = 0;
+      let corroboratedOnPage = 0;
+      for (const asset of rawAssets) {
+        if (seen.has(asset.id)) {
+          continue;
         }
-      } else {
-        droppedLowSignal += 1;
-      }
-    }
-
-    if (nextPage === null) {
-      cutoff = 'exhausted';
-      break;
-    }
-    if (survivors.size >= collectLimit) {
-      cutoff = 'enough';
-      break;
-    }
-
-    // A page with no enriched photos says nothing about density either way.
-    if (enrichedOnPage > 0) {
-      const rate = corroboratedOnPage / enrichedOnPage;
-      if (firstPageRate === null) {
-        firstPageRate = rate;
-      }
-      if (rate < Math.max(BEST_OF_MIN_PAGE_RATE, firstPageRate / 2)) {
-        lowStreak += 1;
-        if (lowStreak >= BEST_OF_LOW_PAGES) {
-          cutoff = 'faded';
-          break;
+        seen.add(asset.id);
+        // Excluded photos can never join the album: skip them before any
+        // counting so they neither consume headroom nor vote on page density.
+        if (excludedAssetIds.has(asset.id)) {
+          droppedExcluded += 1;
+          continue;
         }
-      } else {
-        lowStreak = 0;
+        if (!signals.enriched.has(asset.id)) {
+          notEnriched += 1;
+          continue;
+        }
+        enrichedOnPage += 1;
+        if (assetIsCorroborated(asset.id, signals)) {
+          corroboratedOnPage += 1;
+          if (survivors.size < collectLimit) {
+            survivors.set(asset.id, asset);
+          }
+        } else {
+          droppedLowSignal += 1;
+        }
       }
-    }
 
-    page = nextPage;
+      if (nextPage === null) {
+        cutoff = 'exhausted';
+        break;
+      }
+      if (survivors.size >= collectLimit) {
+        cutoff = 'enough';
+        break;
+      }
+
+      // A page with no enriched photos says nothing about density either way.
+      if (enrichedOnPage > 0) {
+        const rate = corroboratedOnPage / enrichedOnPage;
+        if (firstPageRate === null) {
+          firstPageRate = rate;
+        }
+        if (rate < Math.max(BEST_OF_MIN_PAGE_RATE, firstPageRate / 2)) {
+          lowStreak += 1;
+          if (lowStreak >= BEST_OF_LOW_PAGES) {
+            cutoff = 'faded';
+            break;
+          }
+        } else {
+          lowStreak = 0;
+        }
+      }
+
+      page = nextPage;
+    }
+  } finally {
+    logDroppedRepeats('Immich Best of search', droppedRepeats);
   }
 
   if (cutoff === 'page-limit' && maxResults !== null) {
@@ -864,34 +872,42 @@ async function searchPagedAssets({
   const pageSize = includeAllResults
     ? config.searchPageSize
     : Math.max(1, Math.min(config.searchPageSize, resultLimit));
+  let droppedRepeats = 0;
 
-  for (let pagesFetched = 0; pagesFetched < config.maxSearchPages && assetMap.size < resultLimit; pagesFetched += 1) {
-    const response = await albumRead(config, () => immich.searchSmart({
-      ...buildSearchFilters(normalizedFilters),
-      query: normalizedQuery,
-      page,
-      size: pageSize,
-      type: 'IMAGE',
-      visibility: 'timeline',
-      withExif: false,
-    }));
-    const { items, nextPage } = parseSmartAlbumSearchPage(response, page, pageSize, {
-      label: 'Immich smart search',
-      seenAssetIds: seenPageAssetIds,
-    });
-    const assets = items.filter(isImageAsset);
+  try {
+    for (let pagesFetched = 0; pagesFetched < config.maxSearchPages && assetMap.size < resultLimit; pagesFetched += 1) {
+      const response = await albumRead(config, () => immich.searchSmart({
+        ...buildSearchFilters(normalizedFilters),
+        query: normalizedQuery,
+        page,
+        size: pageSize,
+        type: 'IMAGE',
+        visibility: 'timeline',
+        withExif: false,
+      }));
+      const parsed = parseSmartAlbumSearchPage(response, page, pageSize, {
+        label: 'Immich smart search',
+        seenAssetIds: seenPageAssetIds,
+        dropEarlierPageRepeats: true,
+      });
+      droppedRepeats += parsed.droppedRepeats;
+      const { items, nextPage } = parsed;
+      const assets = items.filter(isImageAsset);
 
-    for (const asset of assets) {
-      if (assetMap.size < resultLimit) {
-        assetMap.set(asset.id, asset);
+      for (const asset of assets) {
+        if (assetMap.size < resultLimit) {
+          assetMap.set(asset.id, asset);
+        }
       }
-    }
 
-    if (nextPage === null) {
-      return toSearchResult(assetMap, false);
-    }
+      if (nextPage === null) {
+        return toSearchResult(assetMap, false);
+      }
 
-    page = nextPage;
+      page = nextPage;
+    }
+  } finally {
+    logDroppedRepeats('Immich smart search', droppedRepeats);
   }
 
   if (assetMap.size >= resultLimit) {
@@ -903,6 +919,19 @@ async function searchPagedAssets({
   throw new UpstreamPaginationError(
     `Immich smart search exceeded its ${config.maxSearchPages}-page traversal limit.`,
   );
+}
+
+// Immich smart search can return a photo again on a later page (see
+// parseSmartAlbumSearchPage). Those repeats are dropped; one line per read
+// records how many, because the photo they displaced may be missing.
+function logDroppedRepeats(label, count) {
+  if (count > 0) {
+    console.warn(
+      `[Pictaria] ${label} returned ${count} ${count === 1 ? 'photo' : 'photos'} again on a later page; `
+      + `Pictaria dropped ${count === 1 ? 'it' : 'them'} and kept reading. `
+      + 'A photo with the same score may be missing from these results.',
+    );
+  }
 }
 
 async function searchAlbumAssetIds({ immich, config, albumId }) {
