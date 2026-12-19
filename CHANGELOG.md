@@ -5,6 +5,8 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+## 1.2.6 - 2026-12-18
+
 ### Fixed
 
 - Voice searches such as "show me photos from December 2026" or "from 2026"
@@ -14,24 +16,24 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 - Insights and the voice answers now count a photo's day, month and year in the
   local time where it was taken, as Immich's own timeline does (PIC-477). They
-  used UTC: a photo taken at 19:30 on New Year's Eve in California counted on
-  January 1 of the next year, and an early-morning photo east of UTC counted on
-  the day before. After the next Insights refresh, some days, the busiest day
-  or month, and a year's count can shift by the photos taken near midnight.
+  previously used UTC. A photo taken at 19:30 on New Year's Eve in California
+  counted on January 1 of the next year. An early-morning photo east of UTC
+  could count on the previous day. After the next Insights refresh, photos
+  taken near midnight can change daily and yearly counts and which day or
+  month was busiest.
   "When was this taken?" and the Interesting prompt give the local date, and
   the collection span no longer depends on the browser's time zone. A photo
   whose file has no time zone keeps its date.
-  - A photo grid opened from a day, month, year, trip, timeline selection, tag
-    lens or favorites-tag count now holds exactly the photos the card counted,
-    each shown on the card's day.
+  - Photo grids, Send to Enrich and Send to Curate use the same local dates
+    as the Insights cards that open them.
   - A snapshot built by an earlier version is rebuilt shortly after the server
     starts, whatever the refresh interval. It stays visible until the rebuilt
     one is ready, and an open Insights page picks up the rebuilt one without a
     reload. After every Insights refresh, an open page now also fetches its
     timeline and applied lens again and closes an open year panel.
-  - On Immich before 3.1, a photo repeated across pages of a slice no longer
-    lets Send to Enrich retire a queued job as fully covered: the read is
-    refused instead, and the grid shows each photo once.
+  - On Immich before 3.1, a photo can repeat across pages of a slice when
+    capture times tie. Send to Enrich and Send to Curate refuse the read in
+    that case. The grid shows the repeated photo once but can miss another.
   - A photo slice with an impossible date (such as February 31) is refused
     instead of quietly matching every date.
   - Open in Immich links and Smart Album handoffs still use Immich's own date
@@ -39,6 +41,14 @@ All notable changes to Pictaria Server are documented here. This project follows
     slightly different photos. Slices queued for Enrich before the upgrade keep
     their original window.
   See [How time is counted](docs/INSIGHTS.md#how-time-is-counted).
+
+### Upgrade notes
+
+- Insights starts a one-time rebuild of the previous snapshot about 30 seconds
+  after the first start with Immich connected. Node.js stays at 22.24.0.
+- No persisted-state migration is needed from v1.2.5. See
+  [Upgrading to v1.2.6](docs/UPGRADING.md#upgrading-to-v126) for the checks
+  and how to return to UTC counts after rollback.
 
 ## 1.2.5 - 2026-12-18
 

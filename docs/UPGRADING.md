@@ -31,7 +31,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -52,7 +52,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.2.5` uses image tag `1.2.5`). Next, make a
+source release you selected (`v1.2.6` uses image tag `1.2.6`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -79,7 +79,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose up -d --build
@@ -113,7 +113,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.5 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -274,6 +274,42 @@ pre-flight checklist — see
 
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
+
+## Upgrading to v1.2.6
+
+Insights, slices sent to Enrich or Curate, voice photo answers and voice
+searches by month or year now use the local date where each photo was taken.
+A photo taken at 19:30 on December 31 in California counts toward December 31
+and that year. Photos taken near midnight or New Year can change daily and
+yearly counts. Voice searches use the new dates immediately.
+
+From **v1.2.5**, **persistent-state contract 15, Enrich schema 12 and settings
+version 7 remain unchanged**. The container still runs Node.js 22.24.0.
+No Immich or Pictaria Frame upgrade is required. Make a complete backup,
+install v1.2.6 and confirm the version in Settings → Server. Upgrades from
+v1.0.x or v1.1.0 still run the [v1.2 migrations](#upgrading-to-v120).
+
+With Immich connected, Insights starts a **one-time rebuild** of the old
+snapshot about 30 seconds after the first start, even if the normal refresh
+interval is much longer. The previous counts stay visible until the rebuild
+finishes. During that time a card and its photo grid can disagree. After the
+refresh, open the grid for a day with a photo taken near midnight and check
+that it appears on its local date. Restarting the server does not repeat
+the rebuild. Normal scheduled refreshes continue.
+
+Pictaria refuses a slice with an impossible date such as February 31. On
+Immich versions older than 3.1, photos taken at the same instant can change
+order between pages. If a slice read for Send to Enrich or Send to Curate
+sees the same photo twice, the server refuses the read with a “Try again”
+message. A retry can encounter the same tie. The grid shows the repeated
+photo once but may omit another photo. Slices already queued for Enrich
+keep their original time windows.
+
+**Rollback to v1.2.5.** If no other migration occurred, stop the server
+and start v1.2.5 with the same data. No restore is needed. Voice searches
+and photo grids immediately select photos by UTC again. Insights keeps the
+local counts until its next successful refresh. To start rebuilding the
+counts in UTC right away, choose **Refresh** in Insights.
 
 ## Upgrading to v1.2.5
 
