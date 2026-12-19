@@ -397,6 +397,60 @@ test('Send to Enrich and multi-city slices keep only the local days', async () =
   assert.ok(immich.metadataCalls.every((call) => call.cities === undefined));
 });
 
+// Distinct instants in the order Immich returns them, newest first.
+function slicePhotos(count) {
+  const noon = Date.parse('2026-06-15T12:00:00Z');
+  return Array.from({ length: count }, (_, i) => atInstant(`photo-${i}`, new Date(noon - i * 1000).toISOString()));
+}
+
+test('multi-city resolution keeps the same page size across cities and at the cap', async () => {
+  const photos = slicePhotos(1003);
+  photos.forEach((photo, i) => { photo.exifInfo.city = i < 2 ? 'Paris' : 'Lyon'; });
+  // Two videos in Lyon put the 1,000th photo at the end of its first page.
+  photos[2].type = 'VIDEO';
+  photos[3].type = 'VIDEO';
+  const immich = new InstantFilteringImmich(photos);
+  const result = await resolveSliceAssetIds({ immich, rawFilters: { cities: ['Paris', 'Lyon'] } });
+  assert.deepEqual(result.assetIds, photos.filter((p) => p.type === 'IMAGE').slice(0, 1000).map((p) => p.id));
+  assert.equal(result.truncated, true);
+  assert.deepEqual(immich.metadataCalls.map(({ city, page, size }) => [city, page, size]), [
+    ['Paris', 1, 1000], ['Lyon', 1, 1000], ['Lyon', 2, 1000],
+  ]);
+});
+
+test('a video beyond the cap does not prove truncation, but a later photo does', async () => {
+  const photos = slicePhotos(1002);
+  photos[1000].type = 'VIDEO';
+  for (const count of [1001, 1002]) {
+    const immich = new InstantFilteringImmich(photos.slice(0, count));
+    const result = await resolveSliceAssetIds({ immich, rawFilters: { personIds: ['p1'] } });
+    assert.deepEqual(result.assetIds, photos.slice(0, 1000).map((p) => p.id));
+    assert.equal(result.truncated, count === 1002);
+    assert.deepEqual(immich.metadataCalls.map(({ page, size }) => [page, size]), [[1, 1000], [2, 1000]]);
+  }
+});
+
+test('a dated slice ignores overflow outside the local day', async () => {
+  const photos = slicePhotos(1000);
+  const previousDay = zonedPhoto('previous', '2026-06-14T23:30:00', -8);
+  const immich = new InstantFilteringImmich([...photos, previousDay]);
+  const result = await resolveSliceAssetIds({ immich, rawFilters: { day: '2026-06-15' } });
+  assert.deepEqual(result.assetIds, photos.map((p) => p.id));
+  assert.equal(result.truncated, false);
+  assert.equal(immich.metadataCalls.length, 2);
+});
+
+test('an undated slice still refuses a genuine repeat on the overflow page', async () => {
+  const photos = slicePhotos(1001);
+  photos[1000] = photos[999];
+  const immich = new InstantFilteringImmich(photos);
+  await assert.rejects(
+    resolveSliceAssetIds({ immich, rawFilters: { personIds: ['p1'] } }),
+    /repeated asset entries/,
+  );
+  assert.deepEqual(immich.metadataCalls.map(({ page, size }) => [page, size]), [[1, 1000], [2, 1000]]);
+});
+
 test('Send to Enrich refuses a read in which Immich repeated a photo, rather than retiring the job', async () => {
   // Two photos at the same instant on June 15, one already enriched, and
   // 999 photos early on June 16. The widened June 15 window puts the 999

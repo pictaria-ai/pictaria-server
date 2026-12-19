@@ -478,17 +478,16 @@ All notable changes to Pictaria Server are documented here. This project follows
   "When was this taken?" and the Interesting prompt give the local date, and
   the collection span no longer depends on the browser's time zone. A photo
   whose file has no time zone keeps its date.
-  - A photo grid opened from a day, month, year, trip, timeline selection, tag
-    lens or favorites-tag count now holds exactly the photos the card counted,
-    each shown on the card's day.
+  - Photo grids, Send to Enrich and Send to Curate use the same local dates
+    as the Insights cards that open them.
   - A snapshot built by an earlier version is rebuilt shortly after the server
     starts, whatever the refresh interval. It stays visible until the rebuilt
     one is ready, and an open Insights page picks up the rebuilt one without a
     reload. After every Insights refresh, an open page now also fetches its
     timeline and applied lens again and closes an open year panel.
-  - On Immich before 3.1, a photo repeated across pages of a slice no longer
-    lets Send to Enrich retire a queued job as fully covered: the read is
-    refused instead, and the grid shows each photo once.
+  - On Immich before 3.1, a photo can repeat across pages of a slice when
+    capture times tie. Send to Enrich and Send to Curate refuse the read in
+    that case. The grid shows the repeated photo once but can miss another.
   - A photo slice with an impossible date (such as February 31) is refused
     instead of quietly matching every date.
   - Open in Immich links and Smart Album handoffs still use Immich's own date
