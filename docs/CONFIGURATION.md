@@ -42,7 +42,7 @@ deliberately testing another published tag.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `PICTARIA_IMAGE_TAG` | `1.2.4` | Published container image tag selected by `docker-compose.yml`. Image tags omit the `v` used by Git release refs (`1.2.4` versus `v1.2.4`). |
+| `PICTARIA_IMAGE_TAG` | `1.2.5` | Published container image tag selected by `docker-compose.yml`. Image tags omit the `v` used by Git release refs (`1.2.5` versus `v1.2.5`). |
 
 ## Required
 
