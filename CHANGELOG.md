@@ -462,6 +462,11 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Voice searches such as "show me photos from December 2026" or "from 2026"
+  now use the local date where each photo was taken (PIC-485). An evening
+  photo from New Year's Eve in California stays in December and in that year.
+  The search looks for replacements when it drops photos from nearby dates.
+
 - Insights and the voice answers now count a photo's day, month and year in the
   local time where it was taken, as Immich's own timeline does (PIC-477). They
   used UTC: a photo taken at 19:30 on New Year's Eve in California counted on
