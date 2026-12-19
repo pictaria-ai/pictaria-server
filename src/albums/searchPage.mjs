@@ -1,9 +1,18 @@
 import { UpstreamPaginationError, parseProgressingPage } from '../pagination.mjs';
 
+// dropEarlierPageRepeats is for Immich smart search only. Immich 2.x, 3.0.x and
+// 4.0 order it by score alone (3.1.0 to 3.4.3 add an ID tie-break), so photos
+// with equal scores can change places between page requests: one comes back on
+// a later page and another is never returned. With the option, a photo an earlier page returned is dropped from
+// `items` and counted in `droppedRepeats`; every other check still applies to
+// the page exactly as Immich sent it. A photo repeated within one page is
+// always refused. Metadata search stays strict: it has an ID tie-break from
+// Immich 3.1, and older versions use the legacy traversal.
 export function parseSmartAlbumSearchPage(response, currentPage, pageSize, {
   label,
   requirePeople = false,
   seenAssetIds = new Set(),
+  dropEarlierPageRepeats = false,
 } = {}) {
   const responseObject = response && typeof response === 'object' && !Array.isArray(response)
     ? response
@@ -44,7 +53,8 @@ export function parseSmartAlbumSearchPage(response, currentPage, pageSize, {
 
   const pageIds = items.map((asset) => asset.id);
   const uniquePageIds = new Set(pageIds);
-  if (uniquePageIds.size !== pageIds.length || pageIds.some((assetId) => seenAssetIds.has(assetId))) {
+  const droppedRepeats = pageIds.filter((assetId) => seenAssetIds.has(assetId)).length;
+  if (uniquePageIds.size !== pageIds.length || (droppedRepeats > 0 && !dropEarlierPageRepeats)) {
     throw new UpstreamPaginationError(`${label} returned repeated asset entries.`);
   }
 
@@ -70,10 +80,13 @@ export function parseSmartAlbumSearchPage(response, currentPage, pageSize, {
   if (items.length === 0 && nextPage !== null) {
     throw new UpstreamPaginationError(`${label} returned an empty page with a continuation.`);
   }
+  const newItems = droppedRepeats > 0
+    ? items.filter((asset) => !seenAssetIds.has(asset.id))
+    : items;
   for (const assetId of pageIds) {
     seenAssetIds.add(assetId);
   }
-  return { items, nextPage };
+  return { items: newItems, nextPage, droppedRepeats };
 }
 
 function validAssetPerson(person) {
