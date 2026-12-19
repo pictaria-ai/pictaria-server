@@ -374,12 +374,11 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
     maxItems: SLICE_MAX_ITEMS,
     timeoutMs: SLICE_TRAVERSAL_TIMEOUT_MS,
   });
+  // Immich starts each page at (page - 1) * size. Shrinking the last
+  // request to check for overflow would read earlier photos again.
+  // Keep full pages for filtered reads, which may discard most of a page.
+  const size = filterNeedsWork || localDays ? 1000 : Math.min(1000, max + 1);
   while (true) {
-    // Unfiltered, fetch just past the remaining need so an overflow item
-    // marks truncation. Filtered, always fetch full pages: most of a page
-    // may be dropped, and each page is a single batched needs-work query.
-    // A local-day bound drops the photos Immich's wider instant window adds.
-    const size = filterNeedsWork || localDays ? 1000 : Math.min(1000, max - ids.length + 1);
     let items;
     let next;
     if (Array.isArray(filters.cities)) {
