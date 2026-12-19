@@ -13,18 +13,20 @@ All notable changes to Pictaria Server are documented here. This project follows
   returned repeated asset entries" or "Immich Best of search returned repeated
   asset entries" when Immich repeats a photo across result pages (PIC-493).
   Immich 2.x, 3.0.x and 4.0 order text-search results by score alone, so photos
-  with the same score can change places between pages: one comes back on a
-  later page and another is never returned. Immich 3.1.0 to 3.4.3 also order
-  them by ID. A read that spans more than one page now drops the repeat, keeps
-  going, and writes one log line with the number dropped. The photo that was
-  never returned is missing from that run, and comes back only when Immich
-  returns it. Smart Albums built from filters alone still refuse a repeat and
-  leave the album unchanged. See
+  with the same score can change places between pages. One comes back on a
+  later page and another is never returned. Immich 3.1.0 to 3.4.3 break ties
+  by photo ID. Pictaria drops the repeat, keeps reading and writes one log
+  line with the number dropped. The album still syncs normally. On a complete
+  read, a photo Immich skipped is left out and removed from the album if it
+  was already a member. It can come back only when Immich returns it.
+  A repeat within a single page or in a filters-only Smart Album still
+  stops the run and leaves the album unchanged. See
   [Smart Album text-search pagination](docs/IMMICH-COMPATIBILITY.md#smart-album-text-search-pagination).
   - The [Immich compatibility guide](docs/IMMICH-COMPATIBILITY.md#immich-40)
-    has an Immich 4.0 section saying what was checked (PIC-494). Its caption
-    writeback note is corrected: Immich 4.0 still serves `PUT /assets/{id}`,
-    and Immich marks it for removal in Immich 5.
+    describes the limited checks on Immich 4.0.0 (PIC-494). That version
+    has yet to complete the full compatibility checklist. Immich 4.0 still
+    serves `PUT /assets/{id}` for caption writeback and marks it for removal
+    in Immich 5.
 
 - Voice searches such as "show me photos from December 2026" or "from 2026"
   now use the local date where each photo was taken (PIC-485). An evening
@@ -43,6 +45,9 @@ All notable changes to Pictaria Server are documented here. This project follows
   whose file has no time zone keeps its date.
   - Photo grids, Send to Enrich and Send to Curate use the same local dates
     as the Insights cards that open them.
+  - Send to Curate and queued Enrich runs still select up to 1,000 photos.
+    Coverage summaries sample up to 5,000. Each read reports truncation
+    only if another eligible photo exists beyond its limit (PIC-491).
   - A snapshot built by an earlier version is rebuilt shortly after the server
     starts, whatever the refresh interval. It stays visible until the rebuilt
     one is ready, and an open Insights page picks up the rebuilt one without a

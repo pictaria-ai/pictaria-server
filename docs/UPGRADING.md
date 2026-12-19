@@ -305,11 +305,30 @@ message. A retry can encounter the same tie. The grid shows the repeated
 photo once but may omit another photo. Slices already queued for Enrich
 keep their original time windows.
 
+Send to Curate and queued Enrich runs select up to 1,000 photos. The coverage
+summary samples up to 5,000. Each read keeps the same page size and reports
+truncation only when it finds another eligible photo beyond the limit.
+
+**Ranked and Best of Smart Albums.** Immich 2.x, 3.0.x and 4.0 order text
+searches by score alone. Immich 3.1.0 to 3.4.3 break ties by photo ID. If
+two photos with equal scores swap places between page requests, Immich can
+return one twice and skip the other. Pictaria now drops the repeat, keeps
+reading and logs the number dropped once per affected read. The album still
+syncs normally. On a complete read, a skipped photo stays out of the album,
+even if that means removing an existing member. It can come back only when
+Immich returns it.
+A repeat within one page or in a filters-only rule still stops the run and
+leaves the album unchanged. See the [compatibility guide](IMMICH-COMPATIBILITY.md#immich-40)
+for the limited checks on Immich 4.0.0.
+
 **Rollback to v1.2.5.** If no other migration occurred, stop the server
 and start v1.2.5 with the same data. No restore is needed. Voice searches
 and photo grids immediately select photos by UTC again. Insights keeps the
 local counts until its next successful refresh. To start rebuilding the
-counts in UTC right away, choose **Refresh** in Insights.
+counts in UTC right away, choose **Refresh** in Insights. On v1.2.5 a
+cross-page repeat once again stops a ranked or Best of run before it changes
+the album. Rolling back the server does not undo earlier membership changes
+in Immich.
 
 ## Upgrading to v1.2.5
 
