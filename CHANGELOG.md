@@ -464,6 +464,39 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Voice searches such as "show me photos from December 2026" or "from 2026"
+  now use the local date where each photo was taken (PIC-485). An evening
+  photo from New Year's Eve in California stays in December and in that year.
+  The search looks for replacements when it drops photos from nearby dates.
+
+- Insights and the voice answers now count a photo's day, month and year in the
+  local time where it was taken, as Immich's own timeline does (PIC-477). They
+  used UTC: a photo taken at 19:30 on New Year's Eve in California counted on
+  January 1 of the next year, and an early-morning photo east of UTC counted on
+  the day before. After the next Insights refresh, some days, the busiest day
+  or month, and a year's count can shift by the photos taken near midnight.
+  "When was this taken?" and the Interesting prompt give the local date, and
+  the collection span no longer depends on the browser's time zone. A photo
+  whose file has no time zone keeps its date.
+  - A photo grid opened from a day, month, year, trip, timeline selection, tag
+    lens or favorites-tag count now holds exactly the photos the card counted,
+    each shown on the card's day.
+  - A snapshot built by an earlier version is rebuilt shortly after the server
+    starts, whatever the refresh interval. It stays visible until the rebuilt
+    one is ready, and an open Insights page picks up the rebuilt one without a
+    reload. After every Insights refresh, an open page now also fetches its
+    timeline and applied lens again and closes an open year panel.
+  - On Immich before 3.1, a photo repeated across pages of a slice no longer
+    lets Send to Enrich retire a queued job as fully covered: the read is
+    refused instead, and the grid shows each photo once.
+  - A photo slice with an impossible date (such as February 31) is refused
+    instead of quietly matching every date.
+  - Open in Immich links and Smart Album handoffs still use Immich's own date
+    filter, which compares the UTC instant, so near midnight they can include
+    slightly different photos. Slices queued for Enrich before the upgrade keep
+    their original window.
+  See [How time is counted](docs/INSIGHTS.md#how-time-is-counted).
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was

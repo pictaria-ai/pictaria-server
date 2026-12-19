@@ -126,3 +126,52 @@ test('parses date parts defensively', () => {
   assert.equal(parseDateParts('2023-02-29T12:00:00Z'), null);
   assert.equal(parseDateParts('not-a-date'), null);
 });
+
+// Immich's GET /assets/:id: localDateTime is the wall-clock time where the
+// photo was taken, written as UTC; exifInfo.dateTimeOriginal and
+// fileCreatedAt are the instant.
+const WEST_EVENING = {
+  localDateTime: '2026-12-31T19:30:00.000Z',
+  fileCreatedAt: '2027-01-01T03:30:00.000Z',
+  exifInfo: { dateTimeOriginal: '2027-01-01T03:30:00.000Z' },
+};
+const EAST_MORNING = {
+  localDateTime: '2026-01-01T00:30:00.000Z',
+  fileCreatedAt: '2025-12-31T15:30:00.000Z',
+  exifInfo: { dateTimeOriginal: '2025-12-31T15:30:00.000Z' },
+};
+
+test('"When was this taken?" answers with the local date where the photo was taken', () => {
+  assert.equal(buildWhenAnswer(WEST_EVENING).text, 'This was taken on December 31, 2026.');
+  assert.equal(buildWhenAnswer(EAST_MORNING).text, 'This was taken on January 1, 2026.');
+  // No time zone in the file: Immich gives both fields the same value.
+  assert.equal(
+    buildWhenAnswer({
+      localDateTime: '2026-06-15T23:30:00.000Z',
+      exifInfo: { dateTimeOriginal: '2026-06-15T23:30:00.000Z' },
+    }).text,
+    'This was taken on June 15, 2026.',
+  );
+});
+
+test('"When was this taken?" falls back to dateTimeOriginal, then fileCreatedAt', () => {
+  // An impossible time (T24:30) is as invalid as an impossible date: the
+  // same whole-timestamp check Insights applies, so both fall back alike.
+  for (const localDateTime of [
+    undefined, null, '', '2026-02-31T19:30:00.000Z', '2026-12-31T24:30:00Z', '2026-12-31T19:60:00Z', 'not a date',
+  ]) {
+    assert.equal(
+      buildWhenAnswer({ ...WEST_EVENING, localDateTime }).text,
+      'This was taken on January 1, 2027.',
+      String(localDateTime),
+    );
+  }
+  assert.equal(
+    buildWhenAnswer({ localDateTime: 'not a date', exifInfo: {}, fileCreatedAt: '2025-03-04T05:06:07.000Z' }).text,
+    'This was taken on March 4, 2025.',
+  );
+  assert.equal(
+    buildWhenAnswer({ localDateTime: 'not a date', exifInfo: { dateTimeOriginal: 'x' } }).text,
+    "This photo doesn't have that metadata.",
+  );
+});
