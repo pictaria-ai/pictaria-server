@@ -5,7 +5,7 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
-## 1.2.5 - 2026-12-10
+## 1.2.5 - 2026-12-18
 
 This patch updates the container's Node.js runtime to pick up the
 December 2026 security release. Pictaria Server's own code is unchanged
