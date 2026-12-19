@@ -76,14 +76,14 @@ trips.
 - **Photo grids.** Immich's search compares `takenAfter` and `takenBefore` with
   the instant. For a day, month, year or range, Pictaria asks Immich for every
   instant that can fall on those local days somewhere (14 hours either side). It
-  then keeps the photos whose own local day is inside the range. A grid
-  therefore holds exactly the photos its card counted, each shown on the card's
-  day. Tag-lens and favorites-tag year counts make one statistics call for the
-  core of each year and check the photos near New Year one by one. Because the
-  window is wider than the day, even a small day can span several Immich
-  pages. Immich before 3.1 can repeat a photo across pages when capture times
-  are equal: the grid shows it once, and Send to Enrich refuses the read
-  rather than queue, or retire as fully covered, a job built on it.
+  then keeps the photos whose own local day is inside the range. Tag-lens and
+  favorites-tag year counts make one statistics call for the core of each year
+  and check the photos near New Year one by one. Because the window is wider
+  than the day, even a small day can span several Immich pages. On Immich
+  before 3.1, tied capture times can cause a photo to repeat across pages and
+  another to be skipped. The grid shows the repeated photo once. Send to Curate
+  and Enrich queue runs refuse a read that repeats a photo in the slice.
+  The queued job remains available to retry.
 - **Voice.** "When was this taken?" and the Interesting prompt use the same
   local date.
 - **Outside Insights.** Open in Immich links and Smart Album handoffs use
@@ -195,6 +195,12 @@ geotagged photo farthest from it.
 Every statistic can lead back to the photos behind it. Photo slices open in a
 browser grid with a lightbox and, where the filter can be represented safely,
 can create an Immich album through the Smart Albums engine.
+
+Send to Curate and queued Enrich runs select up to 1,000 photos at a time.
+The coverage summary samples up to 5,000. Pictaria keeps the same page size
+throughout each read, including across member cities. It marks a selection
+as truncated only when it finds another eligible photo beyond the cap.
+Videos and photos excluded by the run's filters do not count toward it.
 
 Selecting a year opens its month histogram, people, places, cameras, and
 busiest day. Selecting a month scopes the year panel and its photo actions to
