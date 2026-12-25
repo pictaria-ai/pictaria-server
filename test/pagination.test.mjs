@@ -28,3 +28,20 @@ test('traversal budgets independently cap pages, items, and elapsed time', () =>
   now = 110;
   assert.throws(() => timeBudget.beginPage(), /10ms traversal deadline/);
 });
+
+test('items arriving at the traversal deadline are rejected without changing the accepted count', () => {
+  let now = 100;
+  const budget = createTraversalBudget({ label: 'test', maxPages: 10, maxItems: 10, timeoutMs: 10, now: () => now });
+
+  budget.beginPage();
+  now = 109;
+  budget.recordItems(2);
+  budget.beginPage();
+
+  now = 110;
+  assert.throws(
+    () => budget.recordItems(1),
+    (error) => error instanceof UpstreamPaginationError && error.code === 'invalid_upstream_pagination',
+  );
+  assert.deepEqual(budget.status(), { pages: 2, items: 2 });
+});
