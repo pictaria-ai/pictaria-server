@@ -976,6 +976,57 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     assert.deepEqual(result, { before: 'visible', afterRepeat: 'visible', after: 'hidden', index: 0, nextPage: null, tiles: 1 });
   });
 
+  await t.test('Insights toasts show the server\'s own message as visible plain text', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const node = document.getElementById('toast');
+      let photosAnswer = null;
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (photosAnswer && url.pathname === '/api/insights/photos') return Promise.resolve(photosAnswer());
+        return realFetch(input, init);
+      };
+      // Opens a slice and reads the toast once its fade-in has finished.
+      const shown = async (answer) => {
+        photosAnswer = answer;
+        node.textContent = '';
+        openSlice({ title: 'Refused', filters: {} });
+        for (let i = 0; i < 100 && !(node.textContent && getComputedStyle(node).opacity === '1'); i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        const seen = { text: node.textContent, opacity: getComputedStyle(node).opacity, elements: node.childElementCount };
+        closeModal();
+        return seen;
+      };
+      const failure = (body, status, type = 'application/json') => () => new Response(body, { status, headers: { 'Content-Type': type } });
+      try {
+        return {
+          // The real server refuses a slice without filters.
+          refused: await shown(null),
+          gatewayPage: await shown(failure('<html><body>Bad Gateway</body></html>', 502, 'text/html')),
+          noMessage: await shown(failure('{"error":{"code":"x"}}', 503)),
+          notText: await shown(failure('{"error":{"message":{"nested":true}}}', 500)),
+          markup: await shown(failure(JSON.stringify({ error: { message: '<b>bold</b><img src=x>' } }), 502)),
+        };
+      } finally {
+        window.fetch = realFetch;
+      }
+    })()`);
+    const toast = (text) => ({ text: `Could not load photos: ${text}`, opacity: '1', elements: 0 });
+    assert.deepEqual(result, {
+      refused: toast('At least one valid slice filter is required.'),
+      gatewayPage: toast('Request failed: 502'),
+      noMessage: toast('Request failed: 503'),
+      notText: toast('Request failed: 500'),
+      markup: toast('<b>bold</b><img src=x>'),
+    });
+  });
+
   await t.test('Insights keeps a first-poll refresh failure visible', async () => {
     await page.navigate(`${server.base}/insights.html`);
     await page.waitFor(

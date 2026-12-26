@@ -47,8 +47,10 @@ async function api(path, options = {}) {
   if (!response.ok && response.status !== 409) {
     let message = `Request failed: ${response.status}`;
     try {
-      const body = await response.json();
-      if (body?.message) message = body.message;
+      // The Server's error shape is { error: { code, message } }. An answer
+      // without it, such as a gateway's error page, keeps the default.
+      const serverMessage = (await response.json())?.error?.message;
+      if (typeof serverMessage === 'string' && serverMessage.trim()) message = serverMessage;
     } catch { /* keep default */ }
     throw new Error(message);
   }
@@ -58,8 +60,9 @@ async function api(path, options = {}) {
 function toast(message) {
   const node = el('toast');
   node.textContent = message;
-  node.classList.add('show');
-  setTimeout(() => node.classList.remove('show'), 2600);
+  node.classList.add('visible');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => node.classList.remove('visible'), 2600);
 }
 
 function showLogin() {
