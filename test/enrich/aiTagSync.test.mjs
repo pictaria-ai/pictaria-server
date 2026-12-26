@@ -151,11 +151,12 @@ test('deleted photo is skipped; disabled Enrich pauses and a slice is bounded', 
 
 test('a silently dropped removal is verified and never acknowledged as synced', async () => {
   await fixture(async ({ seed, immich, repo, sync }) => {
-    const assetId = seed(1); immich.photos.get(assetId).add('ai/scene/old'); immich.dropRemoval = true;
+    const assetId = seed(1, []); immich.photos.get(assetId).add('ai/scene/old'); immich.dropRemoval = true;
     await sync.tick(); assert.equal(repo.aiTagSync.status().written, 0); assert.equal(repo.aiTagSync.status().pending, 1);
     assert.match(repo.aiTagSync.status().lastError, /Still present/);
     immich.dropRemoval = false; sync.retry(); await sync.tick();
     assert.equal(repo.aiTagSync.status().written, 1);
+    assert.deepEqual([...immich.photos.get(assetId)], []);
   });
 });
 
