@@ -5,7 +5,7 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
-## 1.2.7 - 2026-12-25
+## 1.2.7 - 2026-12-26
 
 This patch makes Smart Albums, Enrich, Curate and Insights work better with
 Immich 4. It was tested with Immich 4.0.1. See
