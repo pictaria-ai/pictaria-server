@@ -464,6 +464,14 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- A day grid in Insights no longer waits for a busy neighbouring day (PIC-489).
+  Since 1.2.6 a grid also reads the photos close to its day and drops those
+  that belong to the day before or after. Next to a day with 2,000 photos, that
+  took about 20 Immich calls before the first photo appeared (east of UTC) or
+  before the last **Load more** finished (west of UTC). It now takes one to
+  three. Grids for a trip, month or year next to a busy day gain too. The
+  photos a grid shows and their order are unchanged, and nothing new is stored.
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was

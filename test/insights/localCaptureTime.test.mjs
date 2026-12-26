@@ -367,7 +367,7 @@ test('the grid skips pages with no photo on the local day instead of returning t
     // widened Dec 31 window and is dropped.
     const first = await openGrid(handler, { day: '2026-12-31' }, 1, 1);
     assert.deepEqual(first.items.map((item) => item.id), ['west-later']);
-    assert.equal(first.nextPage, 3);
+    assert.deepEqual(first.nextPage, { o: 2 });
     const second = await openGrid(handler, { day: '2026-12-31' }, first.nextPage, 1);
     assert.deepEqual(second.items.map((item) => item.id), ['west-evening']);
     assert.equal(second.nextPage, null);
@@ -380,6 +380,118 @@ test('the grid skips pages with no photo on the local day instead of returning t
   });
 });
 
+// `count` photos spread evenly between two wall-clock hours of a local day.
+function dayPhotos(prefix, count, day, offsetHours, { from = 0, to = 24, city = null } = {}) {
+  const start = Date.parse(`${day}T00:00:00.000Z`) + from * 3600_000;
+  return Array.from({ length: count }, (_, i) => {
+    const local = new Date(start + Math.floor(((i + 0.5) / count) * (to - from) * 3600_000)).toISOString();
+    return zonedPhoto(`${prefix}-${i}`, local.slice(0, -1), offsetHours, { city });
+  });
+}
+
+// Every grid request of a slice: the photos it returned and the Immich pages
+// it read, as [page, size].
+async function gridRequests(immich, filters, page = 1) {
+  const handler = routes({ repo: null, immich });
+  const requests = [];
+  while (page !== null) {
+    const before = immich.metadataCalls.length;
+    const body = await openGrid(handler, filters, page);
+    requests.push({
+      ids: body.items.map((item) => item.id),
+      read: immich.metadataCalls.slice(before).map((call) => [call.page, call.size]),
+    });
+    page = body.nextPage;
+  }
+  return requests;
+}
+
+const newestFirst = (photos) => [...photos]
+  .sort((a, b) => Date.parse(b.fileCreatedAt) - Date.parse(a.fileCreatedAt))
+  .map((photo) => photo.id);
+
+test('a day grid next to a busy day reads the neighbour in Immich\'s largest pages', async () => {
+  // With all 2,000 neighbours inside the window, two whole pages precede the
+  // day's first photo (or follow its last one).
+  for (const { offset, neighbour, hours, reads } of [
+    { offset: 9, neighbour: '2026-06-16', hours: {}, reads: [2] },
+    { offset: 9, neighbour: '2026-06-16', hours: { from: 10, to: 20 }, reads: [3] },
+    { offset: -8, neighbour: '2026-06-14', hours: {}, reads: [1, 1] },
+    { offset: -8, neighbour: '2026-06-14', hours: { from: 10, to: 20 }, reads: [1, 2] },
+  ]) {
+    const label = `UTC${offset} ${JSON.stringify(hours)}`;
+    const own = dayPhotos('own', 50, '2026-06-15', offset);
+    const immich = new InstantFilteringImmich([...own, ...dayPhotos('neighbour', 2000, neighbour, offset, hours)]);
+    const requests = await gridRequests(immich, { day: '2026-06-15' });
+    assert.deepEqual(requests.map((request) => request.read.length), reads, label);
+    assert.ok(immich.metadataCalls.every((call) => call.size === 1000), label);
+    assert.deepEqual(requests.flatMap((request) => request.ids), newestFirst(own), label);
+
+    // The coverage line under the title resolves the same day beside it.
+    immich.metadataCalls.length = 0;
+    const resolved = await resolveSliceAssetIds({ immich, rawFilters: { day: '2026-06-15' }, max: 5000 });
+    assert.equal(resolved.assetIds.length, 50, label);
+    assert.ok(immich.metadataCalls.length <= 3, label);
+  }
+});
+
+test('a day grid hands out a large page in parts, each photo once and newest instant first', async () => {
+  // Photos of the day from two zones, so their instants interleave with both
+  // neighbouring days.
+  const own = [...dayPhotos('tokyo', 160, '2026-06-15', 9), ...dayPhotos('california', 90, '2026-06-15', -8)];
+  const immich = new InstantFilteringImmich([
+    ...own,
+    ...dayPhotos('next', 70, '2026-06-16', 9),
+    ...dayPhotos('previous', 70, '2026-06-14', -8),
+  ]);
+  const requests = await gridRequests(immich, { day: '2026-06-15' });
+  assert.deepEqual(requests.map((request) => request.ids.length), [100, 100, 50]);
+  assert.deepEqual(requests.map((request) => request.read), [[[1, 1000]], [[1, 1000]], [[1, 1000]]]);
+  assert.deepEqual(requests.flatMap((request) => request.ids), newestFirst(own));
+
+  // A tab opened before the upgrade still holds a page number, counted in
+  // grid-sized pages.
+  const { wide } = localDayInstantWindow('2026-06-15', '2026-06-15');
+  const inWindow = immich.assets.filter((photo) => photo.fileCreatedAt >= wide.takenAfter && photo.fileCreatedAt <= wide.takenBefore);
+  const ownIds = new Set(own.map((photo) => photo.id));
+  const resumed = await gridRequests(immich, { day: '2026-06-15' }, 2);
+  assert.deepEqual(
+    resumed.flatMap((request) => request.ids),
+    newestFirst(inWindow).slice(100).filter((id) => ownIds.has(id)),
+  );
+});
+
+test('a range grid starts with a grid-sized page and reads on in the largest ones', async () => {
+  const own = dayPhotos('own', 250, '2026-06-30', 9);
+  const immich = new InstantFilteringImmich([...own, ...dayPhotos('next', 400, '2026-07-01', 9, { from: 10, to: 20 })]);
+  const requests = await gridRequests(immich, { takenAfter: '2026-06-01', takenBefore: '2026-06-30' });
+  assert.deepEqual(requests.map((request) => request.read), [
+    [[1, 100], [1, 1000]], // July 1 fills the first page
+    [[6, 100]],
+    [[7, 100]],
+  ]);
+  assert.deepEqual(requests.flatMap((request) => request.ids), newestFirst(own));
+});
+
+test('a multi-city day grid reads past a busy neighbour in each city', async () => {
+  const own = ['Kyoto', 'Osaka'].map((city) => dayPhotos(`own-${city}`, 120, '2026-06-15', 9, { city }));
+  const immich = new InstantFilteringImmich([
+    ...own.flat(),
+    ...dayPhotos('next', 1500, '2026-06-16', 9, { city: 'Kyoto', from: 10, to: 20 }),
+  ]);
+  const requests = await gridRequests(immich, { cities: ['Kyoto', 'Nara', 'Osaka'], day: '2026-06-15' });
+  assert.deepEqual(requests.flatMap((request) => request.ids), own.flatMap(newestFirst));
+  assert.deepEqual(immich.metadataCalls.map((call) => [call.city, call.page, call.size]), [
+    ['Kyoto', 1, 1000], ['Kyoto', 2, 1000], // 100 photos
+    ['Kyoto', 2, 1000], // the other 20
+    ['Nara', 1, 1000], ['Osaka', 1, 1000],
+    ['Osaka', 1, 1000],
+  ]);
+  // The cursor of a tab opened before the upgrade: city 2, second page of 100.
+  const resumed = await gridRequests(immich, { cities: ['Kyoto', 'Nara', 'Osaka'], day: '2026-06-15' }, { ci: 2, p: 2 });
+  assert.deepEqual(resumed.map((request) => request.ids), [newestFirst(own[1]).slice(100)]);
+});
+
 test('Send to Enrich and multi-city slices keep only the local days', async () => {
   const immich = new InstantFilteringImmich(LIBRARY);
   const resolved = await resolveSliceAssetIds({ immich, rawFilters: { day: '2026-12-31' } });
@@ -390,7 +502,7 @@ test('Send to Enrich and multi-city slices keep only the local days', async () =
   let result = await searchCitiesPage({ immich, filters, cursor: undefined, size: 1 });
   // London's only photo is local Jan 1: skipped inline to Los Angeles.
   assert.deepEqual(result.items.map((item) => item.id), ['west-later']);
-  assert.deepEqual(result.nextPage, { ci: 1, p: 2 });
+  assert.deepEqual(result.nextPage, { ci: 1, o: 1 });
   result = await searchCitiesPage({ immich, filters, cursor: result.nextPage, size: 1 });
   assert.deepEqual(result.items.map((item) => item.id), ['west-evening']);
   assert.equal(result.nextPage, null);
