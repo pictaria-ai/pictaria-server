@@ -5,6 +5,14 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+### Documentation
+
+- The notes on the reserved `STT_PROVIDER` setting no longer say that
+  speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
+  speech-recognition service configured on its Android device, and that service
+  may process audio on the provider's servers. Pictaria Server does not receive
+  the recording. Nothing about how voice commands work has changed.
+
 ## 1.2.6 - 2026-12-18
 
 ### Fixed
