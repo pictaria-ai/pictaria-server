@@ -28,8 +28,9 @@ Immich 4. It was tested with Immich 4.0.1. See
   (PIC-535). The Server now believes such an answer only while Immich otherwise
   answers normally. Until then the photo stays queued and does not use up an
   attempt. For a photo that really is gone, Immich answers "Not found or no
-  asset.read access"; that photo is now skipped at once instead of being tried
-  five times and reported as failed. **Retry sync** in Enrich (AI tags) and
+  asset.read access". That photo is now skipped, as long as Immich still lists
+  at least one other photo, instead of being tried five times and reported as
+  failed. **Retry sync** in Enrich (AI tags) and
   **Write existing captions now** in Settings (captions) now also check photos
   again that were skipped as not found, including those skipped by earlier
   versions. Photos with your own description stay untouched.
