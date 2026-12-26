@@ -26,10 +26,10 @@ in the same private, unencrypted settings file as before; protect the snapshot.
    settings, new environment variables, and any compatibility notices for the
    release you are moving to.
 2. **Create a fresh backup and confirm it completed.** Use **Back up now** in
-   Settings → Backups, or run the command in [BACKUP.md](BACKUP.md), then
-   confirm the newest snapshot is complete. If snapshots are failing, fix
-   that first. This manual pre-upgrade snapshot is the recovery point for an
-   ordinary code-only release.
+   Settings → Backups, then confirm the newest snapshot is complete. From
+   v1.2.7 on, you can also run the command in [BACKUP.md](BACKUP.md). If
+   snapshots are failing, fix that first. This manual pre-upgrade snapshot is
+   the recovery point for an ordinary code-only release.
 3. **Note the snapshot name and running version.** Settings → Server shows
    `Pictaria Server v<version>`. You need it to roll back, or to report a
    problem.
@@ -44,7 +44,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -65,7 +65,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.2.6` uses image tag `1.2.6`). Next, make a
+source release you selected (`v1.2.7` uses image tag `1.2.7`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -92,7 +92,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose up -d --build
@@ -134,7 +134,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -298,11 +298,67 @@ to know which upgrade caused it.
 
 ## Upgrading to v1.2.7
 
-In v1.2.0 through v1.2.6, a Curate decision could remove Immich `ai/*`
-tags from a photo sent straight to Curate without enrichment. Starting
-with v1.2.7, Curate syncs those tags only if this Server has a successful
-enrichment on record for that photo. Upgrading cannot restore tags that
-earlier versions already removed.
+v1.2.7 makes Smart Albums, Enrich, Curate and Insights work better with
+Immich 4. It was tested with
+[Immich 4.0.1](IMMICH-COMPATIBILITY.md#immich-40). It also fixes a case in
+which the Server could crash or lose recent changes when another program used
+its database files.
+
+From **v1.2.6**, **persistent-state contract 15, Enrich schema 12 and settings
+version 7 remain unchanged**. The container still runs Node.js 22.24.0.
+No Immich or Pictaria Frame upgrade is required. Make a complete backup,
+install v1.2.7 and confirm the version in Settings → Server. Upgrades from
+v1.0.x or v1.1.0 still run the [v1.2 migrations](#upgrading-to-v120).
+
+What you may notice:
+
+- **A ranked or Best of album can wait for you.** If an update would leave
+  fewer than half of the album's photos, Pictaria leaves the album unchanged
+  and says why in **Albums → Managed Albums**. This also happens when you
+  caused the drop yourself, for example by lowering **Limit**. Choose
+  **Update anyway** if you expect the smaller album. See
+  [When an album stays unchanged](ALBUMS.md#when-an-album-stays-unchanged).
+- **Captions and AI tags are no longer dropped by mistake.** If Immich reports
+  a photo as missing only because it is restarting, in maintenance or being
+  upgraded, the photo stays queued. Earlier versions could drop it for good. To
+  check photos again that were skipped as not found, choose **Retry sync** in
+  Enrich for AI tags, or **Write existing captions now** in Settings for
+  captions. If Immich cannot be reached at all, a caption still fails after
+  five tries. **Write existing captions now** queues it again.
+- **Manual backups next to a running Server are safe.** In v1.2.6 and earlier,
+  repeated runs of `bin/backup.mjs` could crash a busy Server. If a database
+  tool or a second Server used the same data and then closed, a later crash or
+  power cut could lose changes the Server had already saved. Still keep the
+  Server as the only program that writes to its data. See
+  [Backups](BACKUP.md).
+- **Curate leaves `ai/*` tags from elsewhere alone.** In v1.2.0 through
+  v1.2.6, a Curate decision could remove Immich `ai/*` tags from a photo sent
+  straight to Curate without enrichment. Starting with v1.2.7, Curate syncs
+  those tags only if this Server has a successful enrichment on record for
+  that photo. Upgrading cannot restore tags that earlier versions already
+  removed.
+- **Send to Curate reaches the rest of a large slice.** Close the slice, open
+  it again and send it again to add the next 1,000 photos.
+- **Insights shows short pop-up messages**, both confirmations and errors.
+  Earlier versions never displayed them.
+- **Search engines are asked to stay away.** Every answer carries a `noindex`
+  header, and `/robots.txt` answers without a login. This is not access
+  control. Still do not
+  [expose the Server directly to the internet](../README.md#exposing-beyond-your-lan).
+
+If you also plan to move to Immich 4, do that separately and follow the
+[upgrade checklist](IMMICH-COMPATIBILITY.md#before-upgrading-immich). Pause
+ranked and Best of albums before rebuilding Smart Search. The new size check
+cannot notice every incomplete search.
+
+**Rollback to v1.2.6.** If no other migration occurred, stop the server and
+start v1.2.6 with the same data. No restore is needed. v1.2.6 has no size
+check: it ignores a waiting album update, and the next scheduled or manual run
+applies whatever the search returns. If you go back while Immich is rebuilding
+Smart Search, pause ranked and Best of albums first. The other changes above
+go back to their earlier behavior too: on v1.2.6, use the automatic backups
+instead of `bin/backup.mjs`, and stop the server before another program uses
+its data. Rolling back does not undo changes already made in Immich.
 
 ## Upgrading to v1.2.6
 
