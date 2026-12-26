@@ -4,7 +4,7 @@ import { AI_ATTEMPT_SCHEMA } from '../curate/ai-attempts.mjs';
 import { RANK_SCHEMA, RANK_MEMBER_SCHEMA } from '../curate/rank-store.mjs';
 import { CURATE_SCHEMA, CORRECTION_ACTION_SCHEMA, installCurateTriggers } from '../curate/schema.mjs';
 import { CurateRepository } from '../curate/repository.mjs';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -671,11 +671,14 @@ export class Repository {
   }
 
   backupTo(outputPath) {
-    mkdirSync(dirname(String(outputPath)), { recursive: true });
-    // Checkpoint the WAL so a plain file copy is a complete snapshot.
-    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    copyFileSync(this.databasePath, String(outputPath));
-    return String(outputPath);
+    // Keep this synchronous snapshot inside SQLite. A plain copy closes a
+    // descriptor for the live source and drops all of its POSIX locks.
+    const path = String(outputPath);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    // VACUUM INTO needs a fresh destination. Reserve it privately first.
+    writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
+    this.db.prepare('VACUUM INTO ?').run(path);
+    return path;
   }
 
   // Monotonic counter of writes to review-relevant state: assets, processing

@@ -178,6 +178,12 @@ existing durable sync queue. The multi-keeper comparison UI follows separately.
   operation deliberately materializes it as a new private copy. Filesystem
   ownership is deployment metadata, not proof of integrity, so a usable file
   is not rejected solely because its numeric UID differs after a restore.
+  SQLite preflight checks restored files with no-follow descriptors before
+  the stores and workers start. Once a database may be open, even a separate
+  descriptor closed by a worker can drop all POSIX locks on that file.
+  Store preparation (Voice shares `frame.db` with the ledger), permission
+  checks, inventory sealing and backup validation therefore recheck file
+  identities with `lstat` and leave live file I/O to SQLite.
 - **Activity history**: structured operational events share the enrichment
   database so existing snapshot/restore coverage applies. Writes are bounded,
   privacy-allowlisted, and fail open; existing Enrich and Curate domain records

@@ -303,6 +303,7 @@ export function validatePersistentStatePaths(config, statPath = statSync) {
     { label: 'persistent-state inventory', path: config.persistentState.inventoryPath },
     { label: 'persistent-state marker', path: config.persistentState.markerPath },
     { label: 'legacy settings marker', path: config.persistentState.legacySettingsMarkerPath },
+    { label: 'server ownership lock', path: `${config.databasePath}.server-owner.sqlite` },
   ];
   const configured = [
     { label: 'DATABASE_PATH', path: config.databasePath },

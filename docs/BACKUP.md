@@ -127,6 +127,9 @@ itself is never copied into a snapshot.
 **Do not** back up a live SQLite database with a plain file copy — a write
 during the copy can produce a torn, unopenable file. Pictaria's backups use
 SQLite's online-backup API, which is safe while the server runs.
+Pictaria Server keeps its SQLite locks during permission checks and backups.
+Keep the Server as the only writer. Stop it before using another tool to
+modify a database, replace a file, or restore a snapshot.
 
 ## Built-in automatic backups
 
@@ -334,7 +337,9 @@ protected state, not merely an unsafe access path.
 
 The server holds an auxiliary `<Enrich database path>.server-owner.sqlite` lock
 for its lifetime. It is not backup state and is not included in Pictaria backup
-archives. Do not delete or replace it or its companion
+archives. Keep that path separate from all configured state. The Server
+refuses a linked lock file or a configured store that shares its path.
+Do not delete or replace it or its companion
 `<Enrich database path>.server-owner.sqlite-journal` while a server is running:
 another server could then claim a different lock file, or the active SQLite
 transaction could be disrupted. The lock releases automatically when the

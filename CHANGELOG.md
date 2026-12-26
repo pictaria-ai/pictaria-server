@@ -7,6 +7,11 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Runtime and security
 
+- Keep SQLite locks while Pictaria Server checks file permissions and backs
+  up live databases (PIC-555). Repeated manual backups could crash a busy
+  Server. If another program opened and closed a database read-write, a
+  later abrupt shutdown could lose changes the Server had already saved.
+
 - Move the container to Node 24.24.0 LTS, pinned to the official multi-platform
   image index digest, and run CI and release validation on the exact Node
   version recorded in `.node-version`. This picks up
