@@ -311,6 +311,7 @@ function normalizeJob(job) {
     lastSuccessAt: job.lastSuccessAt || null,
     nextRunAt: job.nextRunAt || null,
     lastError: job.lastError || null,
+    lastHold: job.lastHold || null,
     lastResult: job.lastResult || null,
     scheduleQuarantined: Boolean(job.scheduleQuarantined),
     scheduleConfirmation: typeof job.scheduleConfirmation === 'string'
