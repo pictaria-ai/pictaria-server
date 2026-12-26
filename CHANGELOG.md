@@ -5,6 +5,16 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+### Security
+
+- Pictaria Server now asks search engines not to index it (PIC-525). Every
+  answer carries `X-Robots-Tag: noindex, nofollow`, and `/robots.txt` disallows
+  everything and needs no login. A Server that someone made reachable from the
+  internet could previously turn up in search results like any website; now that
+  is less likely, though a search engine may still list a bare address that
+  other sites link to. This does not restrict access: a Server still should not
+  be [exposed directly to the internet](README.md#exposing-beyond-your-lan).
+
 ### Documentation
 
 - The notes on the reserved `STT_PROVIDER` setting no longer say that
