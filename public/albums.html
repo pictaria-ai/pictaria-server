@@ -138,6 +138,13 @@
     .job-meta-row { display: flex; flex-wrap: wrap; gap: 6px; }
     .job-meta-row span + span::before { content: "|"; margin-right: 6px; color: var(--p-line); }
     .job-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+    .job-hold {
+      grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      border-top: 1px solid var(--p-line); padding-top: 10px; font-size: 13px;
+    }
+    .job-hold span { flex: 1 1 290px; overflow-wrap: anywhere; }
+    .job-hold strong { color: var(--p-gold); }
+    .job-hold .p-btn { border-color: var(--p-gold); }
     .mini-input { width: 72px; }
     .mini-checkbox-label { min-height: 32px; }
 

@@ -510,6 +510,11 @@ All notable changes to Pictaria Server are documented here. This project follows
   fields when Immich explicitly returns `null`, preventing stale grouping evidence.
   Fields absent from a partial response still preserve their cached values.
 
+- Ranked and Best of Smart Albums now stay unchanged when an update would
+  leave fewer than half their photos. Managed Albums explains why. You can
+  approve a smaller, nonempty result once with **Update anyway**. Filter-only
+  albums still update as before.
+
 ## 1.2.6 - 2026-12-18
 
 ### Fixed
