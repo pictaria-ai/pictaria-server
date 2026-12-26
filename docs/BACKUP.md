@@ -337,7 +337,9 @@ protected state, not merely an unsafe access path.
 
 The server holds an auxiliary `<Enrich database path>.server-owner.sqlite` lock
 for its lifetime. It is not backup state and is not included in Pictaria backup
-archives. Do not delete or replace it or its companion
+archives. Keep that path separate from all configured state. The Server
+refuses a linked lock file or a configured store that shares its path.
+Do not delete or replace it or its companion
 `<Enrich database path>.server-owner.sqlite-journal` while a server is running:
 another server could then claim a different lock file, or the active SQLite
 transaction could be disrupted. The lock releases automatically when the

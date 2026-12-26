@@ -1,6 +1,7 @@
 import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { assertPrivateDatabasePath } from '../privateDatabase.mjs';
 
 // A separate SQLite file is an OS-released lifetime mutex, not application
 // state. Keeping the transaction off the main database lets ordinary readers,
@@ -15,7 +16,11 @@ export function acquireServerOwner(databasePath) {
     if (error.code !== 'ENOENT') throw error;
     canonical = resolve(realpathSync(dirname(path)), basename(path));
   }
-  const db = new DatabaseSync(`${canonical}.server-owner.sqlite`);
+  // Ownership precedes preflight. A restored link must not put this lock
+  // on a database that preflight is about to open and close.
+  const ownerPath = `${canonical}.server-owner.sqlite`;
+  assertPrivateDatabasePath(ownerPath, { allowMissing: true, readOnly: false });
+  const db = new DatabaseSync(ownerPath);
   try {
     db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');
     return { close: () => db.close() };
