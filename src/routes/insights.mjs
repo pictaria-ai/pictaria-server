@@ -350,7 +350,8 @@ function mapPhotoItems(result) {
 // `scannedImages` means "nothing left to analyze", as opposed to a slice
 // matching nothing at all.
 // With `keepPartial`, a slice too long to scan to its end still yields the
-// photos found so far, marked truncated. Without any, the limit is an error.
+// photos found so far, marked `incomplete`: whether more are left is unknown.
+// Without any, the limit is an error.
 export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, filterNeedsWork = null, keepPartial = false }) {
   const filters = normalizeSliceFilters(rawFilters);
   if (!filters) {
@@ -368,6 +369,7 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
   const seenIds = new Set();
   let cursor;
   let truncated = false;
+  let incomplete = false;
   let scannedImages = 0;
   let failureLimitedCount = 0;
   let discardedCount = 0;
@@ -401,7 +403,7 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
       }
     } catch (error) {
       if (!keepPartial || ids.length === 0 || !(error instanceof TraversalLimitError)) throw error;
-      truncated = true;
+      incomplete = true;
       break;
     }
     for (const item of items) {
@@ -433,7 +435,7 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
     }
     cursor = next;
   }
-  return { assetIds: ids, assets, truncated, scannedImages, coveredAssetIds, failureLimitedCount, discardedCount };
+  return { assetIds: ids, assets, truncated, incomplete, scannedImages, coveredAssetIds, failureLimitedCount, discardedCount };
 }
 
 // One "page" of a multi-city slice: pages through member cities in order,

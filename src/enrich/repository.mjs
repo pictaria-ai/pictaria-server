@@ -1372,9 +1372,19 @@ export class Repository {
   }
 
   // A slice search shows that a photo exists, where it is and when it was
-  // taken. Keep that current for listed photos (it decides their Stacks)
-  // without touching the metadata such a search leaves out.
-  refreshListedAssets(assets) {
+  // taken. Which of these photos are stored differently?
+  changedAssets(assets) {
+    const same = this.db.prepare(
+      `SELECT 1 FROM assets WHERE asset_id = ? AND missing_since IS NULL
+         AND original_path IS COALESCE(?, original_path) AND file_created_at IS COALESCE(?, file_created_at)`,
+    );
+    return assets.filter((asset) => !same.get(asset.id, asset.originalPath, asset.fileCreatedAt));
+  }
+
+  // Take that over (the capture time decides a photo's Stack) without touching
+  // the metadata such a search leaves out.
+  refreshAssets(assets) {
+    if (assets.length === 0) return;
     const now = utcNow();
     const refresh = this.db.prepare(
       `
@@ -1385,19 +1395,12 @@ export class Repository {
         file_created_at=COALESCE(excluded.file_created_at, assets.file_created_at),
         missing_since=NULL,
         last_seen_at=excluded.last_seen_at
-      WHERE assets.missing_since IS NOT NULL
-        OR COALESCE(excluded.original_path, assets.original_path) IS NOT assets.original_path
-        OR COALESCE(excluded.file_created_at, assets.file_created_at) IS NOT assets.file_created_at
       `,
     );
-    let refreshed = 0;
     this.transaction(() => {
-      for (const asset of assets) {
-        refreshed += Number(refresh.run(asset.id, asset.originalPath, asset.fileCreatedAt, now, now).changes);
-      }
+      for (const asset of assets) refresh.run(asset.id, asset.originalPath, asset.fileCreatedAt, now, now);
     });
-    if (refreshed > 0) this.#reviewStateChanged();
-    return refreshed;
+    this.#reviewStateChanged();
   }
 
   // BM25-ranked caption search. The query is free text; it's tokenized and

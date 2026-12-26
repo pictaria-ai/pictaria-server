@@ -2960,6 +2960,7 @@ el('modalCurateBtn').addEventListener('click', async () => {
     const extras = [
       body.alreadyListed ? `${body.alreadyListed.toLocaleString()} already there` : null,
       body.truncated ? 'capped at 1,000 — send again for the rest' : null,
+      body.incomplete ? 'the slice could not be read to its end, so some photos may be missing' : null,
     ].filter(Boolean).join('; ');
     sliceToast(slice, `${body.added.toLocaleString()} photo${body.added === 1 ? '' : 's'} added to Curate${extras ? ` (${extras})` : ''}`);
   } catch {

@@ -65,7 +65,7 @@ test('sending a slice again continues with the photos that are not on the review
       for (const [added, alreadyListed, truncated] of sends) {
         const { status, body } = await send();
         assert.equal(status, 200);
-        assert.deepEqual(body, { total: added + alreadyListed, added, alreadyListed, truncated }, `${count} photos`);
+        assert.deepEqual(body, { total: added + alreadyListed, added, alreadyListed, truncated, incomplete: false }, `${count} photos`);
         total += added;
         assert.equal(listed(repo, library), total);
       }
@@ -78,8 +78,8 @@ test('a location group sent again continues in its next city', async () => {
   const library = [...photos(700, { city: 'Kyoto' }), ...photos(700, { city: 'Osaka' })];
   await withRoute(library, async ({ repo, send }) => {
     const filters = { cities: ['Kyoto', 'Osaka'] };
-    assert.deepEqual((await send(filters)).body, { total: 1000, added: 1000, alreadyListed: 0, truncated: true });
-    assert.deepEqual((await send(filters)).body, { total: 1400, added: 400, alreadyListed: 1000, truncated: false });
+    assert.deepEqual((await send(filters)).body, { total: 1000, added: 1000, alreadyListed: 0, truncated: true, incomplete: false });
+    assert.deepEqual((await send(filters)).body, { total: 1400, added: 400, alreadyListed: 1000, truncated: false, incomplete: false });
     assert.equal(listed(repo, library), 1400);
   });
 });
@@ -91,7 +91,7 @@ test('sending again still brings back a listed photo that was marked missing', a
     repo.markAssetsMissing(['photo-1']);
     const missing = () => repo.db.prepare('SELECT asset_id FROM assets WHERE missing_since IS NOT NULL').all().map((row) => row.asset_id);
     assert.deepEqual(missing(), ['photo-1']);
-    assert.deepEqual((await send()).body, { total: 3, added: 0, alreadyListed: 3, truncated: false });
+    assert.deepEqual((await send()).body, { total: 3, added: 0, alreadyListed: 3, truncated: false, incomplete: false });
     assert.deepEqual(missing(), []);
   });
 });
@@ -103,7 +103,7 @@ test('a listed photo that comes back does not count toward the cap', async () =>
     repo.reviewListAdd(['photo-1000'], 'enrich');
     repo.markAssetsMissing(['photo-1000']);
     // Every photo is on the list after this send, so nothing is left to send.
-    assert.deepEqual((await send()).body, { total: 1001, added: 1000, alreadyListed: 1, truncated: false });
+    assert.deepEqual((await send()).body, { total: 1001, added: 1000, alreadyListed: 1, truncated: false, incomplete: false });
     assert.equal(listed(repo, library), 1001);
     assert.equal(repo.db.prepare('SELECT COUNT(*) AS n FROM assets WHERE missing_since IS NOT NULL').get().n, 0);
   });
@@ -115,7 +115,7 @@ test('sending again takes over a corrected capture time and keeps the metadata a
     await send();
     repo.upsertAsset({ id: 'photo-0', originalPath: '/photos/photo-0.jpg', fileCreatedAt: '2026-06-15T12:00:00.000Z', checksum: 'abc', width: 4000, height: 3000 });
     library[0].takenAt = '2026-06-15T12:10:00.000Z';
-    assert.deepEqual((await send()).body, { total: 2, added: 0, alreadyListed: 2, truncated: false });
+    assert.deepEqual((await send()).body, { total: 2, added: 0, alreadyListed: 2, truncated: false, incomplete: false });
     assert.deepEqual(
       { ...repo.db.prepare("SELECT file_created_at, checksum, width, height FROM assets WHERE asset_id = 'photo-0'").get() },
       { file_created_at: '2026-06-15T12:10:00.000Z', checksum: 'abc', width: 4000, height: 3000 },
@@ -123,13 +123,28 @@ test('sending again takes over a corrected capture time and keeps the metadata a
     // A change makes Curate read its photos again; an unchanged photo does not.
     const seen = (fileCreatedAt) => {
       const before = repo.generation;
-      const refreshed = repo.refreshListedAssets([{ id: 'photo-0', originalPath: '/photos/photo-0.jpg', fileCreatedAt }]);
-      return { refreshed, reread: repo.generation > before };
+      const changed = repo.changedAssets([{ id: 'photo-0', originalPath: '/photos/photo-0.jpg', fileCreatedAt }]);
+      repo.refreshAssets(changed);
+      return { changed: changed.length, reread: repo.generation > before };
     };
-    assert.deepEqual(seen('2026-06-15T12:20:00.000Z'), { refreshed: 1, reread: true });
-    assert.deepEqual(seen('2026-06-15T12:20:00.000Z'), { refreshed: 0, reread: false });
-    assert.deepEqual(seen(null), { refreshed: 0, reread: false });
+    assert.deepEqual(seen('2026-06-15T12:20:00.000Z'), { changed: 1, reread: true });
+    assert.deepEqual(seen('2026-06-15T12:20:00.000Z'), { changed: 0, reread: false });
+    assert.deepEqual(seen(null), { changed: 0, reread: false });
   });
+});
+
+test('a refused send changes nothing, not even a listed photo it read before', async () => {
+  const library = photos(3);
+  await withRoute(library, async ({ repo, send }) => {
+    await send();
+    repo.markAssetsMissing(['photo-1']);
+    const stored = () => repo.db.prepare('SELECT * FROM assets ORDER BY asset_id').all().map((row) => ({ ...row }));
+    const before = stored();
+    library[0].takenAt = '2026-06-15T14:00:00.000Z';
+    library.push({ id: 'photo-0' }); // page 4 repeats a photo of page 1
+    await assert.rejects(send(), /repeated asset entries; nothing was resolved/);
+    assert.deepEqual(stored(), before);
+  }, { pageLimit: 1 });
 });
 
 test('a slice too long to read to its end still adds the new photos found so far', async () => {
@@ -141,9 +156,10 @@ test('a slice too long to read to its end still adds the new photos found so far
       repo.reviewListAdd(library.slice(from).map((photo) => photo.id), 'send');
     };
     list(2);
-    assert.deepEqual((await send()).body, { total: 1000, added: 2, alreadyListed: 998, truncated: true });
+    assert.deepEqual((await send()).body, { total: 1000, added: 2, alreadyListed: 998, truncated: false, incomplete: true });
     assert.equal(listed(repo, library), 1002);
-    // With nothing new before the limit, "send again" would be a lie.
+    // Nobody knows whether more are left, so the answer must not say "capped".
+    // With nothing new before the limit, there is nothing to report but the limit.
     await assert.rejects(send(), /1000-page traversal limit/);
   }, { pageLimit: 1 });
 });

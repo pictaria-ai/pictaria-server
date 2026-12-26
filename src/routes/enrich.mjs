@@ -440,10 +440,12 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
       }
       // Skipping the photos that are on the list already lets a slice above
       // the cap continue where the last send stopped. They count toward no
-      // cap, but Immich just showed them, so keep what it said about them.
+      // cap, but Immich just showed them, so keep what it said about them
+      // once the whole read is accepted.
+      const changed = [];
       const filterNeedsWork = (assetIds, assets) => {
         const listed = repo.reviewListMembership(assetIds);
-        repo.refreshListedAssets(assets.filter((asset) => listed.has(asset.id)));
+        changed.push(...repo.changedAssets(assets.filter((asset) => listed.has(asset.id))));
         return {
           needy: new Set(assetIds.filter((assetId) => !listed.has(assetId))),
           successful: listed,
@@ -455,12 +457,15 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
         sendError(response, 400, 'empty_slice', 'No photos matched this slice.');
         return true;
       }
+      repo.refreshAssets(changed);
       for (const asset of resolved.assets) {
         repo.upsertAsset(asset);
       }
       const added = repo.reviewListAdd(resolved.assetIds, 'send');
       const total = resolved.assetIds.length + resolved.coveredAssetIds.length;
-      sendJson(response, 200, { total, added, alreadyListed: total - added, truncated: resolved.truncated });
+      sendJson(response, 200, {
+        total, added, alreadyListed: total - added, truncated: resolved.truncated, incomplete: resolved.incomplete,
+      });
       return true;
     }
 

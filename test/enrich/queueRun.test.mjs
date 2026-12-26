@@ -164,7 +164,8 @@ function makeHarness({
         state.reviewListed.push({ assetIds: [...assetIds], source });
         return assetIds.length;
       },
-      refreshListedAssets: () => 0,
+      changedAssets: () => [],
+      refreshAssets: () => {},
       reviewListMembership: (assetIds) => new Set(
         assetIds.filter((assetId) => currentMembers === null || currentMembers.includes(assetId)),
       ),
