@@ -13,6 +13,8 @@ import { ImmichApiError } from '../immich.mjs';
 // may be deleted, locked, or owned by another account.
 export const PHOTO_NOT_SHOWN = 'Immich no longer shows this photo to Pictaria.';
 
+const ROUTE_MISSING = /\bCannot GET\b/i;
+
 // Immich's answers say nothing certain about the photo right now. The item
 // has to wait, without spending one of its attempts.
 export class UnclearPhotoAnswerError extends Error {
@@ -59,9 +61,18 @@ async function readOnce(immich, assetId) {
 }
 
 function isMissingPhotoAnswer(error) {
+  return error instanceof ImmichApiError && (error.status === 404 || isRefusedPhotoRead(error));
+}
+
+function isRefusedPhotoRead(error) {
+  return error.status === 400 && /^Not found or no asset\.read access\b/i.test(error.message);
+}
+
+// Among the errors of a tag write and the check after it: does this one come
+// from a read? Then Immich has refused no write.
+export function isFailedPhotoRead(error) {
   return error instanceof ImmichApiError
-    && (error.status === 404
-      || (error.status === 400 && /^Not found or no asset\.read access\b/i.test(error.message)));
+    && (isRefusedPhotoRead(error) || (error.status === 404 && ROUTE_MISSING.test(error.message)));
 }
 
 // One small request that needs Immich's API, its database, the API key and
@@ -77,5 +88,5 @@ async function assertListsPhotos(immich) {
 // "Cannot GET /api/assets/…" says that the route is missing, not the photo.
 // An error page of a proxy says neither; the client reports only its status.
 function saysPhotoNotFound(answer) {
-  return /\bnot found\b/i.test(answer) && !/\bCannot GET\b/i.test(answer);
+  return /\bnot found\b/i.test(answer) && !ROUTE_MISSING.test(answer);
 }
