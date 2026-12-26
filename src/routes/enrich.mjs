@@ -438,20 +438,33 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
         sendError(response, 400, 'invalid_slice', 'At least one slice filter is required.');
         return true;
       }
-      const resolved = await resolveSliceAssetIds({ immich, rawFilters: body.filters });
-      if (!resolved || resolved.assetIds.length === 0) {
+      // Skipping the photos that are on the list already lets a slice above
+      // the cap continue where the last send stopped. They count toward no
+      // cap, but Immich just showed them, so keep what it said about them
+      // once the whole read is accepted.
+      const changed = [];
+      const filterNeedsWork = (assetIds, assets) => {
+        const listed = repo.reviewListMembership(assetIds);
+        changed.push(...repo.changedAssets(assets.filter((asset) => listed.has(asset.id))));
+        return {
+          needy: new Set(assetIds.filter((assetId) => !listed.has(assetId))),
+          successful: listed,
+          failureLimited: new Set(),
+        };
+      };
+      const resolved = await resolveSliceAssetIds({ immich, rawFilters: body.filters, filterNeedsWork, keepPartial: true });
+      if (!resolved || resolved.scannedImages === 0) {
         sendError(response, 400, 'empty_slice', 'No photos matched this slice.');
         return true;
       }
+      repo.refreshAssets(changed);
       for (const asset of resolved.assets) {
         repo.upsertAsset(asset);
       }
       const added = repo.reviewListAdd(resolved.assetIds, 'send');
+      const total = resolved.assetIds.length + resolved.coveredAssetIds.length;
       sendJson(response, 200, {
-        total: resolved.assetIds.length,
-        added,
-        alreadyListed: resolved.assetIds.length - added,
-        truncated: resolved.truncated,
+        total, added, alreadyListed: total - added, truncated: resolved.truncated, incomplete: resolved.incomplete,
       });
       return true;
     }
