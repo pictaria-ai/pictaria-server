@@ -1,6 +1,7 @@
 import { ImmichApiError } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
+import { PHOTO_NOT_SHOWN, UnconfirmedMissingPhotoError, readPhoto } from './missingPhoto.mjs';
 
 // Independent durable backlog, shared write boundary. Backoff never holds
 // the coordinator, and a large AI backlog cannot fill the decision queue.
@@ -64,20 +65,16 @@ export class AiTagSyncService {
         for (const item of batch) {
           if (!this.store.current(item)) continue;
           attempted = item;
-          try {
-            const asset = await this.immich.getAsset(item.assetId);
-            if (!Array.isArray(asset?.tags)) {
-              throw new ImmichApiError('Immich did not expose asset tags. Enable Tags for the API-key account and grant tag.read, tag.create, and tag.asset.', 403);
-            }
-            remoteAssets.set(item.assetId, asset);
-            active.push(item);
-          } catch (error) {
-            if (error instanceof ImmichApiError && error.status === 404) {
-              this.store.mark(item, 'skipped', 'Photo no longer exists in Immich.');
-              continue;
-            }
-            throw error;
+          const { asset, missing } = await readPhoto(this.immich, item.assetId);
+          if (missing) {
+            this.store.mark(item, 'skipped', PHOTO_NOT_SHOWN);
+            continue;
           }
+          if (!Array.isArray(asset?.tags)) {
+            throw new ImmichApiError('Immich did not expose asset tags. Enable Tags for the API-key account and grant tag.read, tag.create, and tag.asset.', 403);
+          }
+          remoteAssets.set(item.assetId, asset);
+          active.push(item);
         }
         if (!active.length) { this.store.defer(null, 0); return true; }
         stage = 'write';
@@ -89,6 +86,8 @@ export class AiTagSyncService {
         this.store.defer(null, 0);
       } catch (error) {
         const message = this.diagnostic(error);
+        // The photo waits behind the others, so it cannot hold up the queue.
+        if (error instanceof UnconfirmedMissingPhotoError) this.store.wait(attempted, message);
         // Permission, connectivity, overload and server errors pause the lane
         // without burning retries on thousands of individual photos.
         const systemic = error.code !== 'immich_tag_inconsistent' && (

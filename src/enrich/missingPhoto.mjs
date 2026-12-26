@@ -1,0 +1,63 @@
+import { ImmichApiError } from '../immich.mjs';
+
+// Shared by the caption and AI-tag queues: when may "Immich does not have
+// this photo" close a queued item?
+//
+// Immich reports a deleted photo as 400 "Not found or no asset.read access"
+// (2.7, 3.4 and 4.0), and says the same about a photo the API key may not
+// read. A 404 usually comes from something else: Immich in maintenance mode,
+// where the photo routes do not exist, or a reverse proxy in front of an
+// Immich that is down. Neither answer alone proves that the photo is gone.
+
+// Stored with a closed item. It claims only what the answer shows: the photo
+// may be deleted, locked, or owned by another account.
+export const PHOTO_NOT_SHOWN = 'Immich no longer shows this photo to Pictaria.';
+
+// Pictaria could not tell whether the photo is gone. The item has to wait,
+// without spending one of its attempts.
+export class UnconfirmedMissingPhotoError extends Error {
+  constructor(reason) {
+    super(`Immich reported a photo as missing, but is not answering normally right now (${reason}). The photo stays queued.`);
+    this.name = 'UnconfirmedMissingPhotoError';
+  }
+}
+
+// Returns { asset }, or { missing: true } once Immich has listed photos
+// normally and then still not shown this one. The second read matters when
+// Immich comes back between the first answer and the check: only an answer
+// given after the check says anything about the photo.
+export async function readPhoto(immich, assetId) {
+  const first = await readOnce(immich, assetId);
+  if (!first.missing) return first;
+  try {
+    await assertListsPhotos(immich);
+    return await readOnce(immich, assetId);
+  } catch (error) {
+    throw new UnconfirmedMissingPhotoError(error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function readOnce(immich, assetId) {
+  try {
+    return { asset: await immich.getAsset(assetId) };
+  } catch (error) {
+    if (isMissingPhotoAnswer(error)) return { missing: true };
+    throw error;
+  }
+}
+
+function isMissingPhotoAnswer(error) {
+  return error instanceof ImmichApiError
+    && (error.status === 404
+      || (error.status === 400 && /^Not found or no asset\.read access\b/i.test(error.message)));
+}
+
+// One small request that needs Immich's API, its database, the API key and
+// the same asset.read permission as the photo itself. /server/ping would not
+// do: it also answers in maintenance mode.
+async function assertListsPhotos(immich) {
+  const page = await immich.searchMetadata({ page: 1, size: 1 });
+  const photos = page?.assets?.items;
+  if (!Array.isArray(photos)) throw new Error('its photo search gave an unexpected answer');
+  if (photos.length === 0) throw new Error('its photo search lists no photos');
+}

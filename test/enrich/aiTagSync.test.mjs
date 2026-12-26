@@ -22,9 +22,15 @@ class Immich {
   error = null;
   onWrite = null;
   dropRemoval = false;
+  restarting = false;
+  async searchMetadata() {
+    if (this.restarting) throw new ImmichApiError('Cannot POST /api/search/metadata', 404);
+    return { assets: { items: [{ id: 'another-photo' }] } };
+  }
   async getAsset(assetId) {
     this.calls.push(['get', assetId]);
     if (this.error) throw this.error;
+    if (this.restarting) throw new ImmichApiError(`Cannot GET /api/assets/${assetId}`, 404);
     if (!this.photos.has(assetId)) throw new ImmichApiError('gone', 404);
     return { id: assetId, type: 'IMAGE', tags: [...this.photos.get(assetId)].map(value => ({ id: value, value })) };
   }
@@ -146,6 +152,42 @@ test('deleted photo is skipped; disabled Enrich pauses and a slice is bounded', 
     config.enrichEnabled = true; await sync.tick();
     assert.equal(repo.aiTagSync.status().skipped, 1); assert.equal(repo.aiTagSync.status().written, 9); assert.equal(repo.aiTagSync.status().pending, 15);
     assert.equal(immich.calls.filter(c => c[0] === 'list').length, 1);
+  });
+});
+
+test('while Immich restarts, tags wait without losing an attempt and are synced afterwards', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+    seed(1); await nextMs(); seed(2); await nextMs();
+    immich.restarting = true;
+    // More rounds than the five attempts of a photo-specific failure.
+    for (let round = 1; round <= 7; round++) {
+      assert.equal(await sync.tick(), true);
+      const { pending, skipped, failed, retryAfter, lastError } = repo.aiTagSync.status();
+      assert.deepEqual({ pending, skipped, failed }, { pending: 2, skipped: 0, failed: 0 });
+      assert.ok(retryAfter > Date.now(), 'the lane pauses');
+      assert.match(lastError, /not answering normally right now.*stays queued/);
+      assert.deepEqual(repo.aiTagSync.next().map(item => item.attempts), [0, 0]);
+      repo.aiTagSync.defer(null, 0); await nextMs();
+    }
+    // The waiting photo goes behind the other one.
+    assert.deepEqual(immich.calls.filter(c => c[0] === 'get').slice(0, 3).map(c => c[1]), [id(1), id(2), id(1)]);
+    immich.restarting = false; await sync.tick();
+    assert.equal(repo.aiTagSync.status().written, 2); assert.equal(repo.aiTagSync.status().lastError, null);
+  });
+});
+
+test('retry checks photos again that Immich did not show, and only those', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const back = seed(1); seed(2); immich.photos.delete(back);
+    await sync.tick();
+    assert.deepEqual({ ...repo.db.prepare('SELECT status, last_error FROM ai_tag_sync WHERE asset_id=?').get(back) },
+      { status: 'skipped', last_error: 'Immich no longer shows this photo to Pictaria.' });
+    immich.photos.set(back, new Set());
+    assert.equal(sync.retry(), 1); await sync.tick();
+    const { written, skipped, pending } = repo.aiTagSync.status();
+    assert.deepEqual({ written, skipped, pending }, { written: 2, skipped: 0, pending: 0 });
+    assert.ok(immich.photos.get(back).has('ai/scene/mountains'));
   });
 });
 

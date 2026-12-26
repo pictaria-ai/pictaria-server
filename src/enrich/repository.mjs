@@ -16,6 +16,7 @@ import { validateAssetBatch } from './assetBatch.mjs';
 import { EnrichTimingStore, TIMING_SCHEMA } from './timing.mjs';
 import { historyRetention } from './historyRetention.mjs';
 import { AiTagSyncStore, AI_TAG_SYNC_SCHEMA } from './aiTagSyncStore.mjs';
+import { PHOTO_NOT_SHOWN } from './missingPhoto.mjs';
 import { DISCOVERY_SCHEMA } from './discovery.mjs';
 import { matchingRun, workEligibility } from './eligibility.mjs';
 import { SYNC_ACTION_RULES } from './reviewActions.mjs';
@@ -24,6 +25,8 @@ import { EmbeddingStore, EMBEDDING_SCHEMA } from '../embeddings/store.mjs';
 import { canonicalJson, MAX_RUN_CONFIGURATION_BYTES } from './runConfiguration.mjs';
 
 const MAX_NORMALIZED_OUTPUT_BYTES = 64 * 1024;
+// The note older versions stored for PHOTO_NOT_SHOWN; those rows stay in use.
+const CAPTION_NOT_FOUND_BEFORE_1_2_7 = 'asset not found in Immich';
 const MAX_JOB_RUNS = 100;
 const MAX_JOB_LOG_ENTRIES = 500;
 const MAX_JOB_LOG_BYTES = 256 * 1024;
@@ -1448,9 +1451,10 @@ export class Repository {
   }
 
   // Queue every enriched photo that has a caption: new assets, failed rows,
-  // and previously written rows whose caption has since changed (knowable
-  // locally — no Immich call). Skipped rows (human text) stay skipped, and
-  // written rows with unchanged captions aren't re-checked.
+  // photos Immich did not show last time, and previously written rows whose
+  // caption has since changed (knowable locally — no Immich call). Other
+  // skipped rows (human text) stay skipped, and written rows with unchanged
+  // captions aren't re-checked.
   captionWritebackBackfill() {
     const now = utcNow();
     return this.transaction(() => {
@@ -1467,10 +1471,10 @@ export class Repository {
           `
           UPDATE caption_writeback
           SET status = 'pending', attempts = 0, last_error = NULL, updated_at = ?
-          WHERE status = 'failed'
+          WHERE status = 'failed' OR (status = 'skipped' AND last_error IN (?, ?))
           `,
         )
-        .run(now);
+        .run(now, PHOTO_NOT_SHOWN, CAPTION_NOT_FOUND_BEFORE_1_2_7);
       const changed = this.db
         .prepare(
           `
@@ -1550,6 +1554,15 @@ export class Repository {
         `,
       )
       .run(sanitizeDiagnostic(error), maxAttempts, utcNow(), assetId);
+  }
+
+  // The photo stays pending with its attempts untouched, behind the others.
+  captionWritebackWait(assetId, error) {
+    this.db
+      .prepare(
+        `UPDATE caption_writeback SET last_error = ?, updated_at = ? WHERE asset_id = ? AND status = 'pending'`,
+      )
+      .run(sanitizeDiagnostic(error), utcNow(), assetId);
   }
 
   captionWritebackCounts() {

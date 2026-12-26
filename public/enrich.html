@@ -478,11 +478,11 @@
         profileUI.sync(status.activeProfile, profileEpoch);
         const sync = status.tagSync;
         el('tagSyncStatus').textContent = !sync ? 'Sync status unavailable.'
-          : `${sync.paused ? 'Paused — Enrich is turned off. ' : ''}${sync.pending} pending · ${sync.failed} failed`;
+          : `${sync.paused ? 'Paused — Enrich is turned off. ' : ''}${sync.pending} pending · ${sync.failed} failed${sync.skipped ? ` · ${sync.skipped} not shown by Immich` : ''}`;
         el('tagSyncError').hidden = !sync?.lastError;
         el('tagSyncError').textContent = sync?.lastError
           ? (/^Immich\b/i.test(sync.lastError) ? sync.lastError : `Immich: ${sync.lastError}`) : '';
-        el('tagSyncRetry').hidden = !sync || (!sync.failed && !sync.lastError);
+        el('tagSyncRetry').hidden = !sync || (!sync.failed && !sync.skipped && !sync.lastError);
         el('tagSyncRetry').disabled = !!sync?.paused;
         el('connStatus').hidden = false;
         renderProviders(status);

@@ -36,11 +36,17 @@ function enrich(repo, assetId, caption) {
 function fakeImmich({ descriptions = {}, missing = [] } = {}) {
   const updates = [];
   const reads = [];
-  return {
+  const immich = {
     updates,
     reads,
+    restarting: false,
+    async searchMetadata() {
+      if (immich.restarting) throw new ImmichApiError('Cannot POST /api/search/metadata', 404);
+      return { assets: { items: [{ id: 'another-photo' }] } };
+    },
     async getAsset(assetId) {
       reads.push(assetId);
+      if (immich.restarting) throw new ImmichApiError(`Cannot GET /api/assets/${assetId}`, 404);
       if (missing.includes(assetId)) {
         throw new ImmichApiError(`GET /assets/${assetId} failed with status 404`, 404);
       }
@@ -52,6 +58,16 @@ function fakeImmich({ descriptions = {}, missing = [] } = {}) {
       return { id: assetId };
     },
   };
+  return immich;
+}
+
+const row = (repo, assetId) => ({
+  ...repo.db.prepare('SELECT status, attempts, last_error FROM caption_writeback WHERE asset_id = ?').get(assetId),
+});
+
+async function until(condition) {
+  for (let i = 0; i < 400 && !condition(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(condition(), 'timed out');
 }
 
 function service(repo, immich, { enabled = true } = {}) {
@@ -185,7 +201,72 @@ test('pushOne marks assets missing from Immich as skipped', async () => {
     const immich = fakeImmich({ missing: ['a1'] });
     await service(repo, immich).pushOne(repo.captionWritebackNext(1)[0]);
 
-    assert.equal(repo.captionWritebackCounts().skipped, 1);
+    // The text claims no more than the answer shows: the photo may be
+    // deleted, locked, or owned by another account.
+    assert.deepEqual(row(repo, 'a1'), {
+      status: 'skipped', attempts: 0, last_error: 'Immich no longer shows this photo to Pictaria.',
+    });
+  });
+});
+
+test('while Immich restarts, captions wait without losing an attempt and are written afterwards', async () => {
+  await withRepo(async (repo) => {
+    for (const id of ['a1', 'a2', 'a3']) enrich(repo, id, `Caption of ${id}.`);
+    repo.captionWritebackEnqueue(['a1', 'a2', 'a3']);
+    const immich = fakeImmich();
+    immich.restarting = true;
+    const writeback = service(repo, immich);
+    writeback.start();
+    try {
+      await until(() => writeback.status().lastError);
+      assert.match(writeback.status().lastError, /not answering normally right now.*stays queued/);
+      assert.deepEqual(immich.reads, ['a1'], 'the rest of the batch waits too');
+      for (const id of ['a1', 'a2', 'a3']) assert.deepEqual([row(repo, id).status, row(repo, id).attempts], ['pending', 0]);
+      // Longer than the five attempts of an ordinary failure.
+      for (let retry = 2; retry <= 7; retry += 1) {
+        await until(() => writeback._wake);
+        writeback.wake();
+        await until(() => immich.reads.length === retry);
+      }
+      assert.equal(repo.captionWritebackCounts().pending, 3);
+
+      immich.restarting = false;
+      await until(() => writeback._wake);
+      writeback.wake();
+      await until(() => repo.captionWritebackCounts().written === 3);
+      assert.equal(writeback.status().lastError, null);
+    } finally {
+      await writeback.stop();
+    }
+  });
+});
+
+test('a waiting caption goes behind the others', async () => {
+  await withRepo(async (repo) => {
+    enrich(repo, 'a1', 'Caption one.');
+    enrich(repo, 'a2', 'Caption two.');
+    repo.captionWritebackEnqueue(['a1', 'a2']);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    repo.captionWritebackWait('a1', 'Immich is restarting');
+    assert.deepEqual(repo.captionWritebackNext().map(({ assetId, attempts }) => [assetId, attempts]), [['a2', 0], ['a1', 0]]);
+  });
+});
+
+test('backfill checks photos again that Immich did not show, but keeps a human description skipped', async () => {
+  await withRepo(async (repo) => {
+    const ids = ['gone', 'gone-before-1.2.7', 'human'];
+    for (const id of ids) enrich(repo, id, `Caption of ${id}.`);
+    repo.captionWritebackEnqueue(ids);
+    const immich = fakeImmich({ missing: ['gone'], descriptions: { human: 'My own words.' } });
+    for (const item of repo.captionWritebackNext()) {
+      if (item.assetId !== 'gone-before-1.2.7') await service(repo, immich).pushOne(item);
+    }
+    repo.captionWritebackMark('gone-before-1.2.7', { status: 'skipped', note: 'asset not found in Immich' });
+    assert.equal(repo.captionWritebackCounts().skipped, 3);
+
+    assert.equal(repo.captionWritebackBackfill(), 2);
+    assert.deepEqual(repo.captionWritebackNext().map((item) => item.assetId).sort(), ['gone', 'gone-before-1.2.7']);
+    assert.deepEqual(row(repo, 'human'), { status: 'skipped', attempts: 0, last_error: 'existing description kept' });
   });
 });
 

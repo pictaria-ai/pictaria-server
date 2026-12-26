@@ -491,6 +491,17 @@ All notable changes to Pictaria Server are documented here. This project follows
   required." An answer without a reason, such as a gateway's error page, still
   reads "Request failed: 502".
 
+- Captions and AI tags no longer get lost when Immich reports a photo as
+  missing only because it is restarting, in maintenance or being upgraded
+  (PIC-535). The Server now believes such an answer only while Immich otherwise
+  answers normally. Until then the photo stays queued and does not use up an
+  attempt. For a photo that really is gone, Immich answers "Not found or no
+  asset.read access"; that photo is now skipped at once instead of being tried
+  five times and reported as failed. **Retry sync** in Enrich (AI tags) and
+  **Write existing captions now** in Settings (captions) now also check photos
+  again that were skipped as not found, including those skipped by earlier
+  versions. Photos with your own description stay untouched.
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was
