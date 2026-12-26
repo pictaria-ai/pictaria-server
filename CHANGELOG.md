@@ -58,6 +58,11 @@ Immich 4. It was tested with Immich 4.0.1. See
   required." An answer without a reason, such as a gateway's error page, still
   reads "Request failed: 502".
 
+- Keep SQLite locks while Pictaria Server checks file permissions and backs
+  up live databases (PIC-555). Repeated manual backups could crash a busy
+  Server. If another program opened and closed a database read-write, a
+  later abrupt shutdown could lose changes the Server had already saved.
+
 ### Security
 
 - Pictaria Server now asks search engines not to index it (PIC-525). Every

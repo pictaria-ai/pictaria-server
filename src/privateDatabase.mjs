@@ -1,4 +1,5 @@
 import {
+  accessSync,
   chmodSync,
   closeSync,
   constants,
@@ -21,35 +22,36 @@ export class PrivateDatabasePathError extends Error {
   }
 }
 
-// SQLite accepts only a pathname, not an already verified descriptor. Pin the
-// configured parent, reject link/hard-link entries, and prove the file opened
-// with O_NOFOLLOW is the same contained entry seen by lstat before SQLite gets
-// the path. Restored state is static at startup; the identity recheck also
-// closes the practical substitution window before chmod or SQLite migration.
-export function assertPrivateDatabasePath(dbPath, {
-  allowMissing = false,
-  readOnly = true,
-} = {}) {
-  const filePath = resolve(String(dbPath));
-  const parentPath = dirname(filePath);
-  const parent = directoryBoundary(parentPath);
-  const main = inspectEntry(filePath, {
-    allowMissing,
-    readOnly,
-    parent,
-  });
-  if (!main) {
-    return { exists: false, path: filePath };
-  }
-  for (const suffix of SQLITE_SIDECARS) {
-    inspectEntry(`${filePath}${suffix}`, {
-      allowMissing: true,
+// Closing ANY descriptor for a file cancels this process's POSIX locks on
+// it, including SQLite's in worker threads. Even preparation can be live:
+// Voice opens frame.db after the ledger. Only startup preflight, before the
+// first SQLite reader, may do the extra O_NOFOLLOW/fstat proof.
+export function assertDatabasePathForStartupPreflight(dbPath) {
+  inspectDatabase(resolve(String(dbPath)), { preflight: true });
+}
+
+export function assertPrivateDatabasePath(dbPath, { allowMissing = false, readOnly = true } = {}) {
+  const path = resolve(String(dbPath));
+  const entries = inspectDatabase(path, { allowMissing, readOnly });
+  return { exists: entries.length > 0, path };
+}
+
+function inspectDatabase(filePath, { allowMissing = false, readOnly = true, preflight = false } = {}) {
+  const parent = directoryBoundary(dirname(filePath));
+  const entries = [];
+  for (const suffix of ['', ...SQLITE_SIDECARS]) {
+    const path = filePath + suffix;
+    const identity = inspectEntry(path, {
+      allowMissing: allowMissing || suffix !== '',
       readOnly,
       parent,
+      preflight,
     });
+    if (identity) entries.push({ path, identity });
+    else if (!suffix) return [];
   }
-  assertSameDirectory(parent, directoryBoundary(parentPath));
-  return { exists: true, path: filePath };
+  assertSameDirectory(parent, directoryBoundary(parent.path));
+  return entries;
 }
 
 // SQLite does not expose a creation-mode or no-follow option. Create the main
@@ -67,35 +69,28 @@ export function preparePrivateDatabasePath(dbPath, logger = console) {
   if (!existing.exists) {
     createPrivateDatabaseFile(filePath);
   }
-  assertPrivateDatabasePath(filePath, { readOnly: false });
-  restrictPrivateDatabaseModes(filePath, logger);
+  restrictModes(inspectDatabase(filePath, { readOnly: false }), logger);
 }
 
-// Re-assert every mode after WAL activation as defense in depth. Unsafe
-// restored entries are rejected before chmod; permission errors on otherwise
-// safe exotic filesystems retain the established warn-and-continue behavior.
+// SQLite creates new WAL/SHM files with the main file's permissions. Tighten
+// existing ones before opening and recheck after WAL activation. Validate
+// the entire set first, then recheck each identity immediately before chmod.
 export function restrictPrivateDatabaseModes(dbPath, logger = console) {
-  const filePath = resolve(String(dbPath));
-  assertPrivateDatabasePath(filePath, { readOnly: true });
-  try {
-    chmodSync(filePath, 0o600);
-    for (const suffix of SQLITE_SIDECARS) {
-      try {
-        lstatSync(`${filePath}${suffix}`);
-      } catch (error) {
-        if (error?.code === 'ENOENT') {
-          continue;
-        }
-        throw error;
-      }
-      chmodSync(`${filePath}${suffix}`, 0o600);
+  restrictModes(inspectDatabase(resolve(String(dbPath))), logger);
+}
+
+function restrictModes(entries, logger) {
+  for (const { path, identity } of entries) {
+    assertSameEntry(path, identity, lstatSync(path, { bigint: true }));
+    try {
+      chmodSync(path, 0o600);
+    } catch (error) {
+      logger.warn?.(
+        `[Pictaria] Could not restrict permissions on ${path}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
-  } catch (error) {
-    logger.warn?.(
-      `[Pictaria] Could not restrict permissions on ${filePath}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
   }
 }
 
@@ -114,10 +109,10 @@ function createPrivateDatabaseFile(filePath) {
   }
 }
 
-function inspectEntry(filePath, { allowMissing, readOnly, parent }) {
+function inspectEntry(filePath, { allowMissing, readOnly, parent, preflight }) {
   let pathStats;
   try {
-    pathStats = lstatSync(filePath);
+    pathStats = lstatSync(filePath, { bigint: true });
   } catch (error) {
     if (allowMissing && error?.code === 'ENOENT') {
       return null;
@@ -132,29 +127,38 @@ function inspectEntry(filePath, { allowMissing, readOnly, parent }) {
     throw unsafe(filePath, `entry escapes configured database directory ${parent.path}`);
   }
 
-  let descriptor;
-  try {
-    descriptor = openSync(
-      filePath,
-      (readOnly ? constants.O_RDONLY : constants.O_RDWR) | (constants.O_NOFOLLOW ?? 0),
-    );
-    const openedStats = fstatSync(descriptor);
-    requireSingleLinkRegularFile(filePath, openedStats);
-    if (!sameIdentity(pathStats, openedStats)) {
-      throw unsafe(filePath, 'entry changed while it was being verified');
-    }
-  } catch (error) {
-    if (error instanceof PrivateDatabasePathError) {
-      throw error;
-    }
-    throw unsafe(filePath, `entry could not be opened without following links: ${error.message}`);
-  } finally {
-    if (descriptor !== undefined) {
-      closeSync(descriptor);
+  if (preflight) {
+    verifyUnopenedEntry(filePath, pathStats);
+  } else {
+    try {
+      accessSync(filePath, readOnly ? constants.R_OK : constants.R_OK | constants.W_OK);
+    } catch (error) {
+      throw unsafe(filePath, `entry is inaccessible: ${error.message}`);
     }
   }
   assertSameDirectory(parent, directoryBoundary(parent.path));
+  assertSameEntry(filePath, pathStats, lstatSync(filePath, { bigint: true }));
   return fileIdentity(pathStats);
+}
+
+function assertSameEntry(path, expected, current) {
+  requireSingleLinkRegularFile(path, current);
+  if (!sameIdentity(expected, current)) {
+    throw unsafe(path, 'entry changed while it was being verified');
+  }
+}
+
+function verifyUnopenedEntry(filePath, expected) {
+  let descriptor;
+  try {
+    descriptor = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    assertSameEntry(filePath, expected, fstatSync(descriptor, { bigint: true }));
+  } catch (error) {
+    if (error instanceof PrivateDatabasePathError) throw error;
+    throw unsafe(filePath, `entry could not be opened without following links: ${error.message}`);
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
 }
 
 function directoryBoundary(parentPath) {
@@ -163,7 +167,7 @@ function directoryBoundary(parentPath) {
     // The configured path is an operator-controlled boundary. Follow links in
     // that path (including a configured bind/symlink), then pin the resolved
     // directory identity while validating the untrusted entries inside it.
-    stats = statSync(parentPath);
+    stats = statSync(parentPath, { bigint: true });
   } catch (error) {
     if (error instanceof PrivateDatabasePathError) {
       throw error;
@@ -184,7 +188,7 @@ function requireSingleLinkRegularFile(filePath, stats) {
   if (!stats.isFile()) {
     throw unsafe(filePath, 'entry is not a regular file');
   }
-  if (stats.nlink !== 1) {
+  if (stats.nlink !== 1n) {
     throw unsafe(filePath, 'entry has multiple hard links');
   }
 }
