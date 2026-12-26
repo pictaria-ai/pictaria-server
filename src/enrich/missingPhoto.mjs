@@ -13,12 +13,12 @@ import { ImmichApiError } from '../immich.mjs';
 // may be deleted, locked, or owned by another account.
 export const PHOTO_NOT_SHOWN = 'Immich no longer shows this photo to Pictaria.';
 
-// Pictaria could not tell whether the photo is gone. The item has to wait,
-// without spending one of its attempts.
-export class UnconfirmedMissingPhotoError extends Error {
-  constructor(reason) {
-    super(`Immich reported a photo as missing, but is not answering normally right now (${reason}). The photo stays queued.`);
-    this.name = 'UnconfirmedMissingPhotoError';
+// Immich's answers say nothing certain about the photo right now. The item
+// has to wait, without spending one of its attempts.
+export class UnclearPhotoAnswerError extends Error {
+  constructor(message) {
+    super(`${message} The photo stays queued.`);
+    this.name = 'UnclearPhotoAnswerError';
   }
 }
 
@@ -32,21 +32,30 @@ export async function readPhoto(immich, assetId) {
   try {
     await assertListsPhotos(immich);
     const second = await readOnce(immich, assetId);
-    if (second.missing) assertAboutThePhoto(second.answer);
-    else assertPhoto(second.asset, assetId);
+    if (second.missing && !saysPhotoNotFound(second.answer)) throw new Error(second.answer);
     return second;
   } catch (error) {
-    throw new UnconfirmedMissingPhotoError(error instanceof Error ? error.message : String(error));
+    if (error instanceof UnclearPhotoAnswerError) throw error;
+    throw new UnclearPhotoAnswerError('Immich reported a photo as missing, but is not answering normally right now'
+      + ` (${error instanceof Error ? error.message : String(error)}).`);
   }
 }
 
 async function readOnce(immich, assetId) {
+  let asset;
   try {
-    return { asset: await immich.getAsset(assetId) };
+    asset = await immich.getAsset(assetId);
   } catch (error) {
     if (isMissingPhotoAnswer(error)) return { missing: true, answer: error.message };
     throw error;
   }
+  // Every photo has a type. The client turns an empty answer into a bare
+  // { id }, and a caption written on the strength of that could replace
+  // someone's own description.
+  if (asset?.id !== assetId || typeof asset.type !== 'string') {
+    throw new UnclearPhotoAnswerError('Immich answered without the details of a photo.');
+  }
+  return { asset };
 }
 
 function isMissingPhotoAnswer(error) {
@@ -66,12 +75,7 @@ async function assertListsPhotos(immich) {
 }
 
 // "Cannot GET /api/assets/…" says that the route is missing, not the photo.
-function assertAboutThePhoto(answer) {
-  if (/^Cannot GET\b/.test(answer)) throw new Error(answer);
-}
-
-// The client turns an empty answer into a bare { id }. A caption written on
-// the strength of that could replace someone's own description.
-function assertPhoto(asset, assetId) {
-  if (asset?.id !== assetId || Object.keys(asset).length < 2) throw new Error('it gave no details for the photo');
+// An error page of a proxy says neither; the client reports only its status.
+function saysPhotoNotFound(answer) {
+  return /\bnot found\b/i.test(answer) && !/\bCannot GET\b/i.test(answer);
 }

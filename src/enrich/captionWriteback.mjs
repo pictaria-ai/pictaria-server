@@ -1,6 +1,6 @@
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
-import { PHOTO_NOT_SHOWN, UnconfirmedMissingPhotoError, readPhoto } from './missingPhoto.mjs';
+import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto } from './missingPhoto.mjs';
 
 // Opt-in writeback of enrichment captions into Immich's description field,
 // so photos become searchable in Immich itself by what's actually in them.
@@ -122,7 +122,7 @@ export class CaptionWritebackService {
           this._lastError = sanitizeDiagnostic(error instanceof Error ? error.message : error, {
             secrets: configuredSecrets(this.config, this.immich),
           });
-          if (error instanceof UnconfirmedMissingPhotoError) {
+          if (error instanceof UnclearPhotoAnswerError) {
             // Immich itself is the problem, so the rest of the batch waits too.
             this.repo.captionWritebackWait(item.assetId, this._lastError);
             break;

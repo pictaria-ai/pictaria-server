@@ -106,13 +106,13 @@ test('profile edits during selection cannot change a reserved run; latest result
   assert.ok(h.repo.db.prepare("SELECT 1 FROM caption_writeback WHERE asset_id = 'a1'").get());
   const writes = [];
   const writeback = new CaptionWritebackService({ repo: h.repo, config: h.config, immich: {
-    getAsset: async () => ({ exifInfo: { description: '' } }),
+    getAsset: async id => ({ id, type: 'IMAGE', exifInfo: { description: '' } }),
     updateAsset: async (id, body) => writes.push({ id, ...body }),
   } });
   await writeback.pushOne(h.repo.captionWritebackNext(1)[0]);
   assert.deepEqual(writes, [{ id: 'a1', description: 'Second unique caption' }]);
   h.repo.captionWritebackEnqueue(['a1']);
-  writeback.immich.getAsset = async () => ({ exifInfo: { description: 'Human description' } });
+  writeback.immich.getAsset = async id => ({ id, type: 'IMAGE', exifInfo: { description: 'Human description' } });
   await writeback.pushOne(h.repo.captionWritebackNext(1)[0]);
   assert.equal(writes.length, 1, 'profile results cannot overwrite human-authored descriptions');
   h.runner.start({ assetIds: ['a1'], profileId: second.id, skipAnySuccessful: true }); await h.runner.runPromise;

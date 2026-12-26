@@ -1,7 +1,7 @@
 import { ImmichApiError } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
-import { PHOTO_NOT_SHOWN, UnconfirmedMissingPhotoError, readPhoto } from './missingPhoto.mjs';
+import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto } from './missingPhoto.mjs';
 
 // Independent durable backlog, shared write boundary. Backoff never holds
 // the coordinator, and a large AI backlog cannot fill the decision queue.
@@ -71,7 +71,7 @@ export class AiTagSyncService {
           let photo;
           try { photo = await readPhoto(this.immich, item.assetId); }
           catch (error) {
-            if (!(error instanceof UnconfirmedMissingPhotoError)) throw error;
+            if (!(error instanceof UnclearPhotoAnswerError)) throw error;
             // This photo waits behind the others. Read no further, but let the
             // photos read so far finish, so that it cannot hold them up.
             unconfirmed = this.diagnostic(error);
@@ -101,10 +101,12 @@ export class AiTagSyncService {
         const message = this.diagnostic(error);
         // Permission, connectivity, overload and server errors pause the lane
         // without burning retries on thousands of individual photos. So does
-        // any refusal while Immich is known not to answer normally.
+        // a 404 while Immich is known not to answer normally: its routes may
+        // be gone. Any other refusal is about the photos written.
         const systemic = error.code !== 'immich_tag_inconsistent' && (
-          unconfirmed !== null || !(error instanceof ImmichApiError) || error.status == null
-          || [401, 403, 408, 429].includes(error.status) || error.status >= 500);
+          !(error instanceof ImmichApiError) || error.status == null
+          || [401, 403, 408, 429].includes(error.status) || error.status >= 500
+          || (unconfirmed !== null && error.status === 404));
         if (!systemic) {
           for (const item of stage === 'read' ? (attempted ? [attempted] : []) : active) {
             if (error.code === 'immich_tag_inconsistent' && !error.assetIds.includes(item.assetId)) {

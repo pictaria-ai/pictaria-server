@@ -50,9 +50,9 @@ function fakeImmich({ descriptions = {}, missing = [] } = {}) {
       reads.push(assetId);
       if (immich.restarting) throw new ImmichApiError(`Cannot GET /api/assets/${assetId}`, 404);
       if (missing.includes(assetId)) {
-        throw new ImmichApiError(`GET /assets/${assetId} failed with status 404`, 404);
+        throw new ImmichApiError('Not found or no asset.read access', 400);
       }
-      return { id: assetId, exifInfo: { description: descriptions[assetId] ?? '' } };
+      return { id: assetId, type: 'IMAGE', exifInfo: { description: descriptions[assetId] ?? '' } };
     },
     async updateAsset(assetId, body) {
       updates.push({ assetId, ...body });
@@ -371,11 +371,33 @@ test('Enrich master switch pauses pending captions, preserves preferences, and r
   });
 });
 
+test('an answer without the details of a photo never leads to a write', async () => {
+  await withRepo(async (repo) => {
+    enrich(repo, 'a1', 'A lake.');
+    repo.captionWritebackEnqueue(['a1']);
+    const immich = fakeImmich({ descriptions: { a1: 'My own words' } });
+    const { getAsset } = immich;
+    immich.getAsset = async (assetId) => ({ id: assetId }); // the client's answer to an empty response
+    const worker = service(repo, immich);
+    worker.start();
+    try {
+      await until(() => row(repo, 'a1').last_error);
+      assert.deepEqual(row(repo, 'a1'), {
+        status: 'pending', attempts: 0, last_error: 'Immich answered without the details of a photo. The photo stays queued.',
+      });
+      immich.getAsset = getAsset;
+      worker.wake();
+      await until(() => row(repo, 'a1').status === 'skipped');
+      assert.equal(immich.updates.length, 0);
+    } finally { await worker.stop(); }
+  });
+});
+
 test('disabling Enrich during the description read leaves the caption pending without writing', async () => {
   await withRepo(async repo => {
     enrich(repo, 'a1', 'A lake.'); repo.captionWritebackEnqueue(['a1']);
     const immich = fakeImmich(); const worker = service(repo, immich);
-    immich.getAsset = async () => { worker.config.enrichEnabled = false; return { exifInfo: { description: '' } }; };
+    immich.getAsset = async () => { worker.config.enrichEnabled = false; return { id: 'a1', type: 'IMAGE', exifInfo: { description: '' } }; };
     await worker.pushOne(repo.captionWritebackNext(1)[0]);
     assert.equal(immich.updates.length, 0); assert.equal(worker.status().pending, 1);
   });

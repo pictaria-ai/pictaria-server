@@ -33,7 +33,7 @@ class Immich {
     this.calls.push(['get', assetId]);
     if (this.error) throw this.error;
     if (this.restarting) throw new ImmichApiError(`Cannot GET /api/assets/${assetId}`, 404);
-    if (!this.photos.has(assetId)) throw new ImmichApiError('gone', 404);
+    if (!this.photos.has(assetId)) throw new ImmichApiError('Not found or no asset.read access', 400);
     return { id: assetId, type: 'IMAGE', tags: [...this.photos.get(assetId)].map(value => ({ id: value, value })) };
   }
   async getAssetThumbnail() { return { data: Buffer.from('photo'), contentType: 'image/jpeg' }; }
@@ -205,6 +205,27 @@ test('a write refused while Immich is not answering normally costs no attempt', 
     await sync.tick();
     assert.deepEqual(repo.aiTagSync.next().map(item => item.attempts), [0, 0]);
     assert.ok(repo.aiTagSync.status().retryAfter > Date.now());
+  });
+});
+
+test('a photo whose tags Immich refuses gives up while another one waits, so it cannot hold up a third', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+    const round = async () => { await nextMs(); await sync.tick(); repo.aiTagSync.defer(null, 0); };
+    const refused = seed(1); await nextMs(); const waiting = seed(2);
+    immich.photos.delete(waiting); immich.searchDown = true;
+    const write = immich.tagAssetsBulk;
+    immich.tagAssetsBulk = async function (body) {
+      if (body.assetIds.includes(refused)) throw new ImmichApiError('Not found or no asset.update access', 400);
+      return write.call(this, body);
+    };
+    for (let i = 0; i < 5; i += 1) await round();
+    const third = seed(3);
+    for (let i = 0; i < 12; i += 1) await round();
+    assert.ok(immich.photos.get(third).has('ai/scene/mountains'));
+    const { written, failed, pending } = repo.aiTagSync.status();
+    assert.deepEqual({ written, failed, pending }, { written: 1, failed: 1, pending: 1 });
+    assert.deepEqual(repo.aiTagSync.next().map(item => [item.assetId, item.attempts]), [[waiting, 0]]);
   });
 });
 
