@@ -416,8 +416,8 @@ test('a day grid next to a busy day reads the neighbour in Immich\'s largest pag
   for (const { offset, neighbour, hours, reads } of [
     { offset: 9, neighbour: '2026-06-16', hours: {}, reads: [2] },
     { offset: 9, neighbour: '2026-06-16', hours: { from: 10, to: 20 }, reads: [3] },
-    { offset: -8, neighbour: '2026-06-14', hours: {}, reads: [1, 1] },
-    { offset: -8, neighbour: '2026-06-14', hours: { from: 10, to: 20 }, reads: [1, 2] },
+    { offset: -8, neighbour: '2026-06-14', hours: {}, reads: [1, 2] },
+    { offset: -8, neighbour: '2026-06-14', hours: { from: 10, to: 20 }, reads: [1, 3] },
   ]) {
     const label = `UTC${offset} ${JSON.stringify(hours)}`;
     const own = dayPhotos('own', 50, '2026-06-15', offset);
@@ -461,19 +461,19 @@ test('a day grid hands out a large page in parts, each photo once and newest ins
   );
 });
 
-test('a range grid starts with a grid-sized page and reads on in the largest ones', async () => {
+test('a range grid reads grid-sized pages, as it did before day grids changed', async () => {
   const own = dayPhotos('own', 250, '2026-06-30', 9);
   const immich = new InstantFilteringImmich([...own, ...dayPhotos('next', 400, '2026-07-01', 9, { from: 10, to: 20 })]);
   const requests = await gridRequests(immich, { takenAfter: '2026-06-01', takenBefore: '2026-06-30' });
   assert.deepEqual(requests.map((request) => request.read), [
-    [[1, 100], [1, 1000]], // July 1 fills the first page
-    [[1, 1000]], // the rest of a large page is read in the same size
-    [[1, 1000]],
+    [[1, 100], [2, 100], [3, 100], [4, 100], [5, 100]], // July 1 fills the first four
+    [[6, 100]],
+    [[7, 100]],
   ]);
   assert.deepEqual(requests.flatMap((request) => request.ids), newestFirst(own));
 });
 
-test('equal capture times are not lost where a range changes its page size', async () => {
+test('a grid keeps its page size, so equal capture times are not lost', async () => {
   const range = { takenAfter: '2026-06-01', takenBefore: '2026-06-30' };
   const idOrder = (a, b) => (a.id < b.id ? -1 : 1);
   const open = async (assets) => {
@@ -492,30 +492,61 @@ test('equal capture times are not lost where a range changes its page size', asy
     assert.deepEqual(shown.toSorted(), own.map((photo) => photo.id).toSorted(), `${before} before the pair`);
   }
 
-  // The pair straddles the end of the small page that made it change: one
-  // photo is on July 1 where it was taken, the other still on June 30.
+  // The pair straddles the end of a page that holds only July 1: one photo is
+  // on July 1 where it was taken, the other still on June 30.
   const mixed = [
     zonedPhoto('mixed-a', '2026-07-01T00:30:00.000', 9),
     zonedPhoto('mixed-b', '2026-06-30T15:30:00.000', 0),
   ];
-  assert.deepEqual(
-    await open([...dayPhotos('next', 99, '2026-07-01', 9, { from: 1, to: 20 }), ...mixed]),
-    ['mixed-b'],
+  const next = dayPhotos('next', 99, '2026-07-01', 9, { from: 1, to: 15 });
+  assert.deepEqual(await open([...next, ...mixed]), ['mixed-b']);
+  // The same with 900 photos of June, taken far enough west, before them.
+  const west = dayPhotos('west', 900, '2026-06-30', -11, { from: 20, to: 23 });
+  assert.deepEqual((await open([...west, ...next, ...mixed])).toSorted(), [...west.map((photo) => photo.id), 'mixed-b'].toSorted());
+});
+
+test('a malformed cursor starts the grid over', async () => {
+  const own = dayPhotos('own', 3, '2026-06-15', 9, { city: 'Kyoto' });
+  const immich = new InstantFilteringImmich(own);
+  const handler = routes({ repo: null, immich });
+  const broken = { toString: 1 };
+  for (const filters of [{ day: '2026-06-15' }, { day: '2026-06-15', cities: ['Kyoto'] }]) {
+    for (const cursor of [broken, { o: broken }, { o: 0, s: broken }, { ci: broken, o: broken }, { p: broken }, { o: null }, { o: [] }, 'x', -4]) {
+      const body = await openGrid(handler, filters, cursor);
+      assert.deepEqual(body.items.map((item) => item.id), newestFirst(own), JSON.stringify({ filters, cursor }));
+    }
+  }
+});
+
+test('a tab opened before the upgrade does not lose one of two equal capture times', async () => {
+  // It showed 99 photos and pair-a, in Immich's order for pages of 100.
+  const pair = ['pair-a', 'pair-b'].map((id) => zonedPhoto(id, '2026-06-15T01:00:00.000', 9, { city: 'Kyoto' }));
+  const immich = new InstantFilteringImmich(
+    [...dayPhotos('own', 99, '2026-06-15', 9, { from: 2, to: 20, city: 'Kyoto' }), ...pair],
+    { tieOrder: (_page, a, b, size) => (a.id < b.id ? -1 : 1) * (size === 1000 ? -1 : 1) },
   );
+  for (const [filters, cursor] of [[{ day: '2026-06-15' }, 2], [{ day: '2026-06-15', cities: ['Kyoto'] }, { ci: 0, p: 2 }]]) {
+    const requests = await gridRequests(immich, filters, cursor);
+    assert.deepEqual(requests.flatMap((request) => request.ids), ['pair-b'], JSON.stringify(cursor));
+  }
 });
 
 test('a photo deleted behind the last one shown does not hide the next one', async () => {
   const last = zonedPhoto('last', '2026-06-15T10:00:00.000', 0, { city: 'Kyoto' });
   const between = zonedPhoto('between', '2026-06-16T01:00:00.000', 14, { city: 'Kyoto' }); // 11:00 UTC on the 15th
   const shown = dayPhotos('shown', 100, '2026-06-15', 0, { from: 12, to: 20, city: 'Kyoto' });
+  // 899 more of the neighbour's photos put the last one on the next large page.
+  const many = Array.from({ length: 899 }, (_, i) => ({ ...between, id: `between-${i}` }));
   for (const filters of [{ day: '2026-06-15' }, { day: '2026-06-15', cities: ['Kyoto', 'Osaka'] }]) {
-    const immich = new InstantFilteringImmich([...shown, between, last]);
-    const handler = routes({ repo: null, immich });
-    const first = await openGrid(handler, filters);
-    assert.equal(first.items.length, 100);
-    immich.assets = immich.assets.filter((photo) => photo !== between);
-    const second = await openGrid(handler, filters, first.nextPage);
-    assert.deepEqual(second.items.map((item) => item.id), ['last'], JSON.stringify(filters));
+    for (const neighbours of [[between], [between, ...many]]) {
+      const immich = new InstantFilteringImmich([...shown, ...neighbours, last]);
+      const handler = routes({ repo: null, immich });
+      const first = await openGrid(handler, filters);
+      assert.equal(first.items.length, 100);
+      immich.assets = immich.assets.filter((photo) => photo !== between);
+      const second = await openGrid(handler, filters, first.nextPage);
+      assert.deepEqual(second.items.map((item) => item.id), ['last'], `${JSON.stringify(filters)} ${neighbours.length}`);
+    }
   }
 });
 

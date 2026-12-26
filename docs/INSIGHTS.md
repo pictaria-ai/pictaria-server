@@ -83,9 +83,7 @@ trips.
   UTC, the previous one west of it. A day grid therefore reads 1,000 photos per
   Immich call, the most Immich allows, and shows them 100 at a time. Next to a
   day with 2,000 photos it needs one to three calls per request. A longer range
-  starts with 100, and changes to 1,000 for good when a page holds none of its
-  photos.
-  Even a small day can still span several Immich pages. On Immich
+  is mostly its own photos and reads 100 per call. Even a small day can still span several Immich pages. On Immich
   before 3.1, tied capture times can cause a photo to repeat across pages and
   another to be skipped. The grid shows the repeated photo once. Send to Curate
   and Enrich queue runs refuse a read that repeats a photo in the slice.

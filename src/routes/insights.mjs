@@ -730,64 +730,60 @@ async function searchSlicePage({ immich, filters, cursor, size }) {
   return { items, page: { o: from.offset }, nextPage: next };
 }
 
-// Where a grid request resumes, and the size of the Immich page it reads
-// first. The first request sends page 1; a tab opened before this cursor
-// existed sends a page number or { ci, p }, counted in grid-sized pages.
+// Where a grid request resumes, and the size of the Immich pages it reads.
 //
 // A single day's window also holds most of a neighbouring day (the next one
 // east of UTC, the previous one west of it), so it is read in the largest
-// pages. A longer range is mostly its own photos, so it starts with a
-// grid-sized page, unless `s` says it had changed to the largest ones.
+// pages. A longer range is mostly its own photos and is read in grid-sized
+// ones. A grid keeps the size it began with (`s`): Immich before 3.1 can order
+// equal capture times differently in pages of another size, so a change
+// halfway could lose a photo.
+//
+// The first request sends page 1. A tab opened before this cursor existed
+// sends a later page number or { ci, p }, counted in grid-sized pages.
 function resumePosition(cursor, { size, localDays }) {
   const fields = cursor && typeof cursor === 'object' ? cursor : { p: cursor };
-  const pageSize = localDays.from === localDays.to || fields.s === IMMICH_MAX_PAGE_SIZE ? IMMICH_MAX_PAGE_SIZE : size;
-  const offset = fields.o === undefined
-    ? (clampInt(fields.p, 1, MAX_GRID_PAGE, 1) - 1) * size
-    : clampInt(fields.o, 0, MAX_GRID_PAGE * pageSize - 1, 0);
-  return { offset, pageSize };
+  const initialSize = localDays.from === localDays.to ? IMMICH_MAX_PAGE_SIZE : size;
+  if (fields.o === undefined) {
+    const page = clampInt(fields.p, 1, MAX_GRID_PAGE, 1);
+    return { offset: (page - 1) * size, pageSize: page === 1 ? initialSize : size };
+  }
+  const pageSize = clampInt(fields.s, 1, IMMICH_MAX_PAGE_SIZE, initialSize);
+  return { offset: clampInt(fields.o, 0, MAX_GRID_PAGE * pageSize - 1, 0), pageSize };
 }
 
 // Up to `size` photos of a local-day slice, starting at a position of the
 // widened window in Immich's order (newest instant first). Photos of a
 // neighbouring day are read past here, so a caller never receives an empty
-// page with more to come; after a page with none of the slice's photos it
-// reads on in the largest ones. Nothing is kept between requests: `next` says
-// where the following one resumes, null at the end.
-//
-// A page can hold more photos of the slice than were asked for. The next
-// request then reads that page again, from just behind the last photo handed
-// out.
-//
-// Immich before 3.1 can order equal capture times differently in a page of
-// another size, so a change of size can lose a photo. It therefore happens
-// only once, before any photo of the page is handed out, and the next request
-// keeps the size (`s`).
-async function readLocalDays({ immich, query, localDays, from, size, budget, label }) {
-  let position = from.offset;
-  let { pageSize } = from;
+// page with more to come. Nothing is kept between requests: `next` says where
+// the following one resumes, null at the end.
+async function readLocalDays({ immich, query, localDays, from: { offset, pageSize }, size, budget, label }) {
+  let page = Math.floor(offset / pageSize) + 1;
+  let start = offset % pageSize;
   while (true) {
-    const page = Math.floor(position / pageSize) + 1;
-    const pageStart = (page - 1) * pageSize;
     budget.beginPage();
     const result = await immich.searchMetadata({ ...query, order: 'desc', page, size: pageSize, withExif: false });
     const photos = mapPhotoItems(result);
     budget.recordItems(photos.length);
     const nextPage = parseProgressingPage(result?.assets?.nextPage, page, { label });
-    const items = [];
-    let resume = null;
-    // From where the request started, not from `position`: nothing matched in
-    // between, except perhaps a photo that this page size orders differently.
-    for (let index = Math.max(0, from.offset - pageStart); index < photos.length; index += 1) {
-      if (!isInLocalDays(photos[index], localDays)) continue;
-      if (items.length === size) return { items, next: { o: resume, s: pageSize } };
-      items.push(photos[index]);
-      resume = pageStart + index + 1;
+    const matches = [];
+    for (let index = start; index < photos.length; index += 1) {
+      if (isInLocalDays(photos[index], localDays)) matches.push(index);
     }
-    const unread = nextPage === null ? null : (nextPage - 1) * pageSize;
-    if (unread === null) return { items, next: null };
-    if (items.length > 0) return { items, next: { o: unread, s: pageSize } };
-    position = unread;
-    pageSize = IMMICH_MAX_PAGE_SIZE;
+    const shown = matches.slice(0, size);
+    const items = shown.map((index) => photos[index]);
+    if (nextPage === null && shown.length === matches.length) return { items, next: null };
+    if (items.length > 0) {
+      // A page larger than the request is read again from just behind the last
+      // photo handed out, even when the rest of it is a neighbouring day's: a
+      // photo deleted there moves the later ones forward, past the page's end.
+      const resume = pageSize > size
+        ? (page - 1) * pageSize + shown.at(-1) + 1
+        : (nextPage - 1) * pageSize;
+      return { items, next: { o: resume, s: pageSize } };
+    }
+    page = nextPage;
+    start = 0;
   }
 }
 
@@ -854,7 +850,7 @@ export async function countLocalDays({ immich, filters, fromDay, toDay }) {
 }
 
 function clampInt(value, min, max, fallback) {
-  const parsed = Number.parseInt(value ?? '', 10);
+  const parsed = typeof value === 'object' ? NaN : Number.parseInt(value ?? '', 10);
   if (!Number.isFinite(parsed)) {
     return fallback;
   }
