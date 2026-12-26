@@ -25,6 +25,11 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Ranked and Best of Smart Albums now stay unchanged when an update would
+  leave fewer than half their photos. Managed Albums explains why. You can
+  approve a smaller, nonempty result once with **Update anyway**. Filter-only
+  albums still update as before.
+
 - Curate decisions now preserve Immich `ai/*` tags on photos with no
   successful enrichment on this Server. On enriched photos, Curate still
   removes stale `ai/*` tags even when the saved list is empty (PIC-457).
