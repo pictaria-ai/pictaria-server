@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { writePrivateFileAtomicSync } from './atomicFile.mjs';
 import { parseBoundedJsonFileSync } from './boundedFile.mjs';
-import { assertPrivateDatabasePath } from './privateDatabase.mjs';
+import { assertDatabasePathForStartupPreflight, assertPrivateDatabasePath } from './privateDatabase.mjs';
 
 export const PERSISTENT_STATE_ROLE = 'persistent-state.json';
 export const MAX_PERSISTENT_STATE_BYTES = 64 * 1024;
@@ -95,7 +95,7 @@ export class PersistentStateGuard {
         if (target.kind !== 'sqlite' || !pathEntryExists(target.path)) {
           return [];
         }
-        const status = inspectPersistentTarget(target);
+        const status = inspectStartupTarget(target);
         return status.valid ? [] : [{ role, target, reason: status.reason }];
       });
       if (unsafeExistingDatabases.length > 0) {
@@ -115,7 +115,7 @@ export class PersistentStateGuard {
           { code: 'persistent_state_target_unknown', missingRoles: [role] },
         );
       }
-      const status = inspectPersistentTarget(target);
+      const status = inspectStartupTarget(target);
       if (!status.valid && target.failureMode === 'degrade' && status.degradable === true) {
         degradedRoles.push(role);
         return [];
@@ -133,7 +133,7 @@ export class PersistentStateGuard {
       if (!target || !pathEntryExists(target.path)) {
         return [];
       }
-      const status = inspectPersistentTarget(target);
+      const status = inspectStartupTarget(target);
       return status.valid ? [] : [{ role, target, reason: status.reason }];
     });
     if (unsafeRecomputableTargets.length > 0) {
@@ -251,6 +251,19 @@ export class PersistentStateGuard {
     this.inventory = normalizeInventory(payload, this.inventoryPath);
     return structuredClone(this.inventory.upgrade.pending);
   }
+}
+
+// Only preflight runs before the stores and their workers start. seal() and
+// backups validate the very same targets while those connections are live.
+function inspectStartupTarget(target) {
+  if (target.kind === 'sqlite' && pathEntryExists(target.path)) {
+    try {
+      assertDatabasePathForStartupPreflight(target.path);
+    } catch (error) {
+      return { valid: false, reason: error.message };
+    }
+  }
+  return inspectPersistentTarget(target);
 }
 
 export function inspectPersistentTarget(target) {

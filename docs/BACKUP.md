@@ -127,6 +127,9 @@ itself is never copied into a snapshot.
 **Do not** back up a live SQLite database with a plain file copy — a write
 during the copy can produce a torn, unopenable file. Pictaria's backups use
 SQLite's online-backup API, which is safe while the server runs.
+Pictaria Server keeps its SQLite locks during permission checks and backups.
+Keep the Server as the only writer. Stop it before using another tool to
+modify a database, replace a file, or restore a snapshot.
 
 ## Built-in automatic backups
 
