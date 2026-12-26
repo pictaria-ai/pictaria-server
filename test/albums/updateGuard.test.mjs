@@ -231,6 +231,24 @@ test('a confirmation does not apply a different update even if search has recove
   assert.equal((await run()).lastResult.removedCount, 20);
 });
 
+test('a hold that cannot be saved records the error and waits for the normal next run', async t => {
+  const { immich, store, openStore, writes, run } = await fixture(t);
+  immich.matches = ids(40);
+  const save = store.updateJob.bind(store);
+  let saves = 0;
+  // For example a rules file with no room left for the notice.
+  t.mock.method(store, 'updateJob', (...args) => {
+    saves += 1;
+    return saves === 1 ? Promise.reject(new Error('Smart Album state exceeds the limit.')) : save(...args);
+  });
+
+  await assert.rejects(run(), /exceeds the limit/);
+  const job = await openStore().getJob('rule');
+  assert.equal(job.lastError, 'Smart Album state exceeds the limit.');
+  assert.ok(new Date(job.nextRunAt) > new Date(Date.now() + 6 * 86_400_000));
+  assert.deepEqual(writes, []);
+});
+
 test('the run route protects a bodyless POST and accepts the current confirmation once', async t => {
   const { immich, store, writes, members } = await fixture(t);
   const route = createAlbumsRoutes({ immich, store, config: { albums: config }, requireImmich: () => true });
