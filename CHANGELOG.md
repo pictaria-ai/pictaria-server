@@ -7,11 +7,6 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Runtime and security
 
-- Keep SQLite locks while Pictaria Server checks file permissions and backs
-  up live databases (PIC-555). Repeated manual backups could crash a busy
-  Server. If another program opened and closed a database read-write, a
-  later abrupt shutdown could lose changes the Server had already saved.
-
 - Move the container to Node 24.24.0 LTS, pinned to the official multi-platform
   image index digest, and run CI and release validation on the exact Node
   version recorded in `.node-version`. This picks up
@@ -467,6 +462,82 @@ All notable changes to Pictaria Server are documented here. This project follows
   Retrying after a lost replacement response resolves the current successor,
   including after restart, so abandoned views do not retain obsolete snapshots.
 
+### Fixed
+
+- The stacking lab's **Check selected group** pass no longer stops early with
+  "Please wait 1 seconds before another similarity search." Its wait between
+  searches could end a fraction of a millisecond before the next search was
+  allowed, most often after an Immich search took two seconds or more. The
+  pass now waits until the search is allowed.
+
+- Immich metadata ingestion now clears cached thumbnail and duplicate-group
+  fields when Immich explicitly returns `null`, preventing stale grouping evidence.
+  Fields absent from a partial response still preserve their cached values.
+
+## 1.2.7 - 2026-12-26
+
+This patch makes Smart Albums, Enrich, Curate and Insights work better with
+Immich 4. It was tested with Immich 4.0.1. See
+[Immich 4.0](docs/IMMICH-COMPATIBILITY.md#immich-40) for what that covered.
+It also fixes a case in which the Server could crash or lose recent changes
+when another program used its database files.
+
+### Fixed
+
+- Ranked and Best of Smart Albums now stay unchanged when an update would
+  leave fewer than half their photos. Managed Albums explains why. You can
+  approve a smaller, nonempty result once with **Update anyway**. Filter-only
+  albums still update as before (PIC-534). See
+  [When an album stays unchanged](docs/ALBUMS.md#when-an-album-stays-unchanged).
+
+- Curate decisions now preserve Immich `ai/*` tags on photos with no
+  successful enrichment on this Server. On enriched photos, Curate still
+  removes stale `ai/*` tags even when the saved list is empty (PIC-457).
+
+- Captions and AI tags no longer get lost when Immich reports a photo as
+  missing only because it is restarting, in maintenance or being upgraded
+  (PIC-535). The Server now believes such an answer only while Immich otherwise
+  answers normally. Until then the photo stays queued and does not use up an
+  attempt. For a photo that really is gone, Immich answers "Not found or no
+  asset.read access". That photo is now skipped, as long as Immich still lists
+  at least one other photo, instead of being tried five times and reported as
+  failed. **Retry sync** in Enrich (AI tags) and
+  **Write existing captions now** in Settings (captions) now also check photos
+  again that were skipped as not found, including those skipped by earlier
+  versions. Photos with your own description stay untouched.
+
+- Sending a slice of more than 1,000 photos to Curate again now continues with
+  the photos that are not on the review list yet (PIC-492). Each send still adds
+  up to 1,000. Before, every send picked the same first 1,000, so the rest could
+  not be reached although the message said "send again for the rest". That
+  message no longer appears once every photo of the slice is on the list.
+
+- A day grid in Insights no longer waits for a busy neighbouring day (PIC-489).
+  Since 1.2.6 a grid also reads the photos close to its day and drops those
+  that belong to the day before or after. Next to a day with 2,000 photos, that
+  took about 20 Immich calls before the first photo appeared (east of UTC) or
+  before the last **Load more** finished (west of UTC). It now takes two or
+  three. The photos a grid shows and their order are unchanged, and nothing new
+  is stored.
+
+- Insights now shows its short pop-up messages, with the Server's own
+  explanation when something fails (PIC-488). The page prepared these messages
+  but never made them visible, including the ones that confirm an action such
+  as **Send to Curate**. The text for a failed request was also only "Request
+  failed: 400", without the reason the Server had sent. It now says, for
+  example, "Could not load photos: At least one valid slice filter is
+  required." An answer without a reason, such as a gateway's error page, still
+  reads "Request failed: 502".
+
+- Keep SQLite locks while Pictaria Server checks file permissions and backs
+  up live databases (PIC-555). Repeated manual backups could crash a busy
+  Server. If another program opened and closed a database read-write, a
+  later abrupt shutdown could lose changes the Server had already saved.
+  A second Server started on the same data had the same effect. **Until you
+  upgrade from v1.2.6 or earlier**, use the automatic backups or **Settings →
+  Backups → Back up now** instead of `bin/backup.mjs`, and stop the Server
+  before another program or a second Server uses its data.
+
 ### Security
 
 - Pictaria Server now asks search engines not to index it (PIC-525). Every
@@ -479,10 +550,10 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Documentation
 
-- The new Immich 4.0.1 upgrade checklist in the compatibility guide explains
-  how to check VectorChord, when to use the Postgres
-  upgrade image, and why to pause ranked and Best of Smart Albums before
-  rebuilding Smart Search.
+- The new [Immich 4.0.1 upgrade checklist](docs/IMMICH-COMPATIBILITY.md#before-upgrading-immich)
+  in the compatibility guide explains how to check VectorChord, when to use the
+  Postgres upgrade image, and why to pause ranked and Best of Smart Albums before
+  rebuilding Smart Search (PIC-494).
 
 - The notes on the reserved `STT_PROVIDER` setting no longer say that
   speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
@@ -490,60 +561,14 @@ All notable changes to Pictaria Server are documented here. This project follows
   may process audio on the provider's servers. Pictaria Server does not receive
   the recording. Nothing about how voice commands work has changed.
 
-### Fixed
+### Upgrade notes
 
-- Curate decisions now preserve Immich `ai/*` tags on photos with no
-  successful enrichment on this Server. On enriched photos, Curate still
-  removes stale `ai/*` tags even when the saved list is empty (PIC-457).
-
-- Insights now shows its short pop-up messages, with the Server's own
-  explanation when something fails (PIC-488). The page prepared these messages
-  but never made them visible, including the ones that confirm an action such
-  as **Send to Curate**. The text for a failed request was also only "Request
-  failed: 400", without the reason the Server had sent. It now says, for
-  example, "Could not load photos: At least one valid slice filter is
-  required." An answer without a reason, such as a gateway's error page, still
-  reads "Request failed: 502".
-
-- A day grid in Insights no longer waits for a busy neighbouring day (PIC-489).
-  Since 1.2.6 a grid also reads the photos close to its day and drops those
-  that belong to the day before or after. Next to a day with 2,000 photos, that
-  took about 20 Immich calls before the first photo appeared (east of UTC) or
-  before the last **Load more** finished (west of UTC). It now takes two or
-  three. The photos a grid shows and their order are unchanged, and nothing new
-  is stored.
-
-- Sending a slice of more than 1,000 photos to Curate again now continues with
-  the photos that are not on the review list yet (PIC-492). Each send still adds
-  up to 1,000. Before, every send picked the same first 1,000, so the rest could
-  not be reached although the message said "send again for the rest". That
-  message no longer appears once every photo of the slice is on the list.
-
-- Captions and AI tags no longer get lost when Immich reports a photo as
-  missing only because it is restarting, in maintenance or being upgraded
-  (PIC-535). The Server now believes such an answer only while Immich otherwise
-  answers normally. Until then the photo stays queued and does not use up an
-  attempt. For a photo that really is gone, Immich answers "Not found or no
-  asset.read access"; that photo is now skipped at once instead of being tried
-  five times and reported as failed. **Retry sync** in Enrich (AI tags) and
-  **Write existing captions now** in Settings (captions) now also check photos
-  again that were skipped as not found, including those skipped by earlier
-  versions. Photos with your own description stay untouched.
-
-- The stacking lab's **Check selected group** pass no longer stops early with
-  "Please wait 1 seconds before another similarity search." Its wait between
-  searches could end a fraction of a millisecond before the next search was
-  allowed, most often after an Immich search took two seconds or more. The
-  pass now waits until the search is allowed.
-
-- Immich metadata ingestion now clears cached thumbnail and duplicate-group
-  fields when Immich explicitly returns `null`, preventing stale grouping evidence.
-  Fields absent from a partial response still preserve their cached values.
-
-- Ranked and Best of Smart Albums now stay unchanged when an update would
-  leave fewer than half their photos. Managed Albums explains why. You can
-  approve a smaller, nonempty result once with **Update anyway**. Filter-only
-  albums still update as before.
+- No new setting and no persisted-state migration from v1.2.6: persistent-state
+  contract 15, Enrich schema 12 and settings version 7 are unchanged. Node.js
+  stays at 22.24.0. No Immich or Pictaria Frame upgrade is required.
+- Returning to v1.2.6 needs no restore. See
+  [Upgrading to v1.2.7](docs/UPGRADING.md#upgrading-to-v127) for what changes
+  back.
 
 ## 1.2.6 - 2026-12-18
 
