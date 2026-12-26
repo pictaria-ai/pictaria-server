@@ -1772,8 +1772,10 @@ and expect the queue to breathe a little while enrichment is running.
 - `POST /api/review/send` — add a slice to the Curate review list directly
   (no enrichment; works with enrichment off). Adds up to 1,000 photos that
   are not on the list yet; `truncated` means that sending the slice again adds
-  more. Returns `{ total, added, alreadyListed, truncated }`, where `total` is
-  `added` plus `alreadyListed`.
+  more (or, for a slice too long to read to its end, may add more). Returns
+  `{ total, added, alreadyListed, truncated }`, where `total` is `added` plus
+  `alreadyListed`. Photos already on the list keep their decisions; a changed
+  path or capture time is taken over.
 - `POST /api/review/coverage` — `{ assetIds }` → per-photo
   `{ enriched, curated }` flags (local reads; powers the Insights grid
   marks).

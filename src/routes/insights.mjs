@@ -1,7 +1,7 @@
 import { readJsonBody, sendError, sendImage, sendJson } from '../http.mjs';
 import { SettingsError } from '../settings.mjs';
 import { MAX_INSIGHTS_TAG_ID_LENGTH } from '../insights/repository.mjs';
-import { createTraversalBudget, parseProgressingPage, UpstreamPaginationError } from '../pagination.mjs';
+import { createTraversalBudget, parseProgressingPage, TraversalLimitError, UpstreamPaginationError } from '../pagination.mjs';
 import {
   instantNanos,
   isValidCalendarDay,
@@ -349,7 +349,9 @@ function mapPhotoItems(result) {
 // keep "fully covered" honest, and zero surviving ids with a non-zero
 // `scannedImages` means "nothing left to analyze", as opposed to a slice
 // matching nothing at all.
-export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, filterNeedsWork = null }) {
+// With `keepPartial`, a slice too long to scan to its end still yields the
+// photos found so far, marked truncated. Without any, the limit is an error.
+export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, filterNeedsWork = null, keepPartial = false }) {
   const filters = normalizeSliceFilters(rawFilters);
   if (!filters) {
     return null;
@@ -382,19 +384,25 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
   while (true) {
     let items;
     let next;
-    if (Array.isArray(filters.cities)) {
-      const result = await searchCitiesPage({ immich, filters, cursor, size, budget });
-      items = result.items;
-      next = result.nextPage;
-    } else {
-      const page = typeof cursor === 'number' ? cursor : 1;
-      budget.beginPage();
-      const result = await immich.searchMetadata({ ...query, order: 'desc', page, size, withExif: false });
-      items = mapPhotoItems(result);
-      budget.recordItems(items.length);
-      items = keepLocalDays(items, localDays);
-      const nextPage = result?.assets?.nextPage;
-      next = parseProgressingPage(nextPage, page, { label: 'Immich slice resolution' });
+    try {
+      if (Array.isArray(filters.cities)) {
+        const result = await searchCitiesPage({ immich, filters, cursor, size, budget });
+        items = result.items;
+        next = result.nextPage;
+      } else {
+        const page = typeof cursor === 'number' ? cursor : 1;
+        budget.beginPage();
+        const result = await immich.searchMetadata({ ...query, order: 'desc', page, size, withExif: false });
+        items = mapPhotoItems(result);
+        budget.recordItems(items.length);
+        items = keepLocalDays(items, localDays);
+        const nextPage = result?.assets?.nextPage;
+        next = parseProgressingPage(nextPage, page, { label: 'Immich slice resolution' });
+      }
+    } catch (error) {
+      if (!keepPartial || ids.length === 0 || !(error instanceof TraversalLimitError)) throw error;
+      truncated = true;
+      break;
     }
     for (const item of items) {
       if (seenIds.has(item.id)) {
@@ -406,7 +414,7 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
     scannedImages += images.length;
     let wanted = images;
     if (filterNeedsWork && images.length > 0) {
-      const verdict = await filterNeedsWork(images.map((item) => item.id));
+      const verdict = await filterNeedsWork(images.map((item) => item.id), images);
       wanted = images.filter((item) => verdict.needy.has(item.id));
       coveredAssetIds.push(...verdict.successful);
       failureLimitedCount += verdict.failureLimited.size;

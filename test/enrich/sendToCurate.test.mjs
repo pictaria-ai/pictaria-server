@@ -9,19 +9,21 @@ import { Repository } from '../../src/enrich/repository.mjs';
 import { createEnrichRoutes } from '../../src/routes/enrich.mjs';
 
 // "Send to Curate" through its route, with a real repository and a fake
-// Immich that serves `library` (newest first) in pages of the asked size.
-async function withRoute(library, work) {
+// Immich that serves `library` (newest first) in pages of the asked size, or
+// in shorter ones when `pageLimit` is set.
+async function withRoute(library, work, { pageLimit = Infinity } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-send-'));
   const repo = new Repository(join(dir, 'metadata.sqlite'));
   repo.initSchema();
   const immich = {
     async searchMetadata({ page, size, city }) {
       const photos = library.filter((photo) => city === undefined || photo.city === city);
-      const start = (page - 1) * size;
-      const items = photos.slice(start, start + size).map(({ id }) => ({
-        id, type: 'IMAGE', originalPath: `/photos/${id}.jpg`, fileCreatedAt: '2026-06-15T12:00:00.000Z',
+      const length = Math.min(size, pageLimit);
+      const start = (page - 1) * length;
+      const items = photos.slice(start, start + length).map(({ id, takenAt = '2026-06-15T12:00:00.000Z' }) => ({
+        id, type: 'IMAGE', originalPath: `/photos/${id}.jpg`, fileCreatedAt: takenAt,
       }));
-      return { assets: { items, nextPage: start + size < photos.length ? String(page + 1) : null } };
+      return { assets: { items, nextPage: start + length < photos.length ? String(page + 1) : null } };
     },
   };
   const handler = createEnrichRoutes({
@@ -92,6 +94,52 @@ test('sending again still brings back a listed photo that was marked missing', a
     assert.deepEqual((await send()).body, { total: 3, added: 0, alreadyListed: 3, truncated: false });
     assert.deepEqual(missing(), []);
   });
+});
+
+test('a listed photo that comes back does not count toward the cap', async () => {
+  const library = photos(1001);
+  await withRoute(library, async ({ repo, send }) => {
+    repo.upsertAsset({ id: 'photo-1000' });
+    repo.reviewListAdd(['photo-1000'], 'enrich');
+    repo.markAssetsMissing(['photo-1000']);
+    // Every photo is on the list after this send, so nothing is left to send.
+    assert.deepEqual((await send()).body, { total: 1001, added: 1000, alreadyListed: 1, truncated: false });
+    assert.equal(listed(repo, library), 1001);
+    assert.equal(repo.db.prepare('SELECT COUNT(*) AS n FROM assets WHERE missing_since IS NOT NULL').get().n, 0);
+  });
+});
+
+test('sending again takes over a corrected capture time and keeps the metadata a search leaves out', async () => {
+  const library = photos(2);
+  await withRoute(library, async ({ repo, send }) => {
+    await send();
+    repo.upsertAsset({ id: 'photo-0', originalPath: '/photos/photo-0.jpg', fileCreatedAt: '2026-06-15T12:00:00.000Z', checksum: 'abc', width: 4000, height: 3000 });
+    repo.db.exec('DELETE FROM curate_dirty');
+    library[0].takenAt = '2026-06-15T12:10:00.000Z';
+    assert.deepEqual((await send()).body, { total: 2, added: 0, alreadyListed: 2, truncated: false });
+    assert.deepEqual(
+      { ...repo.db.prepare("SELECT file_created_at, checksum, width, height FROM assets WHERE asset_id = 'photo-0'").get() },
+      { file_created_at: '2026-06-15T12:10:00.000Z', checksum: 'abc', width: 4000, height: 3000 },
+    );
+    // Only the photo that changed is grouped again.
+    assert.deepEqual(repo.db.prepare('SELECT asset_id FROM curate_dirty').all().map((row) => row.asset_id), ['photo-0']);
+  });
+});
+
+test('a slice too long to read to its end still adds the new photos found so far', async () => {
+  // One photo per page, so the 1,000-page limit ends the read before the slice does.
+  const library = photos(1002);
+  await withRoute(library, async ({ repo, send }) => {
+    const list = (from) => {
+      for (const { id } of library.slice(from)) repo.upsertAsset({ id });
+      repo.reviewListAdd(library.slice(from).map((photo) => photo.id), 'send');
+    };
+    list(2);
+    assert.deepEqual((await send()).body, { total: 1000, added: 2, alreadyListed: 998, truncated: true });
+    assert.equal(listed(repo, library), 1002);
+    // With nothing new before the limit, "send again" would be a lie.
+    await assert.rejects(send(), /1000-page traversal limit/);
+  }, { pageLimit: 1 });
 });
 
 test('a slice that matches no photo is still refused', async () => {

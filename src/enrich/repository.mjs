@@ -1371,20 +1371,33 @@ export class Repository {
     return members;
   }
 
-  // The members a "Send to Curate" has nothing left to do for. A member that
-  // is marked missing is left out: sending it again clears that mark.
-  reviewListPresent(assetIds) {
-    const present = new Set();
-    for (const chunk of idChunks(assetIds)) {
-      const marks = chunk.map(() => '?').join(', ');
-      for (const row of this.db.prepare(
-        `SELECT rl.asset_id FROM review_list rl JOIN assets a ON a.asset_id = rl.asset_id
-         WHERE a.missing_since IS NULL AND rl.asset_id IN (${marks})`,
-      ).all(...chunk)) {
-        present.add(row.asset_id);
+  // A slice search shows that a photo exists, where it is and when it was
+  // taken. Keep that current for listed photos (it decides their Stacks)
+  // without touching the metadata such a search leaves out.
+  refreshListedAssets(assets) {
+    const now = utcNow();
+    const refresh = this.db.prepare(
+      `
+      INSERT INTO assets (asset_id, original_path, file_created_at, first_seen_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(asset_id) DO UPDATE SET
+        original_path=COALESCE(excluded.original_path, assets.original_path),
+        file_created_at=COALESCE(excluded.file_created_at, assets.file_created_at),
+        missing_since=NULL,
+        last_seen_at=excluded.last_seen_at
+      WHERE assets.missing_since IS NOT NULL
+        OR COALESCE(excluded.original_path, assets.original_path) IS NOT assets.original_path
+        OR COALESCE(excluded.file_created_at, assets.file_created_at) IS NOT assets.file_created_at
+      `,
+    );
+    let refreshed = 0;
+    this.transaction(() => {
+      for (const asset of assets) {
+        refreshed += Number(refresh.run(asset.id, asset.originalPath, asset.fileCreatedAt, now, now).changes);
       }
-    }
-    return present;
+    });
+    if (refreshed > 0) this.#reviewStateChanged();
+    return refreshed;
   }
 
   // BM25-ranked caption search. The query is free text; it's tokenized and
