@@ -482,6 +482,15 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Insights now shows its short pop-up messages, with the Server's own
+  explanation when something fails (PIC-488). The page prepared these messages
+  but never made them visible, including the ones that confirm an action such
+  as **Send to Curate**. The text for a failed request was also only "Request
+  failed: 400", without the reason the Server had sent. It now says, for
+  example, "Could not load photos: At least one valid slice filter is
+  required." An answer without a reason, such as a gateway's error page, still
+  reads "Request failed: 502".
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was
