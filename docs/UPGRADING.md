@@ -296,6 +296,14 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
+## Upgrading to v1.2.7
+
+In v1.2.0 through v1.2.6, a Curate decision could remove Immich `ai/*`
+tags from a photo sent straight to Curate without enrichment. Starting
+with v1.2.7, Curate syncs those tags only if this Server has a successful
+enrichment on record for that photo. Upgrading cannot restore tags that
+earlier versions already removed.
+
 ## Upgrading to v1.2.6
 
 Insights, slices sent to Enrich or Curate, voice photo answers and voice
@@ -562,9 +570,8 @@ After startup, check:
   limit does not recover deleted records. Photo/request detail is separately
   bounded.
 
-On photos with a successful local enrichment, Pictaria reconciles all
-**ai/** tags, including stale or manually added ones. Curate leaves **ai/**
-tags alone on other photos. Automatic AI sync preserves human
+Pictaria reconciles all tags within its **ai/** namespace, including stale or
+manually added tags within that prefix. Automatic AI sync preserves human
 **frame/** decisions and tags outside **ai/**. Tag-based searches and albums
 can now include enriched photos before they have been curated.
 

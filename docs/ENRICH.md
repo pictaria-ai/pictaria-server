@@ -1527,10 +1527,11 @@ Human decisions always win for display eligibility. Buckets only organize the
 queue. Pictaria records decisions locally, then syncs them to Immich.
 
 For each photo in a decision, Curate checks for a successful enrichment
-on this Server. If it finds one, it also syncs the photo's `ai/*` tags.
-Removing even the last AI tag in Pictaria removes it in Immich on the next
-decision. Without a successful local enrichment, Curate leaves existing
-`ai/*` tags alone, including tags from another tool or an earlier installation.
+on this Server. If it finds one, it syncs the photo's `ai/*` tags to match
+the saved result. If the saved list is empty, Curate removes all `ai/*`
+tags from that photo in Immich. Without a successful local enrichment,
+Curate leaves existing `ai/*` tags alone, including tags from another tool
+or an earlier installation.
 
 After a single-photo or Stack decision, the confirmation at the bottom of
 Curate offers **Undo (Z)** for five seconds. The decision still applies and
