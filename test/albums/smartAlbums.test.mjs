@@ -1291,7 +1291,7 @@ test('runSmartAlbumJob removes album assets tagged frame/never-show', async () =
       return {
         assets: {
           nextPage: null,
-          items: [{ id: 'existing', type: 'IMAGE' }],
+          items: [{ id: 'existing', type: 'IMAGE' }, { id: 'another', type: 'IMAGE' }],
         },
       };
     },
@@ -1316,6 +1316,7 @@ test('runSmartAlbumJob removes album assets tagged frame/never-show', async () =
           nextPage: null,
           items: [
             { id: 'existing', type: 'IMAGE' },
+            { id: 'another', type: 'IMAGE' },
             { id: 'hidden-1', type: 'IMAGE' },
             { id: 'hidden-2', type: 'IMAGE' },
           ],
@@ -1654,6 +1655,8 @@ test('runSmartAlbumJob adds a capped All-results prefix without removing unconfi
             { id: 'existing', type: 'IMAGE' },
             { id: 'stale-or-unseen', type: 'IMAGE' },
             { id: 'manual', type: 'IMAGE' },
+            { id: 'unseen-2', type: 'IMAGE' },
+            { id: 'unseen-3', type: 'IMAGE' },
           ],
           nextPage: null,
         },
@@ -1869,7 +1872,7 @@ test('runSmartAlbumJob fails before any membership mutation when an upstream tra
   }
 });
 
-test('runSmartAlbumJob still removes every member for a valid terminal empty result', async () => {
+test('runSmartAlbumJob keeps a ranked album for a valid terminal empty result', async () => {
   const removeCalls = [];
   const currentJob = {
     id: 'job-1',
@@ -1921,8 +1924,9 @@ test('runSmartAlbumJob still removes every member for a valid terminal empty res
     jobId: 'job-1',
   });
 
-  assert.deepEqual(removeCalls, [{ albumId: 'album-1', assetIds: ['existing-1', 'existing-2'] }]);
-  assert.equal(result.lastResult.removedCount, 2);
+  assert.deepEqual(removeCalls, []);
+  assert.equal(result.lastHold.removalCount, 2);
+  assert.equal(result.lastHold.confirmation, null);
 });
 
 test('runSmartAlbumJob rejects a second concurrent run of the same job', async () => {
