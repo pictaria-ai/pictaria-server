@@ -64,6 +64,12 @@ test('Enrich-only success survives tag outage and the Enrich retry button syncs 
   assert.equal(inferenceCalls, 1);
   assert.ok(photoTags.has('ai/scene/mountains')); assert.ok(photoTags.has('frame/never-show')); assert.ok(photoTags.has('holiday'));
   assert.ok(!photoTags.has('frame/eligible'));
+  // Photos Immich did not show are the only thing left: retry stays available.
+  await page.evaluate(`(async()=>{const real=window.fetch;window.fetch=async(url,...rest)=>{const answer=await real(url,...rest);
+    if(!String(url).endsWith('/api/enrich/status'))return answer;const body=await answer.json();
+    body.tagSync={...body.tagSync,pending:0,failed:0,skipped:3,lastError:null};return Response.json(body);};await refresh();window.fetch=real;})()`);
+  assert.deepEqual(await page.evaluate('[document.getElementById("tagSyncStatus").textContent, document.getElementById("tagSyncRetry").hidden]'),
+    ['0 pending · 0 failed · 3 not shown by Immich', false]);
   if (process.env.PICTARIA_SYNC_SCREENSHOT) {
     const screenshot = await page.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(process.env.PICTARIA_SYNC_SCREENSHOT, Buffer.from(screenshot.data, 'base64'));
