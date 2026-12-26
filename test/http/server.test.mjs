@@ -1486,6 +1486,52 @@ test('stale or malformed session cookies do not consume the password lockout bud
   assert.equal(encoded.status, 200, 'ordinary percent-encoded session tokens remain valid');
 });
 
+test('every answer asks search engines not to index, and robots.txt needs no login', async (t) => {
+  for (const password of ['test-secret', '']) {
+    const server = await bootServer({ password });
+    t.after(() => server.stop());
+    const ask = (path, { method = 'GET', headers = {} } = {}) => rawHttpRequest({ port: server.port, path, method, headers });
+    const withPassword = password ? { 'X-App-Password': password } : {};
+    const answers = {
+      page: [200, await ask('/')],
+      script: [200, await ask('/nav.js')],
+      health: [200, await ask('/api/health')],
+      api: [200, await ask('/api/enrich/status', { headers: withPassword })],
+      downloadedHistory: [200, await ask('/api/activity/export?format=csv', { headers: withPassword })],
+      missingPage: [404, await ask('/missing.html')],
+      missingRoute: [404, await ask('/api/missing', { headers: withPassword })],
+      invalidPath: [400, await ask('/%GG')],
+      unparsableUrl: [500, await ask('//')],
+      unknownHost: [421, await ask('/', { headers: { Host: 'photos.example' } })],
+      expectation: [417, await ask('/', { headers: { Expect: 'unsupported-expectation' } })],
+    };
+    if (password) answers.noPassword = [401, await ask('/api/enrich/status')];
+    if (!password) answers.foreignSite = [403, await ask('/api/enrich/status', { headers: { Origin: 'https://evil.example' } })];
+    for (const [name, [status, answer]] of Object.entries(answers)) {
+      assert.equal(answer.status, status, name);
+      assert.equal(answer.headers['x-robots-tag'], 'noindex, nofollow', name);
+    }
+    const stream = await fetch(`${server.base}/api/frame/events?role=remote`, { headers: withPassword });
+    assert.match(stream.headers.get('content-type'), /^text\/event-stream/);
+    assert.equal(stream.headers.get('x-robots-tag'), 'noindex, nofollow');
+    await stream.body.cancel();
+
+    // Also on a host the browser UI refuses: a crawler takes a 4xx answer to
+    // mean the whole site may be read.
+    for (const headers of [{}, { Host: 'photos.example' }]) {
+      const robots = await ask('/robots.txt', { headers });
+      assert.equal(robots.status, 200);
+      assert.equal(robots.headers['content-type'], 'text/plain; charset=utf-8');
+      assert.equal(robots.headers['x-robots-tag'], 'noindex, nofollow');
+      assert.equal(robots.body, 'User-agent: *\nDisallow: /\n');
+    }
+    const head = await ask('/robots.txt', { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(head.body, '');
+    assert.equal((await ask('/robots.txt', { method: 'POST' })).status, 404);
+  }
+});
+
 test('malformed percent escapes are rejected once before any route decodes a path segment', async (t) => {
   for (const password of ['test-secret', '']) {
     const server = await bootServer({ password });
