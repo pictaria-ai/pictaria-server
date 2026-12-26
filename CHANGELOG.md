@@ -462,6 +462,14 @@ All notable changes to Pictaria Server are documented here. This project follows
   Retrying after a lost replacement response resolves the current successor,
   including after restart, so abandoned views do not retain obsolete snapshots.
 
+### Documentation
+
+- The notes on the reserved `STT_PROVIDER` setting no longer say that
+  speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
+  speech-recognition service configured on its Android device, and that service
+  may process audio on the provider's servers. Pictaria Server does not receive
+  the recording. Nothing about how voice commands work has changed.
+
 ### Fixed
 
 - The stacking lab's **Check selected group** pass no longer stops early with
