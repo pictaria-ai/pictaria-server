@@ -748,7 +748,9 @@ function resumePosition(cursor, { size, localDays }) {
     const page = clampInt(fields.p, 1, MAX_GRID_PAGE, 1);
     return { offset: (page - 1) * size, pageSize: page === 1 ? initialSize : size };
   }
-  const pageSize = clampInt(fields.s, 1, IMMICH_MAX_PAGE_SIZE, initialSize);
+  // Only the two sizes a grid reads in: a tiny one would read a busy day in
+  // hundreds of requests.
+  const pageSize = [size, IMMICH_MAX_PAGE_SIZE].includes(fields.s) ? fields.s : initialSize;
   return { offset: clampInt(fields.o, 0, MAX_GRID_PAGE * pageSize - 1, 0), pageSize };
 }
 
@@ -770,7 +772,8 @@ async function readLocalDays({ immich, query, localDays, from: { offset, pageSiz
     for (let index = start; index < photos.length; index += 1) {
       if (isInLocalDays(photos[index], localDays)) matches.push(index);
     }
-    const shown = matches.slice(0, size);
+    // A grid-sized page is handed out whole.
+    const shown = pageSize > size ? matches.slice(0, size) : matches;
     const items = shown.map((index) => photos[index]);
     if (nextPage === null && shown.length === matches.length) return { items, next: null };
     if (items.length > 0) {

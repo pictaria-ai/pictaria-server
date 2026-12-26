@@ -565,6 +565,35 @@ test('no cursor makes a grid ask Immich for a page beyond the limit', async () =
   }
 });
 
+test('a cursor with an unknown page size reads in the size the grid starts with', async () => {
+  const own = dayPhotos('own', 1, '2026-06-15', 0, { from: 10, to: 11 });
+  const next = dayPhotos('next', 1500, '2026-06-16', 0, { from: 1, to: 9 });
+  for (const s of [0, -5, 1, 37, '1foo', '100foo', [], null]) {
+    const immich = new InstantFilteringImmich([...own, ...next]);
+    const [first] = await gridRequests(immich, { day: '2026-06-15' }, { o: 0, s });
+    assert.deepEqual(first.ids, ['own-0'], JSON.stringify(s));
+    assert.deepEqual(first.read, [[1, 1000], [2, 1000]], JSON.stringify(s));
+  }
+});
+
+test('a grid ends when Immich returns more photos than asked for on its last page', async () => {
+  const own = dayPhotos('own', 250, '2026-06-30', 0, { from: 1, to: 9 });
+  for (const filters of [{ takenAfter: '2026-06-01', takenBefore: '2026-06-30' }, { day: '2026-06-30' }]) {
+    const immich = new InstantFilteringImmich([]);
+    immich.searchMetadata = async ({ page }) => ({ assets: { items: page === 1 ? own : [], nextPage: null } });
+    const handler = routes({ repo: null, immich });
+    const shown = [];
+    let page = 1;
+    for (let request = 0; page !== null; request += 1) {
+      assert.ok(request < 5, `${JSON.stringify(filters)} does not end`);
+      const body = await openGrid(handler, filters, page);
+      shown.push(...body.items.map((item) => item.id));
+      page = body.nextPage;
+    }
+    assert.deepEqual(shown, own.map((photo) => photo.id), JSON.stringify(filters));
+  }
+});
+
 test('a multi-city day grid reads past a busy neighbour in each city', async () => {
   const own = ['Kyoto', 'Osaka'].map((city) => dayPhotos(`own-${city}`, 120, '2026-06-15', 9, { city }));
   const immich = new InstantFilteringImmich([
