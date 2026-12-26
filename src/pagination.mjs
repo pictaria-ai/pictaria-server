@@ -7,6 +7,9 @@ export class UpstreamPaginationError extends Error {
   }
 }
 
+// The read was still going well when it used up its pages, items or time.
+export class TraversalLimitError extends UpstreamPaginationError {}
+
 export function parseProgressingPage(value, currentPage, { label = 'upstream', maxPage = 10_000 } = {}) {
   if (value === null || value === undefined) {
     return null;
@@ -32,7 +35,7 @@ export function createTraversalBudget({ label, maxPages, maxItems, timeoutMs, no
 
   function checkTime() {
     if (now() - startedAt >= timeoutMs) {
-      throw new UpstreamPaginationError(`${label} exceeded its ${timeoutMs}ms traversal deadline.`);
+      throw new TraversalLimitError(`${label} exceeded its ${timeoutMs}ms traversal deadline.`);
     }
   }
 
@@ -40,14 +43,14 @@ export function createTraversalBudget({ label, maxPages, maxItems, timeoutMs, no
     beginPage() {
       checkTime();
       if (pages >= maxPages) {
-        throw new UpstreamPaginationError(`${label} exceeded its ${maxPages}-page traversal limit.`);
+        throw new TraversalLimitError(`${label} exceeded its ${maxPages}-page traversal limit.`);
       }
       pages += 1;
     },
     recordItems(count) {
       checkTime();
       if (!Number.isSafeInteger(count) || count < 0 || items + count > maxItems) {
-        throw new UpstreamPaginationError(`${label} exceeded its ${maxItems}-item traversal limit.`);
+        throw new TraversalLimitError(`${label} exceeded its ${maxItems}-item traversal limit.`);
       }
       items += count;
     },

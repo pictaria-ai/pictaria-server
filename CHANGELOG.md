@@ -474,6 +474,11 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Documentation
 
+- The new Immich 4.0.1 upgrade checklist in the compatibility guide explains
+  how to check VectorChord, when to use the Postgres
+  upgrade image, and why to pause ranked and Best of Smart Albums before
+  rebuilding Smart Search.
+
 - The notes on the reserved `STT_PROVIDER` setting no longer say that
   speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
   speech-recognition service configured on its Android device, and that service
@@ -502,6 +507,12 @@ All notable changes to Pictaria Server are documented here. This project follows
   before the last **Load more** finished (west of UTC). It now takes two or
   three. The photos a grid shows and their order are unchanged, and nothing new
   is stored.
+
+- Sending a slice of more than 1,000 photos to Curate again now continues with
+  the photos that are not on the review list yet (PIC-492). Each send still adds
+  up to 1,000. Before, every send picked the same first 1,000, so the rest could
+  not be reached although the message said "send again for the rest". That
+  message no longer appears once every photo of the slice is on the list.
 
 - Captions and AI tags no longer get lost when Immich reports a photo as
   missing only because it is restarting, in maintenance or being upgraded
