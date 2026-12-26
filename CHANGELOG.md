@@ -17,6 +17,11 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Documentation
 
+- The new Immich 4.0.1 upgrade checklist in the compatibility guide explains
+  how to check VectorChord, when to use the Postgres
+  upgrade image, and why to pause ranked and Best of Smart Albums before
+  rebuilding Smart Search.
+
 - The notes on the reserved `STT_PROVIDER` setting no longer say that
   speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
   speech-recognition service configured on its Android device, and that service

@@ -185,6 +185,9 @@ does not restore Immich's recognition data.
 
 ## Immich 4.0
 
+Planning an upgrade? Start with [Upgrading to Immich 4](#upgrading-to-immich-4)
+and the [upgrade checklist](#before-upgrading-immich).
+
 Pictaria Server works with Immich 4.0.0, with the change to ranked and Best of
 Smart Albums described below. Immich 4.0.0 is not yet in the tested list at
 the top of this guide, because the full
@@ -221,19 +224,136 @@ from filters alone are not affected.
 requests in favor of a cursor. Immich 4.0 still accepts it, and Pictaria Server
 still uses it. No removal date has been announced.
 
+### Upgrading to Immich 4
+
+For a move to 4.x, choose [Immich 4.0.1](https://github.com/immich-app/immich/releases/tag/v4.0.1)
+or a later patch. Pictaria Server talks to Immich through its API. Changing
+Postgres needs no change in Pictaria. **Postgres 19 is optional.** Check
+the [extension versions Immich 4.0.1 accepts](https://github.com/immich-app/immich/blob/v4.0.1/server/src/constants.ts#L25-L26)
+for VectorChord or pgvector. With an incompatible extension or only
+`pgvecto.rs`, Immich can restart repeatedly and Pictaria reports
+**Immich unreachable**.
+[Check the database before upgrading](#before-upgrading-immich).
+
+On December 25, 2026, separate checks upgraded small libraries of generated
+photos from Immich 2.7.5 and 3.4.3 to 4.0.1 in place. Photo IDs, albums, tags
+and API keys survived the move from Postgres 14 to 19. Immich 4.0.1 also ran
+on Postgres 14 with VectorChord 0.4.3. While the database was offline, Smart
+Album runs failed without changing the albums. The next attempt was a full
+interval later (seven days by default).
+
+### Rebuilding Smart Search
+
+**Pause ranked and Best of albums before running Smart Search → All or
+changing Immich's search model.** Either can clear Immich's search data.
+After a [model change](https://docs.immich.app/features/searching/), start
+**Smart Search → All** in Immich's Jobs page to process existing photos.
+Until that finishes, text searches can succeed with no matches or only
+some of them. Filter-only albums do not use Smart Search.
+
+Starting with Pictaria Server 1.2.7, manual and scheduled updates leave a
+ranked or Best of album unchanged if the result would be empty or smaller
+than half its current size. A 120-photo album can update to 60 photos, but
+an update to 40 waits. **Managed Albums** explains why. **Update anyway**
+approves one nonempty selection. Use it only if you expect that drop.
+
+A held update leaves even newly excluded photos in the Immich album.
+Pictaria Frame still enforces `frame/never-show` independently.
+See [what a Smart Album run does](ALBUMS.md#what-a-run-does).
+
+The [recommended API key](#api-key-permissions) cannot read Immich's
+administrative queue, so Pictaria cannot wait for a rebuild automatically.
+A partly rebuilt search can still fill a 50-photo album with 50 different
+photos. Keep these rules paused until the whole library is searchable.
+
 ## Before upgrading Immich
 
-1. Read the current Pictaria release notes and any compatibility notices.
-2. Confirm the current Pictaria Server backup completed successfully.
-3. Upgrade Immich using its documented process.
-4. Open Pictaria Server's home page and confirm it reports **Immich connected**
-   with the expected version.
-5. On a Frame, reload its content and confirm photos display.
-6. Exercise one read path (Insights or Timeline/Albums) and, if used, one
-   requested write path such as Favorite, Never Show, or a Smart Album sync.
-7. If something fails, record the Immich and Pictaria versions before changing
-   anything else. Restore or roll back using the products' documented
-   procedures rather than attempting an unplanned data downgrade.
+Read the Pictaria release notes and [Immich's v4 migration guide](https://immich.app/blog/v4-migration).
+The database steps below cover Immich's default Docker Compose installation.
+For an external database, see [Immich's standalone Postgres instructions](https://docs.immich.app/administration/postgres-standalone/).
+
+### Prepare
+
+1. [Back up Immich's database and photo files](https://docs.immich.app/administration/backup-and-restore/).
+   Confirm that [Pictaria Server's backup](BACKUP.md) completed too.
+2. In **Albums → Managed Albums**, choose **Pause** on each enabled ranked
+   or Best of rule. Note which ones you paused. Let pending caption and AI
+   tag writes finish, especially before maintenance mode. To pause automatic
+   writes, turn off **Enable AI enrichment** in Settings.
+3. Check Postgres and its extensions. Substitute your container, user and
+   database names if you changed the defaults.
+
+   ```sh
+   docker exec immich_postgres psql -U postgres -d immich -c "SHOW server_version;"
+   docker exec immich_postgres psql -U postgres -d immich -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('vchord', 'vector', 'vectors');"
+   ```
+
+Check which extension Immich uses. The query lists installed extensions,
+and VectorChord itself uses pgvector. If you set
+[`DB_VECTOR_EXTENSION`](https://docs.immich.app/install/environment-variables/),
+check that setting too. By default Immich 4.0.1 prefers VectorChord when
+available.
+
+| Extension Immich uses | Before starting Immich 4.0.1 |
+| --- | --- |
+| VectorChord (`vchord`) 0.4 or later, below 2 | You can keep your current database image. |
+| VectorChord outside that range | Switch to an image with a compatible VectorChord version before or during the upgrade. |
+| pgvector directly, for example `DB_VECTOR_EXTENSION=pgvector` | Check that `vector` is 0.7 or later, below 2. You can keep using pgvector without installing VectorChord. |
+| `pgvecto.rs` (`vectors`) | Migrate first. Follow the steps below. |
+| No matching extension or unsure which is active | Check your database configuration before proceeding. |
+
+**Migrating from `pgvecto.rs`.** On Immich 2.7.5 with Postgres 14 and
+`pgvecto.rs` 0.2.0, stop Immich and Postgres, switch the database image to
+`ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0`, then start
+**Immich 2.7.5 once** with that image. Starting 4.0.1 directly on the new
+image failed in the upgrade check. Follow [Immich's VectorChord migration
+instructions](https://docs.immich.app/install/upgrading/) for the Compose
+changes and to match the image to other Postgres and `pgvecto.rs` versions.
+
+After that first start, check a text search and **run the extension query
+again**. An older Immich can search successfully with VectorChord 0.3.
+If `vchord` is missing, check the migration before proceeding. For this
+route, the image you use to start Immich 4.0.1 must provide VectorChord
+0.4 or later, below 2. If the migration left you on 0.3, switch images
+as described in the table.
+
+### Upgrade
+
+1. Stop Immich and Postgres. Select Immich 4.0.1 or a later patch and the
+   database image you identified above.
+2. **If moving to Postgres 19**, allow space for a second copy of the database.
+   Use `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` for the first
+   start. The plain 19 image cannot upgrade a Postgres 14 folder.
+3. Start the services. For a major Postgres upgrade, watch the database log
+   for `Major upgrade 14 -> 19 complete` (with your previous version in place
+   of 14), then the Immich server log for `Reindexed clip_index` and
+   `Reindexed face_index`. Wait for the Immich web page to open.
+   **Immich unreachable** is expected during the outage. If the wrong database
+   image caused repeated restarts, restart the Immich server container after
+   correcting the image to avoid Docker's retry delay.
+
+### Check before resuming
+
+1. Allow up to a minute for Pictaria Server's home page to show **Immich
+   connected**, the expected version and no missing permissions. In Immich,
+   open a few photos and check a familiar text search.
+2. If rebuilding Smart Search, wait for the queue in Immich to finish and
+   check the results again. After a move from 2.x, some top matches can
+   change. In **Albums → Create Filtered Album**, enter an existing rule's
+   search, filters, Best of setting and limit. Choose **Preview**. If the results look right,
+   choose **Enable** on just the rules you paused. Use **Run** to update
+   now if a scheduled run failed during the outage.
+3. Restore any enrichment setting you changed. Check for failed caption or
+   tag writes and retry failed captions if needed.
+4. Reload content on Pictaria Frame and confirm that photos display. If an
+   album was empty and has refilled, check each Frame using it. Choose
+   **Retry** or reload if it shows an error or stays on one photo.
+5. Check a read such as Insights and, if used, a write such as Favorite or a
+   Smart Album run. If you moved to Postgres 19, keep the old database folder
+   (for example `14.bak`) until you have verified the upgrade. You can then
+   switch to the same image without the `-upgrade` suffix.
+6. If anything fails, record the Immich and Pictaria versions before changing
+   anything else. Use the products' documented recovery procedures.
 
 ## Release-validation checklist
 
