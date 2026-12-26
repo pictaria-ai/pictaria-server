@@ -94,19 +94,18 @@ export class AiTagSyncService {
         const assetIds = active.map(item => item.assetId);
         const localTagsByAsset = this.repo.loadAiTagsForSync(assetIds);
         await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets });
-        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
+        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, {
+          localTagsByAsset, verifyAiRemovals: true, readAsset: assetId => this.readAgain(assetId),
+        });
         for (const item of active) this.store.mark(item, 'written');
         settle();
       } catch (error) {
         const message = this.diagnostic(error);
         // Permission, connectivity, overload and server errors pause the lane
-        // without burning retries on thousands of individual photos. So does
-        // a 404 while Immich is known not to answer normally: its routes may
-        // be gone. Any other refusal is about the photos written.
+        // without burning retries on thousands of individual photos.
         const systemic = error.code !== 'immich_tag_inconsistent' && (
           !(error instanceof ImmichApiError) || error.status == null
-          || [401, 403, 408, 429].includes(error.status) || error.status >= 500
-          || (unconfirmed !== null && error.status === 404));
+          || [401, 403, 408, 429].includes(error.status) || error.status >= 500);
         if (!systemic) {
           for (const item of stage === 'read' ? (attempted ? [attempted] : []) : active) {
             if (error.code === 'immich_tag_inconsistent' && !error.assetIds.includes(item.assetId)) {
@@ -120,6 +119,14 @@ export class AiTagSyncService {
       }
       return true;
     }, { priority: 0 });
+  }
+
+  // The check after a write reads each photo again. When Immich no longer
+  // shows one, the batch waits: the next round reads it first and decides.
+  async readAgain(assetId) {
+    const { asset, missing } = await readPhoto(this.immich, assetId);
+    if (missing) throw new Error(PHOTO_NOT_SHOWN);
+    return asset;
   }
 
   sleep(ms) {

@@ -584,18 +584,19 @@ export class ReviewService {
   async verifyAndRepairTags(job, {
     localTagsByAsset = this.repo.loadAiTagsForSync(job.assetIds),
     verifyAiRemovals = false, checkAvailability = false,
+    readAsset = assetId => this.immich.getAsset(assetId),
     runExclusive = work => work(), assertCurrent = () => {},
   } = {}) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await sleep(this.verifyDelayMs);
       const verified = await runExclusive(() => this.#verifyAndRepairPass(job, {
-        localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, attempt,
+        localTagsByAsset, verifyAiRemovals, checkAvailability, readAsset, assertCurrent, attempt,
       }));
       if (verified) return;
     }
   }
 
-  async #verifyAndRepairPass(job, { localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, attempt }) {
+  async #verifyAndRepairPass(job, { localTagsByAsset, verifyAiRemovals, checkAvailability, readAsset, assertCurrent, attempt }) {
     assertCurrent();
     const expectedByAsset = new Map(
       job.assetIds.map(assetId => [assetId, [...(localTagsByAsset[assetId] ?? []), ...job.add]]),
@@ -604,7 +605,7 @@ export class ReviewService {
     const retainedByAsset = new Map();
     const retainedTagIdsByAsset = new Map();
     for (const assetId of job.assetIds) {
-      const remoteAsset = checkAvailability ? await this.#readAvailableAsset(assetId) : await this.immich.getAsset(assetId);
+      const remoteAsset = checkAvailability ? await this.#readAvailableAsset(assetId) : await readAsset(assetId);
       if (!Array.isArray(remoteAsset?.tags)) {
         throw new Error(
           'Immich did not expose asset tags. Enable Tags under Account Settings → Features for the API-key account, confirm the key includes tag.read, tag.create, and tag.asset, then retry.',
