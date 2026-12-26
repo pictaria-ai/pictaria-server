@@ -472,6 +472,14 @@ All notable changes to Pictaria Server are documented here. This project follows
   other sites link to. This does not restrict access: a Server still should not
   be [exposed directly to the internet](README.md#exposing-beyond-your-lan).
 
+### Documentation
+
+- The notes on the reserved `STT_PROVIDER` setting no longer say that
+  speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
+  speech-recognition service configured on its Android device, and that service
+  may process audio on the provider's servers. Pictaria Server does not receive
+  the recording. Nothing about how voice commands work has changed.
+
 ### Fixed
 
 - The stacking lab's **Check selected group** pass no longer stops early with
