@@ -279,7 +279,9 @@ to know which upgrade caused it.
 
 v1.2.7 makes Smart Albums, Enrich, Curate and Insights work better with
 Immich 4. It was tested with
-[Immich 4.0.1](IMMICH-COMPATIBILITY.md#immich-40).
+[Immich 4.0.1](IMMICH-COMPATIBILITY.md#immich-40). It also fixes a case in
+which the Server could crash or lose recent changes when another program used
+its database files.
 
 From **v1.2.6**, **persistent-state contract 15, Enrich schema 12 and settings
 version 7 remain unchanged**. The container still runs Node.js 22.24.0.
@@ -302,6 +304,12 @@ What you may notice:
   Enrich for AI tags, or **Write existing captions now** in Settings for
   captions. If Immich cannot be reached at all, a caption still fails after
   five tries. **Write existing captions now** queues it again.
+- **Manual backups next to a running Server are safe.** In v1.2.6 and earlier,
+  repeated runs of `bin/backup.mjs` could crash a busy Server. If a database
+  tool or a second Server used the same data and then closed, a later crash or
+  power cut could lose changes the Server had already saved. Still keep the
+  Server as the only program that writes to its data. See
+  [Backups](BACKUP.md).
 - **Curate leaves `ai/*` tags from elsewhere alone.** In v1.2.0 through
   v1.2.6, a Curate decision could remove Immich `ai/*` tags from a photo sent
   straight to Curate without enrichment. Starting with v1.2.7, Curate syncs
@@ -327,8 +335,9 @@ start v1.2.6 with the same data. No restore is needed. v1.2.6 has no size
 check: it ignores a waiting album update, and the next scheduled or manual run
 applies whatever the search returns. If you go back while Immich is rebuilding
 Smart Search, pause ranked and Best of albums first. The other changes above
-go back to their earlier behavior too. Rolling back does not undo changes
-already made in Immich.
+go back to their earlier behavior too: on v1.2.6, use the automatic backups
+instead of `bin/backup.mjs`, and stop the server before another program uses
+its data. Rolling back does not undo changes already made in Immich.
 
 ## Upgrading to v1.2.6
 

@@ -10,6 +10,8 @@ All notable changes to Pictaria Server are documented here. This project follows
 This patch makes Smart Albums, Enrich, Curate and Insights work better with
 Immich 4. It was tested with Immich 4.0.1. See
 [Immich 4.0](docs/IMMICH-COMPATIBILITY.md#immich-40) for what that covered.
+It also fixes a case in which the Server could crash or lose recent changes
+when another program used its database files.
 
 ### Fixed
 
@@ -62,6 +64,10 @@ Immich 4. It was tested with Immich 4.0.1. See
   up live databases (PIC-555). Repeated manual backups could crash a busy
   Server. If another program opened and closed a database read-write, a
   later abrupt shutdown could lose changes the Server had already saved.
+  A second Server started on the same data had the same effect. **Until you
+  upgrade from v1.2.6 or earlier**, use the automatic backups or **Settings →
+  Backups → Back up now** instead of `bin/backup.mjs`, and stop the Server
+  before another program or a second Server uses its data.
 
 ### Security
 
