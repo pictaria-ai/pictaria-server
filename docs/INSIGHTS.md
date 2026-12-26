@@ -79,7 +79,11 @@ trips.
   then keeps the photos whose own local day is inside the range. Tag-lens and
   favorites-tag year counts make one statistics call for the core of each year
   and check the photos near New Year one by one. Because the window is wider
-  than the day, even a small day can span several Immich pages. On Immich
+  than the day, it also holds most of a neighbouring day: the next one east of
+  UTC, the previous one west of it. A day grid therefore reads 1,000 photos per
+  Immich call, the most Immich allows, and shows them 100 at a time. Next to a
+  day with 2,000 photos it needs one to three calls per request. A longer range
+  is mostly its own photos and reads 100 per call. Even a small day can still span several Immich pages. On Immich
   before 3.1, tied capture times can cause a photo to repeat across pages and
   another to be skipped. The grid shows the repeated photo once. Send to Curate
   and Enrich queue runs refuse a read that repeats a photo in the slice.
@@ -121,7 +125,8 @@ again and closes an open year panel.
   but is impossible or unparseable (`2026-02-31`) is refused with
   `400 invalid_slice` rather than dropped. A page can come back empty, with
   `nextPage: null`, when the last photos Immich returned fall outside the
-  slice's local days. `cities`
+  slice's local days. Send `nextPage` back unchanged as `page` to continue:
+  it is a number, or an object for local days and `cities`. `cities`
   (an array) fans out one Immich search per member city for
   synthetic-location groups. `city`, `state`, and `country` also accept an
   explicit `null`, meaning "field is unset" — this is how a country-labeled
