@@ -263,9 +263,11 @@ still uses it. No removal date has been announced.
 
 For a move to 4.x, choose [Immich 4.0.1](https://github.com/immich-app/immich/releases/tag/v4.0.1)
 or a later patch. Pictaria Server talks to Immich through its API. Changing
-Postgres needs no change in Pictaria. **Postgres 19 is optional. VectorChord
-0.4 or newer is required.** With an older extension or only `pgvecto.rs`,
-Immich can restart repeatedly and Pictaria reports **Immich unreachable**.
+Postgres needs no change in Pictaria. **Postgres 19 is optional.** Check
+the [extension versions Immich 4.0.1 accepts](https://github.com/immich-app/immich/blob/v4.0.1/server/src/constants.ts#L22-L23)
+for VectorChord or pgvector. With an incompatible extension or only
+`pgvecto.rs`, Immich can restart repeatedly and Pictaria reports
+**Immich unreachable**.
 [Check the database before upgrading](#before-upgrading-immich).
 
 On December 25, 2026, separate checks upgraded small libraries of generated
@@ -321,21 +323,34 @@ For an external database, see [Immich's standalone Postgres instructions](https:
    docker exec immich_postgres psql -U postgres -d immich -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('vchord', 'vector', 'vectors');"
    ```
 
-| Installed extensions | Before starting Immich 4 |
+Check which extension Immich uses. The query lists installed extensions,
+and VectorChord itself uses pgvector. If you set
+[`DB_VECTOR_EXTENSION`](https://docs.immich.app/install/environment-variables/),
+check that setting too. By default Immich 4.0.1 prefers VectorChord when
+available.
+
+| Extension Immich uses | Before starting Immich 4.0.1 |
 | --- | --- |
-| `vchord` 0.4 or later, below 2 | You can keep your current database image. |
-| `vchord` below 0.4 | Switch to an image with a compatible VectorChord version before or during the upgrade. |
-| `vectors` without `vchord` | Migrate from `pgvecto.rs` first. Follow the steps below. |
-| Only `vector` or no matching extension | Check the database setup. `vector` is pgvector. Immich also needs VectorChord. |
+| VectorChord (`vchord`) 0.4 or later, below 2 | You can keep your current database image. |
+| VectorChord outside that range | Switch to an image with a compatible VectorChord version before or during the upgrade. |
+| pgvector directly, for example `DB_VECTOR_EXTENSION=pgvector` | Check that `vector` is 0.7 or later, below 2. You can keep using pgvector without installing VectorChord. |
+| `pgvecto.rs` (`vectors`) | Migrate first. Follow the steps below. |
+| No matching extension or unsure which is active | Check your database configuration before proceeding. |
 
 **Migrating from `pgvecto.rs`.** On Immich 2.7.5 with Postgres 14 and
 `pgvecto.rs` 0.2.0, stop Immich and Postgres, switch the database image to
 `ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0`, then start
 **Immich 2.7.5 once** with that image. Starting 4.0.1 directly on the new
-image failed in the upgrade check. Verify that `vchord` is installed and a
-text search works before continuing. Follow [Immich's VectorChord migration
+image failed in the upgrade check. Follow [Immich's VectorChord migration
 instructions](https://docs.immich.app/install/upgrading/) for the Compose
 changes and to match the image to other Postgres and `pgvecto.rs` versions.
+
+After that first start, check a text search and **run the extension query
+again**. An older Immich can search successfully with VectorChord 0.3.
+If `vchord` is missing, check the migration before proceeding. For this
+route, the image you use to start Immich 4.0.1 must provide VectorChord
+0.4 or later, below 2. If the migration left you on 0.3, switch images
+as described in the table.
 
 ### Upgrade
 
