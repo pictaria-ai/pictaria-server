@@ -1750,6 +1750,15 @@ export class Repository {
     return grouped;
   }
 
+  // No entry means leave Immich's AI tags alone. An empty list means we
+  // enriched the photo but the last local AI tag may have been removed.
+  loadAiTagsForSync(assetIds) {
+    const enriched = this.latestSuccessFor(assetIds).map(row => row.asset_id);
+    const tags = this.loadAssetTagsFor(enriched, { prefix: 'ai/' });
+    for (const id of enriched) tags[id] ??= [];
+    return tags;
+  }
+
   // Applies a manual review decision locally and enqueues its Immich sync job
   // in one transaction, so decisions and their pushes can never diverge.
   recordDecision({ assetIds, addTags, removeTags, action, revision }) {

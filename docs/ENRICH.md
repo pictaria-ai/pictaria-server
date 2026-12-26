@@ -59,8 +59,9 @@ continues; it does not wait for the whole batch. **Send to Curate** controls
 review-list membership only. Curate retains authority over human decisions
 such as `frame/eligible`, `frame/favorite`, and `frame/never-show`.
 
-Pictaria manages the `ai/*` namespace: re-enrichment adds missing tags and
-removes stale ones, including manually added Immich tags inside that prefix.
+Pictaria manages `ai/*` tags on photos it has successfully enriched.
+Re-enrichment adds missing tags and removes stale ones, including manually
+added Immich tags inside that prefix.
 Tags outside `ai/*` are preserved. The AI-derived `frame/review` marker stays
 local and is not published by automatic tag sync. An album/search filtering
 on AI tags can now include photos before review; use Curate decision tags
@@ -1537,9 +1538,15 @@ alone no longer implies review. Databases that predate the review list
 grandfather every already-enriched photo in once, preserving old behavior.
 Photos sent without enrichment appear in Candidates marked "not enriched".
 
-Human decisions always win for display eligibility; buckets only organize the
-queue. Decisions are recorded locally first (source of truth), then pushed to
-Immich by the sync worker.
+Human decisions always win for display eligibility. Buckets only organize the
+queue. Pictaria records decisions locally, then syncs them to Immich.
+
+For each photo in a decision, Curate checks for a successful enrichment
+on this Server. If it finds one, it syncs the photo's `ai/*` tags to match
+the saved result. If the saved list is empty, Curate removes all `ai/*`
+tags from that photo in Immich. Without a successful local enrichment,
+Curate leaves existing `ai/*` tags alone, including tags from another tool
+or an earlier installation.
 
 After a single-photo or Stack decision, the confirmation at the bottom of
 Curate offers **Undo (Z)** for five seconds. The decision still applies and
