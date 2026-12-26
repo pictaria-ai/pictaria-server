@@ -86,8 +86,8 @@ function fakeNanos(value) {
 // takenBefore compare with fileCreatedAt, the instant (server/src/utils/
 // database.ts at v2.7.5 and v3.1.0), inclusively, newest first.
 class InstantFilteringImmich {
-  // `tieOrder(page, a, b)` orders photos with equal instants; Immich before
-  // 3.1 has no tiebreak, so each page request can order them differently.
+  // `tieOrder(page, a, b, size)` orders photos with equal instants; Immich
+  // before 3.1 has no tiebreak, so each page request can order them differently.
   constructor(assets, { gate = null, tieOrder = () => 0 } = {}) {
     this.assets = assets;
     this.gate = gate;
@@ -117,7 +117,7 @@ class InstantFilteringImmich {
     const all = this.#matching(body)
       .sort((a, b) => {
         const order = fakeNanos(b.fileCreatedAt) - fakeNanos(a.fileCreatedAt);
-        return order > 0n ? 1 : order < 0n ? -1 : this.tieOrder(page, a, b);
+        return order > 0n ? 1 : order < 0n ? -1 : this.tieOrder(page, a, b, size);
       });
     const start = (page - 1) * size;
     const items = all.slice(start, start + size).map((asset) => {
@@ -367,7 +367,7 @@ test('the grid skips pages with no photo on the local day instead of returning t
     // widened Dec 31 window and is dropped.
     const first = await openGrid(handler, { day: '2026-12-31' }, 1, 1);
     assert.deepEqual(first.items.map((item) => item.id), ['west-later']);
-    assert.deepEqual(first.nextPage, { o: 2 });
+    assert.deepEqual(first.nextPage, { o: 2, s: 1000 });
     const second = await openGrid(handler, { day: '2026-12-31' }, first.nextPage, 1);
     assert.deepEqual(second.items.map((item) => item.id), ['west-evening']);
     assert.equal(second.nextPage, null);
@@ -467,10 +467,71 @@ test('a range grid starts with a grid-sized page and reads on in the largest one
   const requests = await gridRequests(immich, { takenAfter: '2026-06-01', takenBefore: '2026-06-30' });
   assert.deepEqual(requests.map((request) => request.read), [
     [[1, 100], [1, 1000]], // July 1 fills the first page
-    [[6, 100]],
-    [[7, 100]],
+    [[1, 1000]], // the rest of a large page is read in the same size
+    [[1, 1000]],
   ]);
   assert.deepEqual(requests.flatMap((request) => request.ids), newestFirst(own));
+});
+
+test('equal capture times are not lost where a range changes its page size', async () => {
+  const range = { takenAfter: '2026-06-01', takenBefore: '2026-06-30' };
+  const idOrder = (a, b) => (a.id < b.id ? -1 : 1);
+  const open = async (assets) => {
+    const immich = new InstantFilteringImmich(assets, {
+      tieOrder: (_page, a, b, size) => (size === 1000 ? -idOrder(a, b) : idOrder(a, b)),
+    });
+    return (await gridRequests(immich, range)).flatMap((request) => request.ids);
+  };
+
+  // The pair straddles the end of the first 100 photos handed out of a large
+  // page (99 before it), or the end of that page (898 before it).
+  const pair = ['pair-a', 'pair-b'].map((id) => zonedPhoto(id, '2026-06-30T01:00:00.000', 9));
+  for (const before of [99, 898]) {
+    const own = [...dayPhotos('own', before, '2026-06-30', 9, { from: 2, to: 20 }), ...pair];
+    const shown = await open([...own, ...dayPhotos('next', 101, '2026-07-01', 9, { to: 20 })]);
+    assert.deepEqual(shown.toSorted(), own.map((photo) => photo.id).toSorted(), `${before} before the pair`);
+  }
+
+  // The pair straddles the end of the small page that made it change: one
+  // photo is on July 1 where it was taken, the other still on June 30.
+  const mixed = [
+    zonedPhoto('mixed-a', '2026-07-01T00:30:00.000', 9),
+    zonedPhoto('mixed-b', '2026-06-30T15:30:00.000', 0),
+  ];
+  assert.deepEqual(
+    await open([...dayPhotos('next', 99, '2026-07-01', 9, { from: 1, to: 20 }), ...mixed]),
+    ['mixed-b'],
+  );
+});
+
+test('a photo deleted behind the last one shown does not hide the next one', async () => {
+  const last = zonedPhoto('last', '2026-06-15T10:00:00.000', 0, { city: 'Kyoto' });
+  const between = zonedPhoto('between', '2026-06-16T01:00:00.000', 14, { city: 'Kyoto' }); // 11:00 UTC on the 15th
+  const shown = dayPhotos('shown', 100, '2026-06-15', 0, { from: 12, to: 20, city: 'Kyoto' });
+  for (const filters of [{ day: '2026-06-15' }, { day: '2026-06-15', cities: ['Kyoto', 'Osaka'] }]) {
+    const immich = new InstantFilteringImmich([...shown, between, last]);
+    const handler = routes({ repo: null, immich });
+    const first = await openGrid(handler, filters);
+    assert.equal(first.items.length, 100);
+    immich.assets = immich.assets.filter((photo) => photo !== between);
+    const second = await openGrid(handler, filters, first.nextPage);
+    assert.deepEqual(second.items.map((item) => item.id), ['last'], JSON.stringify(filters));
+  }
+});
+
+test('no cursor makes a grid ask Immich for a page beyond the limit', async () => {
+  for (const filters of [
+    { day: '2026-06-15' },
+    { takenAfter: '2026-06-01', takenBefore: '2026-06-30' },
+    { takenAfter: '2026-06-01', takenBefore: '2026-06-30', cities: ['Kyoto'] },
+  ]) {
+    for (const cursor of [{ o: 10_000_000 }, { o: 10_000_000, s: 1000 }, { o: Number.MAX_SAFE_INTEGER, s: 1 }, { p: 10_001 }]) {
+      const immich = new InstantFilteringImmich([]);
+      await openGrid(routes({ repo: null, immich }), filters, cursor);
+      const [{ page }] = immich.metadataCalls;
+      assert.ok(page <= 10_000, `${JSON.stringify({ filters, cursor })} asked for page ${page}`);
+    }
+  }
 });
 
 test('a multi-city day grid reads past a busy neighbour in each city', async () => {
@@ -502,7 +563,7 @@ test('Send to Enrich and multi-city slices keep only the local days', async () =
   let result = await searchCitiesPage({ immich, filters, cursor: undefined, size: 1 });
   // London's only photo is local Jan 1: skipped inline to Los Angeles.
   assert.deepEqual(result.items.map((item) => item.id), ['west-later']);
-  assert.deepEqual(result.nextPage, { ci: 1, o: 1 });
+  assert.deepEqual(result.nextPage, { ci: 1, o: 1, s: 1000 });
   result = await searchCitiesPage({ immich, filters, cursor: result.nextPage, size: 1 });
   assert.deepEqual(result.items.map((item) => item.id), ['west-evening']);
   assert.equal(result.nextPage, null);
