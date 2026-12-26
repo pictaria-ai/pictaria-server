@@ -114,15 +114,21 @@ test('sending again takes over a corrected capture time and keeps the metadata a
   await withRoute(library, async ({ repo, send }) => {
     await send();
     repo.upsertAsset({ id: 'photo-0', originalPath: '/photos/photo-0.jpg', fileCreatedAt: '2026-06-15T12:00:00.000Z', checksum: 'abc', width: 4000, height: 3000 });
-    repo.db.exec('DELETE FROM curate_dirty');
     library[0].takenAt = '2026-06-15T12:10:00.000Z';
     assert.deepEqual((await send()).body, { total: 2, added: 0, alreadyListed: 2, truncated: false });
     assert.deepEqual(
       { ...repo.db.prepare("SELECT file_created_at, checksum, width, height FROM assets WHERE asset_id = 'photo-0'").get() },
       { file_created_at: '2026-06-15T12:10:00.000Z', checksum: 'abc', width: 4000, height: 3000 },
     );
-    // Only the photo that changed is grouped again.
-    assert.deepEqual(repo.db.prepare('SELECT asset_id FROM curate_dirty').all().map((row) => row.asset_id), ['photo-0']);
+    // A change makes Curate read its photos again; an unchanged photo does not.
+    const seen = (fileCreatedAt) => {
+      const before = repo.generation;
+      const refreshed = repo.refreshListedAssets([{ id: 'photo-0', originalPath: '/photos/photo-0.jpg', fileCreatedAt }]);
+      return { refreshed, reread: repo.generation > before };
+    };
+    assert.deepEqual(seen('2026-06-15T12:20:00.000Z'), { refreshed: 1, reread: true });
+    assert.deepEqual(seen('2026-06-15T12:20:00.000Z'), { refreshed: 0, reread: false });
+    assert.deepEqual(seen(null), { refreshed: 0, reread: false });
   });
 });
 
