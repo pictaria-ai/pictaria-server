@@ -23,6 +23,17 @@ It was tested with Immich 4.0.1. See
   successful enrichment on this Server. On enriched photos, Curate still
   removes stale `ai/*` tags even when the saved list is empty (PIC-457).
 
+- Captions and AI tags no longer get lost when Immich reports a photo as
+  missing only because it is restarting, in maintenance or being upgraded
+  (PIC-535). The Server now believes such an answer only while Immich otherwise
+  answers normally. Until then the photo stays queued and does not use up an
+  attempt. For a photo that really is gone, Immich answers "Not found or no
+  asset.read access"; that photo is now skipped at once instead of being tried
+  five times and reported as failed. **Retry sync** in Enrich (AI tags) and
+  **Write existing captions now** in Settings (captions) now also check photos
+  again that were skipped as not found, including those skipped by earlier
+  versions. Photos with your own description stay untouched.
+
 - Sending a slice of more than 1,000 photos to Curate again now continues with
   the photos that are not on the review list yet (PIC-492). Each send still adds
   up to 1,000. Before, every send picked the same first 1,000, so the rest could
