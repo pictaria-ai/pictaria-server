@@ -23,6 +23,17 @@ All notable changes to Pictaria Server are documented here. This project follows
   may process audio on the provider's servers. Pictaria Server does not receive
   the recording. Nothing about how voice commands work has changed.
 
+### Fixed
+
+- Insights now shows its short pop-up messages, with the Server's own
+  explanation when something fails (PIC-488). The page prepared these messages
+  but never made them visible, including the ones that confirm an action such
+  as **Send to Curate**. The text for a failed request was also only "Request
+  failed: 400", without the reason the Server had sent. It now says, for
+  example, "Could not load photos: At least one valid slice filter is
+  required." An answer without a reason, such as a gateway's error page, still
+  reads "Request failed: 502".
+
 ## 1.2.6 - 2026-12-18
 
 ### Fixed
