@@ -147,9 +147,10 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
       if (!requireImmich(response)) {
         return true;
       }
-      // Existing clients send a bodyless POST for a normal, protected run.
+      // Existing clients send a bodyless POST for a normal, protected run. A
+      // proxy can forward it as an empty chunked request.
       const hasBody = request.headers['transfer-encoding'] || Number(request.headers['content-length']) > 0;
-      const body = hasBody ? await readJsonBody(request, { maxBytes: 1024 }) : null;
+      const body = hasBody ? await readJsonBody(request, { maxBytes: 1024, allowEmpty: true }) : null;
       let job;
       try {
         job = await runSmartAlbumJob({

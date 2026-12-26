@@ -137,8 +137,8 @@ photos replace old ones. Filter-only rules skip this check.
 it too. The counts from the last successful run stay visible, and the next
 scheduled run still checks the size. Use **Run** to check again sooner.
 
-- If no photos match, wait for search to recover or check the rule. An
-  update cannot empty a ranked or Best of album.
+- If no photos match, wait for search to recover or check the rule. You
+  cannot approve an empty result.
 - If the smaller selection is intentional, for example after lowering
   **Limit**, choose **Update anyway**. Pictaria checks the photos again
   and applies only that change, once. If the album or selection changed,

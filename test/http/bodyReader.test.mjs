@@ -54,6 +54,22 @@ test('a completed bounded JSON body parses and clears its deadline', async () =>
   assertNoBodyListeners(request);
 });
 
+test('an optional body may be empty without a content type, but every sent byte still needs JSON', async () => {
+  const read = (chunks, headers = {}, options = { allowEmpty: true }) => {
+    const request = Readable.from(chunks);
+    request.headers = headers;
+    return readJsonBody(request, { maxBytes: 64, timeoutMs: 100, ...options }).finally(() => assertNoBodyListeners(request));
+  };
+  const unsupported = { status: 415, code: 'unsupported_media_type' };
+
+  assert.deepEqual(await read([]), {});
+  assert.deepEqual(await read(['{"a":1}'], { 'content-type': 'application/json' }), { a: 1 });
+  await assert.rejects(read(['{"a":1}']), unsupported);
+  await assert.rejects(read(['a=1'], { 'content-type': 'application/x-www-form-urlencoded' }), unsupported);
+  await assert.rejects(read([Buffer.alloc(65)], { 'content-type': 'application/json' }), { status: 413 });
+  await assert.rejects(read([], {}, {}), unsupported);
+});
+
 test('an oversized body rejects and cleans every reader listener', async () => {
   const request = new PassThrough();
   request.headers = { 'content-type': 'application/json' };

@@ -183,6 +183,34 @@ test('compact sparse primary state remains persistable when schedules are quaran
   });
 });
 
+test('a state file at the size limit without holds stays valid, and a cleared hold leaves no trace in it', async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, 'albums.json');
+    const compact = JSON.stringify({
+      version: 1,
+      jobs: Array.from({ length: 23_000 }, (_, index) => ({ id: String(index) })),
+    });
+    writeFileSync(path, compact);
+    const store = makeStore(path);
+    // Pad one name so the saved file, which has no hold field, is exactly full.
+    await store.updateJob('0', () => ({ albumName: 'a' }));
+    const room = MAX_SMART_ALBUM_STATE_BYTES - lstatSync(path).size;
+    assert.ok(room > 0);
+    await store.updateJob('0', () => ({ albumName: 'a'.repeat(room + 1) }));
+
+    assert.equal(lstatSync(path).size, MAX_SMART_ALBUM_STATE_BYTES);
+    assert.deepEqual(validateSmartAlbumPersistentState(path), { valid: true, reason: null });
+
+    const small = join(dir, 'small.json');
+    const held = makeStore(small);
+    await held.addJob({ ...makeJob('held'), lastHold: { message: 'Held', confirmation: 'abc' } });
+    assert.deepEqual(JSON.parse(readFileSync(small, 'utf8')).jobs[0].lastHold, { message: 'Held', confirmation: 'abc' });
+    assert.equal((await held.updateJob('held', () => ({ lastHold: null }))).lastHold, null);
+    assert.equal('lastHold' in JSON.parse(readFileSync(small, 'utf8')).jobs[0], false);
+    assert.equal((await makeStore(small).getJob('held')).lastHold, null);
+  });
+});
+
 test('concurrent adds serialize: every job survives in memory, on disk, and after reload', async () => {
   await withDir(async (dir) => {
     const path = join(dir, 'albums.json');
