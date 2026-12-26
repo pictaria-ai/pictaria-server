@@ -147,6 +147,9 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
       if (!requireImmich(response)) {
         return true;
       }
+      // Existing clients send a bodyless POST for a normal, protected run.
+      const hasBody = request.headers['transfer-encoding'] || Number(request.headers['content-length']) > 0;
+      const body = hasBody ? await readJsonBody(request, { maxBytes: 1024 }) : null;
       let job;
       try {
         job = await runSmartAlbumJob({
@@ -155,10 +158,15 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
           config: albumsConfig,
           enrichRepo,
           jobId: decodeURIComponent(jobRunMatch[1]),
+          updateAnyway: body?.updateAnyway,
         });
       } catch (error) {
         if (error?.code === 'job_running') {
           sendError(response, 409, 'job_running', 'This Smart Album job is already running.');
+          return true;
+        }
+        if (error?.code === 'stale_album_update') {
+          sendError(response, 409, error.code, error.message);
           return true;
         }
         throw error;
