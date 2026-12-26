@@ -13,10 +13,10 @@ upgrade.
    settings, new environment variables, and any compatibility notices for the
    release you are moving to.
 2. **Create a fresh backup and confirm it completed.** Use **Back up now** in
-   Settings → Backups, or run the command in [BACKUP.md](BACKUP.md), then
-   confirm the newest snapshot is complete. If snapshots are failing, fix
-   that first. This manual pre-upgrade snapshot is the recovery point for an
-   ordinary code-only release.
+   Settings → Backups, then confirm the newest snapshot is complete. From
+   v1.2.7 on, you can also run the command in [BACKUP.md](BACKUP.md). If
+   snapshots are failing, fix that first. This manual pre-upgrade snapshot is
+   the recovery point for an ordinary code-only release.
 3. **Note the snapshot name and running version.** Settings → Server shows
    `Pictaria Server v<version>`. You need it to roll back, or to report a
    problem.
