@@ -1372,17 +1372,19 @@ export class Repository {
   }
 
   // A slice search shows that a photo exists, where it is and when it was
-  // taken. Which of these photos are stored differently?
+  // taken. Which of these photos are stored differently, and how?
   changedAssets(assets) {
-    const same = this.db.prepare(
-      `SELECT 1 FROM assets WHERE asset_id = ? AND missing_since IS NULL
-         AND original_path IS COALESCE(?, original_path) AND file_created_at IS COALESCE(?, file_created_at)`,
-    );
-    return assets.filter((asset) => !same.get(asset.id, asset.originalPath, asset.fileCreatedAt));
+    const find = this.db.prepare('SELECT original_path, file_created_at, missing_since FROM assets WHERE asset_id = ?');
+    return assets.map((asset) => ({ ...asset, stored: find.get(asset.id) })).filter(({ originalPath, fileCreatedAt, stored }) => (
+      !stored || stored.missing_since !== null
+      || (originalPath ?? stored.original_path) !== stored.original_path
+      || (fileCreatedAt ?? stored.file_created_at) !== stored.file_created_at
+    ));
   }
 
   // Take that over (the capture time decides a photo's Stack) without touching
-  // the metadata such a search leaves out.
+  // the metadata such a search leaves out. Reading a long slice takes a while:
+  // a photo stored differently since then has a newer answer, which stays.
   refreshAssets(assets) {
     if (assets.length === 0) return;
     const now = utcNow();
@@ -1395,10 +1397,16 @@ export class Repository {
         file_created_at=COALESCE(excluded.file_created_at, assets.file_created_at),
         missing_since=NULL,
         last_seen_at=excluded.last_seen_at
+      WHERE assets.original_path IS ? AND assets.file_created_at IS ? AND assets.missing_since IS ?
       `,
     );
     this.transaction(() => {
-      for (const asset of assets) refresh.run(asset.id, asset.originalPath, asset.fileCreatedAt, now, now);
+      for (const { id, originalPath, fileCreatedAt, stored } of assets) {
+        refresh.run(
+          id, originalPath, fileCreatedAt, now, now,
+          stored?.original_path ?? null, stored?.file_created_at ?? null, stored?.missing_since ?? null,
+        );
+      }
     });
     this.#reviewStateChanged();
   }

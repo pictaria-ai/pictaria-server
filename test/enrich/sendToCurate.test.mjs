@@ -43,7 +43,7 @@ async function withRoute(library, work, { pageLimit = Infinity } = {}) {
     return out;
   };
   try {
-    await work({ repo, send });
+    await work({ repo, send, immich });
   } finally {
     repo.close();
     rmSync(dir, { recursive: true, force: true });
@@ -144,6 +144,34 @@ test('a refused send changes nothing, not even a listed photo it read before', a
     library.push({ id: 'photo-0' }); // page 4 repeats a photo of page 1
     await assert.rejects(send(), /repeated asset entries; nothing was resolved/);
     assert.deepEqual(stored(), before);
+  }, { pageLimit: 1 });
+});
+
+test('a slow send does not put back what it read before a newer change', async () => {
+  const library = photos(4);
+  await withRoute(library, async ({ repo, send, immich }) => {
+    await send();
+    const stored = () => Object.fromEntries(repo.db.prepare('SELECT asset_id, file_created_at, missing_since FROM assets').all()
+      .map((row) => [row.asset_id, { takenAt: row.file_created_at.slice(11, 16), missing: row.missing_since !== null }]));
+    repo.markAssetsMissing(['photo-1']);
+    for (const photo of library.slice(0, 3)) photo.takenAt = '2026-06-15T12:10:00.000Z';
+    // The send has read photos 0 to 2 when newer answers about two of them arrive.
+    const { searchMetadata } = immich;
+    immich.searchMetadata = async (query) => {
+      if (query.page === 4) {
+        const newer = [{ id: 'photo-0', originalPath: '/photos/photo-0.jpg', fileCreatedAt: '2026-06-15T12:20:00.000Z' }];
+        repo.refreshAssets(repo.changedAssets(newer));
+        repo.markAssetsMissing(['photo-2']);
+      }
+      return searchMetadata(query);
+    };
+    assert.deepEqual((await send()).body, { total: 4, added: 0, alreadyListed: 4, truncated: false, incomplete: false });
+    assert.deepEqual(stored(), {
+      'photo-0': { takenAt: '12:20', missing: false },
+      'photo-1': { takenAt: '12:10', missing: false }, // nothing newer: taken over
+      'photo-2': { takenAt: '12:00', missing: true },
+      'photo-3': { takenAt: '12:00', missing: false },
+    });
   }, { pageLimit: 1 });
 });
 
