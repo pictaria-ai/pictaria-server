@@ -462,6 +462,15 @@ All notable changes to Pictaria Server are documented here. This project follows
   Retrying after a lost replacement response resolves the current successor,
   including after restart, so abandoned views do not retain obsolete snapshots.
 
+### Security
+
+- Pictaria Server now asks search engines not to index it (PIC-525). Every
+  answer carries `X-Robots-Tag: noindex, nofollow`, and `/robots.txt` disallows
+  everything and needs no login. A Server that someone made reachable from the
+  internet could previously turn up in search results like any website. This
+  does not restrict access: a Server still should not be
+  [exposed directly to the internet](README.md#exposing-beyond-your-lan).
+
 ### Fixed
 
 - The stacking lab's **Check selected group** pass no longer stops early with
