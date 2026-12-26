@@ -137,6 +137,21 @@ test('a scheduled large drop never inherits a manual override, including after r
   assert.equal((await store.getJob('rule')).lastHold.proposedCount, 40);
 });
 
+test('a failed search keeps the last warning until an update succeeds', async t => {
+  const { immich, run, store, writes } = await fixture(t);
+  immich.matches = ids(40);
+  const held = await run();
+  const search = immich.searchSmart;
+  immich.searchSmart = async () => { throw new Error('Search unavailable'); };
+  await assert.rejects(run(), /Search unavailable/);
+  const failed = await store.getJob('rule');
+  assert.deepEqual(failed.lastHold, held.lastHold);
+  assert.match(failed.lastError, /Search unavailable/);
+  assert.deepEqual(writes, []);
+  immich.searchSmart = search;
+  assert.equal((await run(failed.lastHold.confirmation)).lastHold, null);
+});
+
 test('an already empty album can stay empty without a warning', async t => {
   const { members, run, log } = await fixture(t);
   members.clear();
@@ -182,7 +197,9 @@ test('a confirmation does not apply a different update even if search has recove
   immich.matches = ids(40);
   const held = await run();
   immich.matches = ids(100);
-  await assert.rejects(run(held.lastHold.confirmation), { code: 'stale_album_update' });
+  const changed = await run(held.lastHold.confirmation);
+  assert.match(changed.lastHold.message, /120.*100/);
+  assert.equal(changed.lastHold.confirmation, null);
   assert.deepEqual(writes, []);
   assert.equal((await run()).lastResult.removedCount, 20);
 });

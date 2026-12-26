@@ -280,7 +280,9 @@ export async function runSmartAlbumJob({ immich, store, config, enrichRepo = nul
     throw new SmartAlbumRunInProgressError(job.id);
   }
   if (updateAnyway !== null && (!updateAnyway || updateAnyway !== job.lastHold?.confirmation)) {
-    throw staleAlbumUpdate('This album update is no longer current. Refresh and run the album again.');
+    const error = new Error('This album update is no longer current. Refresh and run the album again.');
+    error.code = 'stale_album_update';
+    throw error;
   }
   activeJobRuns.add(job.id);
   try {
@@ -288,10 +290,6 @@ export async function runSmartAlbumJob({ immich, store, config, enrichRepo = nul
   } finally {
     activeJobRuns.delete(job.id);
   }
-}
-
-function staleAlbumUpdate(message) {
-  return Object.assign(new Error(message), { code: 'stale_album_update' });
 }
 
 // Bind a one-run confirmation to the actual membership on both sides. A
@@ -302,15 +300,26 @@ function updateConfirmation(job, runAt, existingIds, desiredIds) {
   ]));
 }
 
-function albumUpdateHold(job, runAt, existingIds, desiredIds, removalCount, updateAnyway) {
+function albumUpdateHold({ job, heldAt, existingIds, desiredIds, removalCount, complete, updateAnyway }) {
   const currentCount = existingIds.size;
   const proposedCount = desiredIds.size;
-  if (proposedCount && updateAnyway && updateAnyway === updateConfirmation(job, job.lastRunAt, existingIds, desiredIds)) {
+  // Compare final sizes. Replacing photos in a full Top N is normal.
+  if (!complete || !String(job.query || '').trim() || proposedCount * 2 >= currentCount) {
+    if (!updateAnyway) return null;
+    // The user confirmed a specific change. Even a recovery needs a fresh Run.
+    return {
+      heldAt, currentCount, proposedCount, removalCount, confirmation: null,
+      message: complete
+        ? `The result changed. The album has ${currentCount} photos and there are now ${proposedCount} matches. Choose Run to update the album.`
+        : 'The search is incomplete. Choose Run to check again.',
+    };
+  }
+  if (proposedCount && updateAnyway && updateAnyway === updateConfirmation(job, job.lastHold.heldAt, existingIds, desiredIds)) {
     return null;
   }
   return {
-    currentCount, proposedCount, removalCount,
-    confirmation: proposedCount ? updateConfirmation(job, runAt, existingIds, desiredIds) : null,
+    heldAt, currentCount, proposedCount, removalCount,
+    confirmation: proposedCount ? updateConfirmation(job, heldAt, existingIds, desiredIds) : null,
     message: proposedCount
       ? `This update would remove ${removalCount} of ${currentCount} photos and leave ${proposedCount}. Immich search results may be incomplete.`
       : 'No photos matched. This update would empty the album. Try Run again when Immich search is ready.',
@@ -350,20 +359,15 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
       ? computeNextRunAt(startedAt, job.intervalDays).toISOString()
       : null;
 
-    // Compare final sizes. Replacing photos in a full Top N is normal.
-    if (resolved.reconciliationComplete && String(job.query || '').trim() && desiredIds.size * 2 < existingIds.size) {
-      const lastHold = albumUpdateHold(job, startedAt.toISOString(), existingIds, desiredIds, removeIds.length, updateAnyway);
-      if (lastHold) {
-        console.warn(`[Pictaria] Smart Album “${sanitizeDiagnostic(job.albumName)}” unchanged. ${lastHold.message}`);
-        return store.updateJob(jobId, () => ({
-          lastRunAt: startedAt.toISOString(), nextRunAt, lastHold, lastError: null,
-        }));
-      }
-    } else if (updateAnyway) {
-      // The user confirmed a specific change. Even a recovery needs a fresh Run.
-      throw staleAlbumUpdate(resolved.reconciliationComplete
-        ? `The result changed from ${existingIds.size} current photos to ${desiredIds.size} matches. Choose Run to update the album.`
-        : 'The search is incomplete. Choose Run to check again.');
+    const lastHold = albumUpdateHold({
+      job, heldAt: startedAt.toISOString(), existingIds, desiredIds, removalCount: removeIds.length,
+      complete: resolved.reconciliationComplete, updateAnyway,
+    });
+    if (lastHold) {
+      console.warn(`[Pictaria] Smart Album “${sanitizeDiagnostic(job.albumName)}” unchanged. ${lastHold.message}`);
+      return store.updateJob(jobId, () => ({
+        lastRunAt: startedAt.toISOString(), nextRunAt, lastHold, lastError: null,
+      }));
     }
 
     const addedCount = await addAssetsInBatches(immich, job.albumId, newIds);
@@ -395,7 +399,6 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
     await store.updateJob(jobId, () => ({
       lastRunAt: startedAt.toISOString(),
       nextRunAt,
-      lastHold: null,
       lastError: error instanceof Error ? error.message : String(error),
     }));
 

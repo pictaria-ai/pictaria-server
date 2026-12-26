@@ -472,6 +472,11 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Ranked and Best of Smart Albums now stay unchanged when an update would
+  leave fewer than half their photos. Managed Albums explains why. You can
+  approve a smaller, nonempty result once with **Update anyway**. Filter-only
+  albums still update as before.
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was
