@@ -462,7 +462,38 @@ All notable changes to Pictaria Server are documented here. This project follows
   Retrying after a lost replacement response resolves the current successor,
   including after restart, so abandoned views do not retain obsolete snapshots.
 
+### Security
+
+- Pictaria Server now asks search engines not to index it (PIC-525). Every
+  answer carries `X-Robots-Tag: noindex, nofollow`, and `/robots.txt` disallows
+  everything and needs no login. A Server that someone made reachable from the
+  internet could previously turn up in search results like any website; now that
+  is less likely, though a search engine may still list a bare address that
+  other sites link to. This does not restrict access: a Server still should not
+  be [exposed directly to the internet](README.md#exposing-beyond-your-lan).
+
+### Documentation
+
+- The notes on the reserved `STT_PROVIDER` setting no longer say that
+  speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
+  speech-recognition service configured on its Android device, and that service
+  may process audio on the provider's servers. Pictaria Server does not receive
+  the recording. Nothing about how voice commands work has changed.
+
 ### Fixed
+
+- Curate decisions now preserve Immich `ai/*` tags on photos with no
+  successful enrichment on this Server. On enriched photos, Curate still
+  removes stale `ai/*` tags even when the saved list is empty (PIC-457).
+
+- Insights now shows its short pop-up messages, with the Server's own
+  explanation when something fails (PIC-488). The page prepared these messages
+  but never made them visible, including the ones that confirm an action such
+  as **Send to Curate**. The text for a failed request was also only "Request
+  failed: 400", without the reason the Server had sent. It now says, for
+  example, "Could not load photos: At least one valid slice filter is
+  required." An answer without a reason, such as a gateway's error page, still
+  reads "Request failed: 502".
 
 - A day grid in Insights no longer waits for a busy neighbouring day (PIC-489).
   Since 1.2.6 a grid also reads the photos close to its day and drops those

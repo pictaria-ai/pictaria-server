@@ -225,6 +225,46 @@ test('decisions record locally, queue durably, and the worker pushes to Immich',
   });
 });
 
+test('a Curate decision reconciles AI tags only on photos with a successful local enrichment', async () => {
+  await withService(async ({ repo, immich, service }) => {
+    const plain = syncAssetId(0);
+    const enriched = syncAssetId(1);
+    const tag = 'ai/activity/birthday';
+    repo.upsertAsset({ id: plain });
+    repo.reviewListAdd([plain], 'send');
+    seedAsset(repo, enriched, { decisions: [{ tag, confidence: 0.9, source: 'ai', reason: 'test' }] });
+    repo.deleteAssetTagDecisions(tag); // The user removed the last local AI tag.
+
+    const assetIds = [plain, enriched];
+    for (const id of assetIds) immich.assetTags.set(id, new Set([tag, 'holiday', 'frame/never-show']));
+    service.applyDecision({ action: 'approve', assetIds });
+    await service.pushDecisionToImmich(repo.nextSyncJob());
+
+    assert.deepEqual(immich.assetTags.get(plain), new Set([tag, 'holiday', 'frame/eligible']));
+    assert.deepEqual(immich.assetTags.get(enriched), new Set(['holiday', 'frame/eligible']));
+    assert.deepEqual(immich.calls.filter(([kind, id]) => kind === 'untag' && id === `tag-${tag}`), [
+      ['untag', `tag-${tag}`, [enriched]],
+    ]);
+  });
+});
+
+test('a failed enrichment and leftover local tags do not authorize AI writes or repairs', async () => {
+  await withService(async ({ repo, immich, service }) => {
+    repo.upsertAsset({ id: DECISION_ID });
+    repo.reviewListAdd([DECISION_ID], 'send');
+    repo.recordProcessingRun({
+      assetId: DECISION_ID, provider: 'p', model: 'm', promptVersion: 'v1', taxonomyVersion: 'v1', status: 'failed',
+    });
+    repo.replaceAssetTags({ assetId: DECISION_ID, decisions: TWO_AI_TAGS, model: 'm', taxonomyVersion: 'v1' });
+    immich.assetTags.set(DECISION_ID, new Set(['ai/activity/birthday']));
+
+    service.applyDecision({ action: 'reviewed', assetIds: [DECISION_ID] });
+    await service.pushDecisionToImmich(repo.nextSyncJob());
+
+    assert.deepEqual(immich.assetTags.get(DECISION_ID), new Set(['ai/activity/birthday', 'frame/reviewed']));
+  });
+});
+
 test('legacy sync jobs reconcile remote work in bounded slices', async () => {
   await withService(async ({ repo, immich, service }) => {
     const assetIds = Array.from({ length: 101 }, (_, index) => syncAssetId(index));

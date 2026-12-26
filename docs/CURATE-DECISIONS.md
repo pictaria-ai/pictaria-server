@@ -105,9 +105,10 @@ again from current intent without counting it as a remote failure. Network work
 already in progress still holds the lane; the existing AI-tag worker has its own
 bounded synchronization pass.
 
-Frame actions do not reconcile remote AI tags on previously un-enriched photos.
-Ordinary/custom tags remain untouched. Curate retains its existing AI-tag-sync
-behavior, independently of decision-tag ownership.
+Frame actions sync only their decision tags. Curate also syncs `ai/*` tags
+for each photo with a successful enrichment on record on this Server, even
+if the last local AI tag was removed. Other photos keep their Immich `ai/*`
+tags. Both actions preserve ordinary custom tags.
 
 Known missing/trashed/offline assets prevent a successful new operation. A remote
 404/410 on an asset read or an observed unavailable photo parks only that photo in
