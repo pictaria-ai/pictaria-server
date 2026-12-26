@@ -278,10 +278,18 @@ async function createJob() {
   }
 }
 
-async function runJob(jobId) {
+async function runJob(jobId, updateAnyway = null) {
   setBusy(true);
   try {
-    const response = await request(`/api/albums/jobs/${encodeURIComponent(jobId)}/run`, { method: 'POST' });
+    const response = await request(`/api/albums/jobs/${encodeURIComponent(jobId)}/run`, {
+      method: 'POST',
+      body: updateAnyway ? { updateAnyway } : undefined,
+    });
+    if (response.job.lastHold) {
+      showToast('Album unchanged');
+      await loadJobs();
+      return;
+    }
     const addedCount = response.job.lastResult?.addedCount || 0;
     const removedCount = response.job.lastResult?.removedCount
       ?? response.job.lastResult?.removedNeverShowCount
@@ -293,6 +301,9 @@ async function runJob(jobId) {
     );
     await loadJobs();
   } catch (error) {
+    if (error.status !== 401 && state.jobs?.some(job => job.id === jobId && job.lastHold)) {
+      await loadJobs();
+    }
     handleError(error);
   } finally {
     setBusy(false);
@@ -433,7 +444,9 @@ function renderJob(job) {
   );
   meta.append(
     metaRow(
-      `Last run: ${formatDate(job.lastSuccessAt || job.lastRunAt)}`,
+      job.lastHold
+        ? `Last success: ${formatDate(job.lastSuccessAt)}`
+        : `Last run: ${formatDate(job.lastSuccessAt || job.lastRunAt)}`,
       `Added: ${job.lastResult?.addedCount ?? 0}`,
       `Removed: ${job.lastResult?.removedCount ?? job.lastResult?.removedNeverShowCount ?? 0}`,
     ),
@@ -509,6 +522,20 @@ function renderJob(job) {
   );
 
   row.append(detail, controls);
+  if (job.lastHold) {
+    const warning = document.createElement('div');
+    warning.className = 'job-hold';
+    warning.setAttribute('role', 'status');
+    const message = document.createElement('span');
+    const label = document.createElement('strong');
+    label.textContent = 'Album unchanged.';
+    message.append(label, ' ', job.lastHold.message);
+    warning.append(message);
+    if (job.lastHold.confirmation) {
+      warning.append(button('Update anyway', () => runJob(job.id, job.lastHold.confirmation)));
+    }
+    row.append(warning);
+  }
   return row;
 }
 
