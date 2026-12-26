@@ -5,6 +5,9 @@ Pictaria v1 has been tested with **Immich 2.7.5** and **Immich 3.1.0**.
 Other Immich versions may work but are not explicitly validated; consult the
 Pictaria release notes before upgrading Immich.
 
+Pictaria Server 1.2.7 was also tested with **Immich 4.0.1**.
+[Immich 4.0](#immich-40) lists what that covered.
+
 This is a supported-version floor, not an exact allowlist. Pictaria does not
 block a newer Immich release merely because it has not been tested yet. Stable
 upstream releases are the target; Immich prereleases, forks, and custom builds
@@ -189,12 +192,24 @@ Planning an upgrade? Start with [Upgrading to Immich 4](#upgrading-to-immich-4)
 and the [upgrade checklist](#before-upgrading-immich).
 
 Pictaria Server works with Immich 4.0.0, with the change to ranked and Best of
-Smart Albums described below. Immich 4.0.0 is not yet in the tested list at
-the top of this guide, because the full
-[release-validation checklist](#release-validation-checklist) has not been run
-on it.
+Smart Albums described below. Pictaria Server 1.2.7 was also tested with Immich
+4.0.1. Neither is yet in the list for Pictaria v1 at the top of this guide,
+because the full [release-validation checklist](#release-validation-checklist),
+which includes Pictaria Frame, has not been run on them.
 
-What was checked, on December 18, 2026:
+What was checked with Pictaria Server 1.2.7, on December 25, 2026:
+
+- A disposable Immich 4.0.1 server with about 3,800 generated photos and no
+  real library. It covered the connection status and API-key permissions,
+  Enrich, caption writeback, Curate decisions, **Send to Curate**, Insights,
+  and ranked, Best of and filter-only Smart Albums, both during a Smart Search
+  rebuild and after it.
+- Upgrading the same Pictaria data from 1.2.6 to 1.2.7, restarting, creating a
+  backup, and going back to 1.2.6.
+- Not covered: larger libraries, faces and people, voice commands, restoring a
+  backup, and Pictaria Frame on a device.
+
+What was checked with Immich 4.0.0, on December 18, 2026:
 
 - Immich's 4.0.0 source code and API specification, compared with 3.4.3, for
   each Immich call Pictaria Server makes.

@@ -5,30 +5,23 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
-### Security
+## 1.2.7 - 2026-12-25
 
-- Pictaria Server now asks search engines not to index it (PIC-525). Every
-  answer carries `X-Robots-Tag: noindex, nofollow`, and `/robots.txt` disallows
-  everything and needs no login. A Server that someone made reachable from the
-  internet could previously turn up in search results like any website; now that
-  is less likely, though a search engine may still list a bare address that
-  other sites link to. This does not restrict access: a Server still should not
-  be [exposed directly to the internet](README.md#exposing-beyond-your-lan).
-
-### Documentation
-
-- The new Immich 4.0.1 upgrade checklist in the compatibility guide explains
-  how to check VectorChord, when to use the Postgres
-  upgrade image, and why to pause ranked and Best of Smart Albums before
-  rebuilding Smart Search.
-
-- The notes on the reserved `STT_PROVIDER` setting no longer say that
-  speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
-  speech-recognition service configured on its Android device, and that service
-  may process audio on the provider's servers. Pictaria Server does not receive
-  the recording. Nothing about how voice commands work has changed.
+This patch makes Smart Albums, Curate and Insights work better with Immich 4.
+It was tested with Immich 4.0.1. See
+[Immich 4.0](docs/IMMICH-COMPATIBILITY.md#immich-40) for what that covered.
 
 ### Fixed
+
+- Ranked and Best of Smart Albums now stay unchanged when an update would
+  leave fewer than half their photos. Managed Albums explains why. You can
+  approve a smaller, nonempty result once with **Update anyway**. Filter-only
+  albums still update as before (PIC-534). See
+  [When an album stays unchanged](docs/ALBUMS.md#when-an-album-stays-unchanged).
+
+- Curate decisions now preserve Immich `ai/*` tags on photos with no
+  successful enrichment on this Server. On enriched photos, Curate still
+  removes stale `ai/*` tags even when the saved list is empty (PIC-457).
 
 - Sending a slice of more than 1,000 photos to Curate again now continues with
   the photos that are not on the review list yet (PIC-492). Each send still adds
@@ -44,15 +37,6 @@ All notable changes to Pictaria Server are documented here. This project follows
   three. The photos a grid shows and their order are unchanged, and nothing new
   is stored.
 
-- Ranked and Best of Smart Albums now stay unchanged when an update would
-  leave fewer than half their photos. Managed Albums explains why. You can
-  approve a smaller, nonempty result once with **Update anyway**. Filter-only
-  albums still update as before.
-
-- Curate decisions now preserve Immich `ai/*` tags on photos with no
-  successful enrichment on this Server. On enriched photos, Curate still
-  removes stale `ai/*` tags even when the saved list is empty (PIC-457).
-
 - Insights now shows its short pop-up messages, with the Server's own
   explanation when something fails (PIC-488). The page prepared these messages
   but never made them visible, including the ones that confirm an action such
@@ -61,6 +45,38 @@ All notable changes to Pictaria Server are documented here. This project follows
   example, "Could not load photos: At least one valid slice filter is
   required." An answer without a reason, such as a gateway's error page, still
   reads "Request failed: 502".
+
+### Security
+
+- Pictaria Server now asks search engines not to index it (PIC-525). Every
+  answer carries `X-Robots-Tag: noindex, nofollow`, and `/robots.txt` disallows
+  everything and needs no login. A Server that someone made reachable from the
+  internet could previously turn up in search results like any website; now that
+  is less likely, though a search engine may still list a bare address that
+  other sites link to. This does not restrict access: a Server still should not
+  be [exposed directly to the internet](README.md#exposing-beyond-your-lan).
+
+### Documentation
+
+- The new [Immich 4.0.1 upgrade checklist](docs/IMMICH-COMPATIBILITY.md#before-upgrading-immich)
+  in the compatibility guide explains how to check VectorChord, when to use the
+  Postgres upgrade image, and why to pause ranked and Best of Smart Albums before
+  rebuilding Smart Search (PIC-494).
+
+- The notes on the reserved `STT_PROVIDER` setting no longer say that
+  speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
+  speech-recognition service configured on its Android device, and that service
+  may process audio on the provider's servers. Pictaria Server does not receive
+  the recording. Nothing about how voice commands work has changed.
+
+### Upgrade notes
+
+- No new setting and no persisted-state migration from v1.2.6: persistent-state
+  contract 15, Enrich schema 12 and settings version 7 are unchanged. Node.js
+  stays at 22.24.0. No Immich or Pictaria Frame upgrade is required.
+- Returning to v1.2.6 needs no restore. See
+  [Upgrading to v1.2.7](docs/UPGRADING.md#upgrading-to-v127) for what changes
+  back.
 
 ## 1.2.6 - 2026-12-18
 
