@@ -464,6 +464,11 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Curate decisions now leave a photo's Immich `ai/*` tags alone unless this
+  Server has a successful enrichment on record for that photo. On enriched
+  photos, removing an AI tag in Pictaria still removes it in Immich on the
+  next decision (PIC-457).
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was

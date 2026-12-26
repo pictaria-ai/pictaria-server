@@ -493,11 +493,11 @@ export class ReviewService {
     // network await lets a newer decision/enrichment update the projection.
     for (const batch of batches.values()) {
       const humanIds = batch.assetIds.map(id => this.repo.decisions.humanId(id));
-      batch.localTagsByAsset = includeAi ? this.repo.loadAssetTagsFor(batch.assetIds, { prefix:'ai/' }) : {};
+      batch.localTagsByAsset = includeAi ? this.repo.loadAiTagsForSync(batch.assetIds) : {};
       const aiSignature = JSON.stringify(batch.localTagsByAsset);
       batch.assertCurrent = () => {
         if (batch.assetIds.some((id, i) => this.repo.decisions.humanId(id) !== humanIds[i]) ||
-          (includeAi && JSON.stringify(this.repo.loadAssetTagsFor(batch.assetIds, { prefix:'ai/' })) !== aiSignature)) {
+          (includeAi && JSON.stringify(this.repo.loadAiTagsForSync(batch.assetIds)) !== aiSignature)) {
           const error = new Error('Decision or AI tags changed while synchronization was settling.');
           error.code = 'decision_sync_changed';
           throw error;
@@ -516,9 +516,8 @@ export class ReviewService {
       for (const tag of batch.remove) if (existingTagIds[tag])
         await this.immich.untagAssets({ tagId: existingTagIds[tag], assetIds: batch.assetIds });
       if (batch.add.length) await this.immich.tagAssetsBulk({ assetIds: batch.assetIds, tagIds: batch.add.map(t=>tagIds[t]) });
-      // A Frame command owns only its decision patch; it cannot remove AI tags
-      // on photos Pictaria has never enriched. Curate keeps its prior AI-sync
-      // behavior, independently of the latest human patch above.
+      // Frame commands own only their decision patch. Curate also syncs
+      // AI tags for photos with a successful local enrichment.
       if (includeAi) await this.syncAiTagsForAssets(batch.assetIds, tagIds, { remoteAssets, localTagsByAsset:batch.localTagsByAsset });
     }
     return [...batches.values()];
@@ -583,7 +582,7 @@ export class ReviewService {
   // durable queue retries the whole (idempotent) job. A never-show decision
   // must not complete while the remote photo is still eligible.
   async verifyAndRepairTags(job, {
-    localTagsByAsset = this.repo.loadAssetTagsFor(job.assetIds, { prefix:'ai/' }),
+    localTagsByAsset = this.repo.loadAiTagsForSync(job.assetIds),
     verifyAiRemovals = false, checkAvailability = false,
     runExclusive = work => work(), assertCurrent = () => {},
   } = {}) {
@@ -617,9 +616,12 @@ export class ReviewService {
       if (missing.length > 0) {
         missingByAsset.set(assetId, missing);
       }
+      const localAiTags = localTagsByAsset[assetId];
       const retained = [...new Set([
         ...job.remove.filter((tag) => remoteTags.has(tag)),
-        ...(verifyAiRemovals ? [...remoteTags].filter(tag => tag.startsWith('ai/') && !(localTagsByAsset[assetId] ?? []).includes(tag)) : []),
+        ...(verifyAiRemovals && localAiTags
+          ? [...remoteTags].filter(tag => tag.startsWith('ai/') && !localAiTags.includes(tag))
+          : []),
       ])];
       if (retained.length > 0) {
         retainedByAsset.set(assetId, retained);
@@ -680,9 +682,9 @@ export class ReviewService {
     return false;
   }
 
-  // Reconcile ai/* tags in Immich with the local source of truth for the
-  // decided assets: parallel reads, then one grouped write per tag.
-  async syncAiTagsForAssets(assetIds, knownTagIds, { localTagsByAsset = this.repo.loadAssetTagsFor(assetIds, { prefix: 'ai/' }), remoteAssets = null } = {}) {
+  // Only assets with a successful local enrichment have a snapshot entry.
+  // An empty entry still authorizes removal of stale ai/* tags.
+  async syncAiTagsForAssets(assetIds, knownTagIds, { localTagsByAsset = this.repo.loadAiTagsForSync(assetIds), remoteAssets = null } = {}) {
     const allLocalTags = [...new Set(assetIds.flatMap((assetId) => localTagsByAsset[assetId] ?? []))].sort();
     const tagIds = { ...knownTagIds };
     if (allLocalTags.length > 0) {
@@ -697,9 +699,10 @@ export class ReviewService {
     const removalsByTagId = new Map();
     const additionTagIdsByAsset = new Map();
     assetIds.forEach((assetId, index) => {
+      if (!Object.hasOwn(localTagsByAsset, assetId)) return;
       const remoteTagIds = remoteMaps[index];
       const remoteAiTags = new Set(Object.keys(remoteTagIds).filter((tag) => tag.startsWith('ai/')));
-      const localAiTags = new Set(localTagsByAsset[assetId] ?? []);
+      const localAiTags = new Set(localTagsByAsset[assetId]);
       for (const tag of remoteAiTags) {
         if (!localAiTags.has(tag)) {
           const immichTagId = remoteTagIds[tag] ?? tagIds[tag];

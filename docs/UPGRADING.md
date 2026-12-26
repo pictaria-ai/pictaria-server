@@ -562,8 +562,9 @@ After startup, check:
   limit does not recover deleted records. Photo/request detail is separately
   bounded.
 
-Pictaria reconciles all tags within its **ai/** namespace, including stale or
-manually added tags within that prefix. Automatic AI sync preserves human
+On photos with a successful local enrichment, Pictaria reconciles all
+**ai/** tags, including stale or manually added ones. Curate leaves **ai/**
+tags alone on other photos. Automatic AI sync preserves human
 **frame/** decisions and tags outside **ai/**. Tag-based searches and albums
 can now include enriched photos before they have been curated.
 
