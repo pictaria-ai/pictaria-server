@@ -65,6 +65,12 @@ function toast(message) {
   toast.timer = setTimeout(() => node.classList.remove('visible'), 2600);
 }
 
+// The answer to a slice's Send button. It can arrive after that slice was
+// closed or replaced, and then says which one it is about.
+function sliceToast(slice, message) {
+  toast(state.browser?.slice === slice ? message : `${slice.title}: ${message}`);
+}
+
 function showLogin() {
   el('content').hidden = true;
   el('empty').hidden = true;
@@ -2911,7 +2917,7 @@ el('modalEnrichBtn').addEventListener('click', async () => {
     if (response.status === 401) { showLogin(); return; }
     const body = await response.json().catch(() => null);
     if (!response.ok) {
-      toast(body?.error?.message ?? 'Could not queue enrichment');
+      sliceToast(slice, body?.error?.message ?? 'Could not queue enrichment');
       el('modalEnrichBtn').disabled = false;
       return;
     }
@@ -2924,7 +2930,7 @@ el('modalEnrichBtn').addEventListener('click', async () => {
       ? `"${slice.title}" is already queued on the Enrich page`
       : `Queued "${slice.title}" — run it from the Enrich page`);
   } catch {
-    toast('Could not queue enrichment');
+    sliceToast(slice, 'Could not queue enrichment');
     el('modalEnrichBtn').disabled = false;
   }
 });
@@ -2945,7 +2951,7 @@ el('modalCurateBtn').addEventListener('click', async () => {
     if (response.status === 401) { showLogin(); return; }
     const body = await response.json().catch(() => null);
     if (!response.ok) {
-      toast(body?.error?.message ?? 'Could not send to Curate');
+      sliceToast(slice, body?.error?.message ?? 'Could not send to Curate');
       el('modalCurateBtn').disabled = false;
       return;
     }
@@ -2955,9 +2961,9 @@ el('modalCurateBtn').addEventListener('click', async () => {
       body.alreadyListed ? `${body.alreadyListed.toLocaleString()} already there` : null,
       body.truncated ? 'capped at 1,000 — send again for the rest' : null,
     ].filter(Boolean).join('; ');
-    toast(`${body.added.toLocaleString()} photo${body.added === 1 ? '' : 's'} added to Curate${extras ? ` (${extras})` : ''}`);
+    sliceToast(slice, `${body.added.toLocaleString()} photo${body.added === 1 ? '' : 's'} added to Curate${extras ? ` (${extras})` : ''}`);
   } catch {
-    toast('Could not send to Curate');
+    sliceToast(slice, 'Could not send to Curate');
     el('modalCurateBtn').disabled = false;
   }
 });

@@ -1085,6 +1085,57 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     });
   });
 
+  await t.test('Insights names the slice when its Curate or Enrich answer arrives late', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const node = document.getElementById('toast');
+      const pending = [];
+      const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      const refusal = () => json({ error: { message: 'No photos matched this slice.' } }, 400);
+      const answer = async (index, response) => {
+        pending[index](response);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return node.textContent;
+      };
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname === '/api/review/send' || url.pathname === '/api/enrich/queue') {
+          return new Promise((resolve) => pending.push(resolve));
+        }
+        if (url.pathname === '/api/insights/photos') return Promise.resolve(json({ items: [], nextPage: null }));
+        return realFetch(input, init);
+      };
+      const send = (title, button) => {
+        openSlice({ title, filters: { country: title } });
+        el(button).disabled = false; // Enrich is off in this library
+        el(button).click();
+      };
+      try {
+        send('Videos', 'modalCurateBtn');
+        send('Videos', 'modalEnrichBtn');
+        send('All photos', 'modalCurateBtn');
+        return {
+          onScreen: await answer(2, json({ added: 1, alreadyListed: 0, truncated: false })),
+          lateCurate: await answer(0, refusal()),
+          lateEnrich: await answer(1, refusal()),
+        };
+      } finally {
+        closeModal();
+        window.fetch = realFetch;
+      }
+    })()`);
+    assert.deepEqual(result, {
+      onScreen: '1 photo added to Curate',
+      lateCurate: 'Videos: No photos matched this slice.',
+      lateEnrich: 'Videos: No photos matched this slice.',
+    });
+  });
+
   await t.test('Insights follows a refresh that was already running', async () => {
     await page.navigate(`${server.base}/insights.html`);
     await page.waitFor(
