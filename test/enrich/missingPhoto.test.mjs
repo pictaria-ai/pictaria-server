@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { ImmichClient } from '../../src/immich.mjs';
-import { UnclearPhotoAnswerError, readPhoto } from '../../src/enrich/missingPhoto.mjs';
+import { UnclearPhotoAnswerError, readPhoto, reportsPhotoMissing } from '../../src/enrich/missingPhoto.mjs';
 
 // The real client against scripted answers. Bodies as in Immich's public
 // source: utils/access.ts (requireAccess) and the framework's answer for a
@@ -132,4 +132,23 @@ test('other refusals are not a missing photo', async () => {
     await assert.rejects(readPhoto(client, ID), (error) => error.name === 'ImmichApiError' && error.status === status);
     assert.deepEqual(calls, [read]);
   }
+});
+
+test('only the read of a photo reports it as missing, whatever the message of another request says', async () => {
+  const other = '00000000-0000-0000-0000-000000000002';
+  const reports = async (answer, request, assetId = ID) => {
+    const { client } = immich({ photos: [answer] });
+    const error = await request(client).then(() => assert.fail('the request succeeded'), (failure) => failure);
+    return reportsPhotoMissing(error, assetId);
+  };
+  const readIt = (client) => client.getAsset(ID);
+  for (const answer of [refused(), noRoute, [404, '<html>Not Found</html>']]) assert.equal(await reports(answer, readIt), true);
+  assert.equal(await reports(refused(), readIt, other), false);
+  assert.equal(await reports([403, { message: 'Missing required permission: asset.read' }], readIt), false);
+  assert.equal(await reports(new Error('connection refused'), readIt), false);
+  for (const request of [
+    (client) => client.listTags(),
+    (client) => client.untagAssets({ tagId: 'tag', assetIds: [ID] }),
+    (client) => client.tagAssetsBulk({ assetIds: [ID], tagIds: ['tag'] }),
+  ]) assert.equal(await reports(noRoute, request), false);
 });

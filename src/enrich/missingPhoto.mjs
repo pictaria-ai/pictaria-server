@@ -61,18 +61,15 @@ async function readOnce(immich, assetId) {
 }
 
 function isMissingPhotoAnswer(error) {
-  return error instanceof ImmichApiError && (error.status === 404 || isRefusedPhotoRead(error));
+  return error instanceof ImmichApiError && (error.status === 404
+    || (error.status === 400 && /^Not found or no asset\.read access\b/i.test(error.message)));
 }
 
-function isRefusedPhotoRead(error) {
-  return error.status === 400 && /^Not found or no asset\.read access\b/i.test(error.message);
-}
-
-// Among the errors of a tag write and the check after it: does this one come
-// from a read? Then Immich has refused no write.
-export function isFailedPhotoRead(error) {
-  return error instanceof ImmichApiError
-    && (isRefusedPhotoRead(error) || (error.status === 404 && ROUTE_MISSING.test(error.message)));
+// For a longer operation that reads this photo along the way: did it stop
+// because that read reported the photo as missing? The request decides, not
+// the message: behind a proxy, a refused write can say "Cannot GET", too.
+export function reportsPhotoMissing(error, assetId) {
+  return isMissingPhotoAnswer(error) && error.request === `GET /assets/${encodeURIComponent(assetId)}`;
 }
 
 // One small request that needs Immich's API, its database, the API key and

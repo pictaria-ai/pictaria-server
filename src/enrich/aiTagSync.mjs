@@ -1,7 +1,7 @@
 import { ImmichApiError } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
-import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, isFailedPhotoRead, readPhoto } from './missingPhoto.mjs';
+import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto, reportsPhotoMissing } from './missingPhoto.mjs';
 
 // Independent durable backlog, shared write boundary. Backoff never holds
 // the coordinator, and a large AI backlog cannot fill the decision queue.
@@ -94,17 +94,18 @@ export class AiTagSyncService {
         const assetIds = active.map(item => item.assetId);
         const localTagsByAsset = this.repo.loadAiTagsForSync(assetIds);
         await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets });
-        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
+        await this.checkWrites(active, localTagsByAsset, (item, error) => {
+          unconfirmed = this.diagnostic(error);
+          this.store.wait(item, unconfirmed);
+        });
         for (const item of active) this.store.mark(item, 'written');
         settle();
       } catch (error) {
         const message = this.diagnostic(error);
         // Permission, connectivity, overload and server errors pause the lane
-        // without burning retries on thousands of individual photos. So does
-        // a photo that disappears before the check after a write: the next
-        // round reads it first and decides.
+        // without burning retries on thousands of individual photos.
         const systemic = error.code !== 'immich_tag_inconsistent' && (
-          !(error instanceof ImmichApiError) || error.status == null || isFailedPhotoRead(error)
+          !(error instanceof ImmichApiError) || error.status == null
           || [401, 403, 408, 429].includes(error.status) || error.status >= 500);
         if (!systemic) {
           for (const item of stage === 'read' ? (attempted ? [attempted] : []) : active) {
@@ -119,6 +120,23 @@ export class AiTagSyncService {
       }
       return true;
     }, { priority: 0 });
+  }
+
+  // Reads every photo again after the writes. One that Immich reports as
+  // missing by then leaves the batch and waits behind the others: its next
+  // round reads it first and decides. The rest is checked without it.
+  async checkWrites(active, localTagsByAsset, wait) {
+    while (active.length) {
+      try {
+        const assetIds = active.map(item => item.assetId);
+        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
+        return;
+      } catch (error) {
+        const gone = active.findIndex(item => reportsPhotoMissing(error, item.assetId));
+        if (gone < 0) throw error;
+        wait(...active.splice(gone, 1), error);
+      }
+    }
   }
 
   sleep(ms) {
