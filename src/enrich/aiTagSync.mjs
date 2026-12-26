@@ -1,6 +1,7 @@
 import { ImmichApiError } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
+import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto, reportsPhotoMissing } from './missingPhoto.mjs';
 
 // Independent durable backlog, shared write boundary. Backoff never holds
 // the coordinator, and a large AI backlog cannot fill the decision queue.
@@ -60,33 +61,45 @@ export class AiTagSyncService {
       const remoteAssets = new Map();
       let attempted = null;
       let stage = 'read';
+      let unconfirmed = null;
+      // Immich was not answering normally for one photo: pause as after an error.
+      const settle = () => this.store.defer(unconfirmed, unconfirmed ? Date.now() + BACKOFF_MS : 0);
       try {
         for (const item of batch) {
           if (!this.store.current(item)) continue;
           attempted = item;
-          try {
-            const asset = await this.immich.getAsset(item.assetId);
-            if (!Array.isArray(asset?.tags)) {
-              throw new ImmichApiError('Immich did not expose asset tags. Enable Tags for the API-key account and grant tag.read, tag.create, and tag.asset.', 403);
-            }
-            remoteAssets.set(item.assetId, asset);
-            active.push(item);
-          } catch (error) {
-            if (error instanceof ImmichApiError && error.status === 404) {
-              this.store.mark(item, 'skipped', 'Photo no longer exists in Immich.');
-              continue;
-            }
-            throw error;
+          let photo;
+          try { photo = await readPhoto(this.immich, item.assetId); }
+          catch (error) {
+            if (!(error instanceof UnclearPhotoAnswerError)) throw error;
+            // This photo waits behind the others. Read no further, but let the
+            // photos read so far finish, so that it cannot hold them up.
+            unconfirmed = this.diagnostic(error);
+            this.store.wait(item, unconfirmed);
+            break;
           }
+          const { asset, missing } = photo;
+          if (missing) {
+            this.store.mark(item, 'skipped', PHOTO_NOT_SHOWN);
+            continue;
+          }
+          if (!Array.isArray(asset?.tags)) {
+            throw new ImmichApiError('Immich did not expose asset tags. Enable Tags for the API-key account and grant tag.read, tag.create, and tag.asset.', 403);
+          }
+          remoteAssets.set(item.assetId, asset);
+          active.push(item);
         }
-        if (!active.length) { this.store.defer(null, 0); return true; }
+        if (!active.length) { settle(); return true; }
         stage = 'write';
         const assetIds = active.map(item => item.assetId);
         const localTagsByAsset = this.repo.loadAiTagsForSync(assetIds);
         await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets });
-        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
+        await this.checkWrites(active, localTagsByAsset, (item, error) => {
+          unconfirmed = this.diagnostic(error);
+          this.store.wait(item, unconfirmed);
+        });
         for (const item of active) this.store.mark(item, 'written');
-        this.store.defer(null, 0);
+        settle();
       } catch (error) {
         const message = this.diagnostic(error);
         // Permission, connectivity, overload and server errors pause the lane
@@ -107,6 +120,23 @@ export class AiTagSyncService {
       }
       return true;
     }, { priority: 0 });
+  }
+
+  // Reads every photo again after the writes. One that Immich reports as
+  // missing by then leaves the batch and waits behind the others: its next
+  // round reads it first and decides. The rest is checked without it.
+  async checkWrites(active, localTagsByAsset, wait) {
+    while (active.length) {
+      try {
+        const assetIds = active.map(item => item.assetId);
+        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
+        return;
+      } catch (error) {
+        const gone = active.findIndex(item => reportsPhotoMissing(error, item.assetId));
+        if (gone < 0) throw error;
+        wait(...active.splice(gone, 1), error);
+      }
+    }
   }
 
   sleep(ms) {

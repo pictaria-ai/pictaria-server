@@ -52,15 +52,24 @@ export class AiTagSyncStore {
       .run(sanitizeDiagnostic(error), Date.now(), item.assetId, item.generation);
   }
 
+  // Still pending with its attempts untouched, but behind the other photos.
+  wait(item, error) {
+    this.db.prepare(`UPDATE ai_tag_sync SET last_error=?,updated_at=?
+      WHERE asset_id=? AND generation=? AND status='pending'`)
+      .run(sanitizeDiagnostic(error), Date.now(), item.assetId, item.generation);
+  }
+
   defer(error, retryAfter) {
     this.db.prepare(`INSERT INTO ai_tag_sync_state(id,retry_after,last_error) VALUES(1,?,?)
       ON CONFLICT(id) DO UPDATE SET retry_after=excluded.retry_after,last_error=excluded.last_error`)
       .run(retryAfter, error ? sanitizeDiagnostic(error) : null);
   }
 
+  // Photos Immich did not show are the only skipped ones in this queue. They
+  // may be back, or may have been skipped by mistake, so check them again.
   retry() {
     const result = this.db.prepare(`UPDATE ai_tag_sync SET status='pending',attempts=0,last_error=NULL
-      WHERE status='failed'`).run();
+      WHERE status IN ('failed','skipped')`).run();
     this.defer(null, 0);
     return Number(result.changes);
   }

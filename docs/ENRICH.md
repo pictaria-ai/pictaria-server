@@ -67,13 +67,23 @@ local and is not published by automatic tag sync. An album/search filtering
 on AI tags can now include photos before review; use Curate decision tags
 when approval is required.
 
-**Immich tag sync** in Enrich's Status card shows pending/failed photos, the
-latest error, and **Retry sync** when intervention is needed. A remote sync
+**Immich tag sync** in Enrich's Status card shows pending/failed photos,
+photos Immich does not show, the latest error, and **Retry sync** when there is
+something to try again. A remote sync
 failure does not fail enrichment or repeat an AI call. Enable **Tags** under
 **Immich Account Settings → Features** for the API-key account, and grant
 `tag.read`, `tag.create`, and `tag.asset`. Fix connection/permission problems
-and retry there. Deleted photos are skipped. Turning Enrich off pauses this
-queue while preserving pending work; it does not block Curate sync.
+and retry there. Turning Enrich off pauses this queue while preserving pending
+work; it does not block Curate sync.
+
+A photo is skipped when Immich no longer shows it to Pictaria: it was deleted,
+is locked, or belongs to an account the API key cannot read. Immich's answer
+does not say which. Pictaria believes it only while Immich answers normally. It
+asks Immich to list one photo, then asks for the missing one again. If Immich
+does not list a photo, for example because it is restarting, in maintenance or
+being upgraded, the item stays queued without using up an attempt. **Retry
+sync** also checks skipped photos again. Caption writeback follows the same
+rule; see [below](#writing-captions-to-immich-descriptions).
 
 Enrich and Curate create missing tag hierarchies through Immich's bulk tag
 upsert. If a successful response omits requested tag IDs, Pictaria refreshes
@@ -1171,6 +1181,11 @@ The rule is **never knowingly overwrite a human**:
 - A description **Pictaria wrote earlier** is updated if a newer enrichment
   produced a better caption.
 - Anything else is someone's own words and is skipped permanently.
+
+A photo that Immich no longer shows to Pictaria is skipped as well, under the
+same rule as [AI tags](#the-pipeline): only while Immich answers normally, and
+otherwise its caption stays queued. **Write existing captions now** checks
+these photos again. It leaves photos with someone's own description alone.
 
 Pictaria reads the current description at its final safe decision point before
 every write. Immich's supported API does not offer an atomic conditional
