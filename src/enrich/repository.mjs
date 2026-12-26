@@ -1371,6 +1371,22 @@ export class Repository {
     return members;
   }
 
+  // The members a "Send to Curate" has nothing left to do for. A member that
+  // is marked missing is left out: sending it again clears that mark.
+  reviewListPresent(assetIds) {
+    const present = new Set();
+    for (const chunk of idChunks(assetIds)) {
+      const marks = chunk.map(() => '?').join(', ');
+      for (const row of this.db.prepare(
+        `SELECT rl.asset_id FROM review_list rl JOIN assets a ON a.asset_id = rl.asset_id
+         WHERE a.missing_since IS NULL AND rl.asset_id IN (${marks})`,
+      ).all(...chunk)) {
+        present.add(row.asset_id);
+      }
+    }
+    return present;
+  }
+
   // BM25-ranked caption search. The query is free text; it's tokenized and
   // turned into prefix terms ("beach"* "sunse"*) so FTS5 syntax characters
   // can't break the MATCH expression. AND semantics across tokens.

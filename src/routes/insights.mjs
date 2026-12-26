@@ -333,8 +333,9 @@ function mapPhotoItems(result) {
   }));
 }
 
-// Resolve a slice to a flat image-asset-id list — used by "Send to Enrich".
-// Caps at `max`: with skip-already-enriched on, repeat sends walk the rest.
+// Resolve a slice to a flat image-asset-id list — used by "Send to Enrich"
+// and "Send to Curate". Caps at `max`; a work filter lets repeat sends walk
+// the rest.
 // An optional `filterNeedsWork` batch filter (ids → { needy, successful,
 // failureLimited } sets) makes the cap collect photos that still need
 // work: pages keep coming until `max` photos survive the filter or the

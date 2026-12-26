@@ -438,8 +438,18 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
         sendError(response, 400, 'invalid_slice', 'At least one slice filter is required.');
         return true;
       }
-      const resolved = await resolveSliceAssetIds({ immich, rawFilters: body.filters });
-      if (!resolved || resolved.assetIds.length === 0) {
+      // Skipping the photos that are on the list already lets a slice above
+      // the cap continue where the last send stopped.
+      const filterNeedsWork = (assetIds) => {
+        const listed = repo.reviewListPresent(assetIds);
+        return {
+          needy: new Set(assetIds.filter((assetId) => !listed.has(assetId))),
+          successful: listed,
+          failureLimited: new Set(),
+        };
+      };
+      const resolved = await resolveSliceAssetIds({ immich, rawFilters: body.filters, filterNeedsWork });
+      if (!resolved || resolved.scannedImages === 0) {
         sendError(response, 400, 'empty_slice', 'No photos matched this slice.');
         return true;
       }
@@ -447,12 +457,8 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
         repo.upsertAsset(asset);
       }
       const added = repo.reviewListAdd(resolved.assetIds, 'send');
-      sendJson(response, 200, {
-        total: resolved.assetIds.length,
-        added,
-        alreadyListed: resolved.assetIds.length - added,
-        truncated: resolved.truncated,
-      });
+      const total = resolved.assetIds.length + resolved.coveredAssetIds.length;
+      sendJson(response, 200, { total, added, alreadyListed: total - added, truncated: resolved.truncated });
       return true;
     }
 

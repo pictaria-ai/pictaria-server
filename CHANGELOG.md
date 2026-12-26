@@ -472,6 +472,12 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Sending a slice of more than 1,000 photos to Curate again now continues with
+  the photos that are not on the review list yet (PIC-492). Each send still adds
+  up to 1,000. Before, every send picked the same first 1,000, so the rest could
+  not be reached although the message said "send again for the rest". That
+  message no longer appears once every photo of the slice is on the list.
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was

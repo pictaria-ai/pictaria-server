@@ -1770,8 +1770,10 @@ and expect the queue to breathe a little while enrichment is running.
   `plan` array of `{ id, sendToCurate, reopenDecided }` entries (optional
   `provider`); an empty or missing plan is a 400 `empty_plan`.
 - `POST /api/review/send` — add a slice to the Curate review list directly
-  (no enrichment; works with enrichment off). Returns
-  `{ total, added, alreadyListed, truncated }`.
+  (no enrichment; works with enrichment off). Adds up to 1,000 photos that
+  are not on the list yet; `truncated` means that sending the slice again adds
+  more. Returns `{ total, added, alreadyListed, truncated }`, where `total` is
+  `added` plus `alreadyListed`.
 - `POST /api/review/coverage` — `{ assetIds }` → per-photo
   `{ enriched, curated }` flags (local reads; powers the Insights grid
   marks).

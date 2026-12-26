@@ -201,6 +201,8 @@ The coverage summary samples up to 5,000. Pictaria keeps the same page size
 throughout each read, including across member cities. It marks a selection
 as truncated only when it finds another eligible photo beyond the cap.
 Videos and photos excluded by the run's filters do not count toward it.
+Sending a larger slice to Curate again continues with the photos that are not
+on the review list yet, until none is left.
 
 Selecting a year opens its month histogram, people, places, cameras, and
 busiest day. Selecting a month scopes the year panel and its photo actions to
