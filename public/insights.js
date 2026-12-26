@@ -41,10 +41,10 @@ function fmtRange(start, end) {
 }
 const el = (id) => document.getElementById(id);
 
-async function api(path, options = {}) {
+async function api(path, options = {}, { acceptConflict = false } = {}) {
   const response = await fetch(path, options);
   if (response.status === 401) throw Object.assign(new Error('unauthorized'), { unauthorized: true });
-  if (!response.ok && response.status !== 409) {
+  if (!response.ok && !(acceptConflict && response.status === 409)) {
     let message = `Request failed: ${response.status}`;
     try {
       // The Server's error shape is { error: { code, message } }. An answer
@@ -344,6 +344,7 @@ async function loadGridPage() {
     el('gridMore').hidden = browser.nextPage === null;
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }
+    if (state.browser !== browser) return; // a slice no longer on screen
     toast(`Could not load photos: ${error.message}`);
   } finally {
     browser.loading = false;
@@ -1358,14 +1359,15 @@ async function openPersonCard(personId, { push = false } = {}) {
     renderPersonCard(detail);
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }
-    if (state.personCard === card && card.seq === seq) closePersonCard();
+    const current = state.personCard === card && card.seq === seq;
+    if (current) closePersonCard();
     // A server that predates the person endpoint (static files go live
     // before a restart) or a transient failure: fall back to the person's
     // photos rather than a dead end.
     const name = personNameFromSnapshot(personId);
     if (name) {
       openSlice(personSliceFor({ id: personId, name }));
-    } else {
+    } else if (current) {
       toast(`Could not load person: ${error.message}`);
     }
   }
@@ -2849,7 +2851,8 @@ async function refresh() {
   state.refreshPending = true;
   renderRefreshStatus({ running: true, phase: 'starting', progress: {} });
   try {
-    await api('/api/insights/refresh', { method: 'POST' });
+    // 409: a refresh is already running, so just follow that one.
+    await api('/api/insights/refresh', { method: 'POST' }, { acceptConflict: true });
     toast('Refresh started');
     await poll();
   } catch (error) {

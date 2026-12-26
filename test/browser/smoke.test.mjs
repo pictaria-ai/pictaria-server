@@ -1012,6 +1012,7 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
           noMessage: await shown(failure('{"error":{"code":"x"}}', 503)),
           notText: await shown(failure('{"error":{"message":{"nested":true}}}', 500)),
           markup: await shown(failure(JSON.stringify({ error: { message: '<b>bold</b><img src=x>' } }), 502)),
+          conflict: await shown(failure('{"error":{"code":"immich_error","message":"Search conflict."}}', 409)),
         };
       } finally {
         window.fetch = realFetch;
@@ -1024,7 +1025,87 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       noMessage: toast('Request failed: 503'),
       notText: toast('Request failed: 500'),
       markup: toast('<b>bold</b><img src=x>'),
+      conflict: toast('Search conflict.'),
     });
+  });
+
+  await t.test('Insights says nothing when a slice or person closed in the meantime fails to load', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const node = document.getElementById('toast');
+      const pending = [];
+      const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      const fail = (resolve) => resolve(json({ error: { message: 'Too late.' } }, 502));
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname === '/api/insights/photos' || url.pathname.startsWith('/api/insights/person/')) {
+          return new Promise((resolve) => pending.push(resolve));
+        }
+        return realFetch(input, init);
+      };
+      try {
+        openSlice({ title: 'First', filters: { country: 'A' } });
+        closeModal();
+        openSlice({ title: 'Second', filters: { country: 'B' } });
+        pending[1](json({ items: [], nextPage: null }));
+        await settle();
+        toast('Second slice was sent');
+        fail(pending[0]);
+        await settle();
+        const closedSlice = node.textContent;
+        closeModal();
+
+        void openPersonCard('not-in-the-snapshot');
+        closePersonCard();
+        toast('Person card is closed');
+        fail(pending[2]);
+        await settle();
+        const closedPerson = node.textContent;
+
+        // The one on screen still reports its failure.
+        openSlice({ title: 'Third', filters: { country: 'C' } });
+        fail(pending[3]);
+        await settle();
+        return { closedSlice, closedPerson, openSlice: node.textContent };
+      } finally {
+        closeModal();
+        window.fetch = realFetch;
+      }
+    })()`);
+    assert.deepEqual(result, {
+      closedSlice: 'Second slice was sent',
+      closedPerson: 'Person card is closed',
+      openSlice: 'Could not load photos: Too late.',
+    });
+  });
+
+  await t.test('Insights follows a refresh that was already running', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const text = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname !== '/api/insights/refresh') return realFetch(input, init);
+        return Promise.resolve(new Response('{"error":{"code":"insights_refresh_conflict","message":"Already running."}}', { status: 409 }));
+      };
+      try {
+        await refresh();
+        return document.getElementById('toast').textContent;
+      } finally {
+        window.fetch = realFetch;
+      }
+    })()`);
+    assert.equal(text, 'Refresh started');
   });
 
   await t.test('Insights keeps a first-poll refresh failure visible', async () => {
