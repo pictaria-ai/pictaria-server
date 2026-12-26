@@ -264,7 +264,7 @@ still uses it. No removal date has been announced.
 For a move to 4.x, choose [Immich 4.0.1](https://github.com/immich-app/immich/releases/tag/v4.0.1)
 or a later patch. Pictaria Server talks to Immich through its API. Changing
 Postgres needs no change in Pictaria. **Postgres 19 is optional.** Check
-the [extension versions Immich 4.0.1 accepts](https://github.com/immich-app/immich/blob/v4.0.1/server/src/constants.ts#L22-L23)
+the [extension versions Immich 4.0.1 accepts](https://github.com/immich-app/immich/blob/v4.0.1/server/src/constants.ts#L25-L26)
 for VectorChord or pgvector. With an incompatible extension or only
 `pgvecto.rs`, Immich can restart repeatedly and Pictaria reports
 **Immich unreachable**.
