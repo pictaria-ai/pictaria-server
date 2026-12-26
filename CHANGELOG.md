@@ -30,6 +30,12 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Sending a slice of more than 1,000 photos to Curate again now continues with
+  the photos that are not on the review list yet (PIC-492). Each send still adds
+  up to 1,000. Before, every send picked the same first 1,000, so the rest could
+  not be reached although the message said "send again for the rest". That
+  message no longer appears once every photo of the slice is on the list.
+
 - A day grid in Insights no longer waits for a busy neighbouring day (PIC-489).
   Since 1.2.6 a grid also reads the photos close to its day and drops those
   that belong to the day before or after. Next to a day with 2,000 photos, that

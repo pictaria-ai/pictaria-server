@@ -1323,6 +1323,46 @@ export class Repository {
     return members;
   }
 
+  // A slice search shows that a photo exists, where it is and when it was
+  // taken. Which of these photos are stored differently, and how?
+  changedAssets(assets) {
+    const find = this.db.prepare('SELECT original_path, file_created_at, missing_since FROM assets WHERE asset_id = ?');
+    return assets.map((asset) => ({ ...asset, stored: find.get(asset.id) })).filter(({ originalPath, fileCreatedAt, stored }) => (
+      !stored || stored.missing_since !== null
+      || (originalPath ?? stored.original_path) !== stored.original_path
+      || (fileCreatedAt ?? stored.file_created_at) !== stored.file_created_at
+    ));
+  }
+
+  // Take that over (the capture time decides a photo's Stack) without touching
+  // the metadata such a search leaves out. Reading a long slice takes a while:
+  // a photo stored differently since then has a newer answer, which stays.
+  refreshAssets(assets) {
+    if (assets.length === 0) return;
+    const now = utcNow();
+    const refresh = this.db.prepare(
+      `
+      INSERT INTO assets (asset_id, original_path, file_created_at, first_seen_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(asset_id) DO UPDATE SET
+        original_path=COALESCE(excluded.original_path, assets.original_path),
+        file_created_at=COALESCE(excluded.file_created_at, assets.file_created_at),
+        missing_since=NULL,
+        last_seen_at=excluded.last_seen_at
+      WHERE assets.original_path IS ? AND assets.file_created_at IS ? AND assets.missing_since IS ?
+      `,
+    );
+    this.transaction(() => {
+      for (const { id, originalPath, fileCreatedAt, stored } of assets) {
+        refresh.run(
+          id, originalPath, fileCreatedAt, now, now,
+          stored?.original_path ?? null, stored?.file_created_at ?? null, stored?.missing_since ?? null,
+        );
+      }
+    });
+    this.#reviewStateChanged();
+  }
+
   // BM25-ranked caption search. The query is free text; it's tokenized and
   // turned into prefix terms ("beach"* "sunse"*) so FTS5 syntax characters
   // can't break the MATCH expression. AND semantics across tokens.

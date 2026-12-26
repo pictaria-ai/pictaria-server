@@ -164,6 +164,8 @@ function makeHarness({
         state.reviewListed.push({ assetIds: [...assetIds], source });
         return assetIds.length;
       },
+      changedAssets: () => [],
+      refreshAssets: () => {},
       reviewListMembership: (assetIds) => new Set(
         assetIds.filter((assetId) => currentMembers === null || currentMembers.includes(assetId)),
       ),
@@ -304,7 +306,7 @@ test('a slice matching no photos stays queued with the empty_slice error', async
 for (const count of [1000, 1001, 1500]) {
   test(`Send to Curate resolves the first 1,000 of ${count} photos without a date filter`, async () => {
     const all = Array.from({ length: count }, (_, i) => `photo-${i}`);
-    const { handler, state } = makeHarness({ all, pageSizeLimit: 1000 });
+    const { handler, state } = makeHarness({ all, currentMembers: [], pageSizeLimit: 1000 });
     const response = fakeResponse();
     await handler(
       jsonRequest('POST', { filters: { personIds: ['p1'] } }),

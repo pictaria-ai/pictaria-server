@@ -1119,11 +1119,16 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
         send('Videos', 'modalCurateBtn');
         send('Videos', 'modalEnrichBtn');
         send('All photos', 'modalCurateBtn');
-        return {
+        const texts = {
           onScreen: await answer(2, json({ added: 1, alreadyListed: 0, truncated: false })),
           lateCurate: await answer(0, refusal()),
           lateEnrich: await answer(1, refusal()),
         };
+        send('All photos', 'modalCurateBtn');
+        texts.capped = await answer(3, json({ added: 1000, alreadyListed: 1000, truncated: true, incomplete: false }));
+        send('All photos', 'modalCurateBtn');
+        texts.incomplete = await answer(4, json({ added: 2, alreadyListed: 0, truncated: false, incomplete: true }));
+        return texts;
       } finally {
         closeModal();
         window.fetch = realFetch;
@@ -1133,6 +1138,8 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       onScreen: '1 photo added to Curate',
       lateCurate: 'Videos: No photos matched this slice.',
       lateEnrich: 'Videos: No photos matched this slice.',
+      capped: '1,000 photos added to Curate (1,000 already there; capped at 1,000 — send again for the rest)',
+      incomplete: '2 photos added to Curate (the slice could not be read to its end, so some photos may be missing)',
     });
   });
 
