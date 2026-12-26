@@ -366,7 +366,8 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
     });
     if (lastHold) {
       console.warn(`[Pictaria] Smart Album “${sanitizeDiagnostic(job.albumName)}” unchanged. ${lastHold.message}`);
-      return store.updateJob(jobId, () => ({
+      // Await it here so that a failed save is recorded and rescheduled below.
+      return await store.updateJob(jobId, () => ({
         lastRunAt: startedAt.toISOString(), nextRunAt, lastHold, lastError: null,
       }));
     }

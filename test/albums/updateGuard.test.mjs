@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -230,6 +231,24 @@ test('a confirmation does not apply a different update even if search has recove
   assert.equal((await run()).lastResult.removedCount, 20);
 });
 
+test('a hold that cannot be saved records the error and waits for the normal next run', async t => {
+  const { immich, store, openStore, writes, run } = await fixture(t);
+  immich.matches = ids(40);
+  const save = store.updateJob.bind(store);
+  let saves = 0;
+  // For example a rules file with no room left for the notice.
+  t.mock.method(store, 'updateJob', (...args) => {
+    saves += 1;
+    return saves === 1 ? Promise.reject(new Error('Smart Album state exceeds the limit.')) : save(...args);
+  });
+
+  await assert.rejects(run(), /exceeds the limit/);
+  const job = await openStore().getJob('rule');
+  assert.equal(job.lastError, 'Smart Album state exceeds the limit.');
+  assert.ok(new Date(job.nextRunAt) > new Date(Date.now() + 6 * 86_400_000));
+  assert.deepEqual(writes, []);
+});
+
 test('the run route protects a bodyless POST and accepts the current confirmation once', async t => {
   const { immich, store, writes, members } = await fixture(t);
   const route = createAlbumsRoutes({ immich, store, config: { albums: config }, requireImmich: () => true });
@@ -254,4 +273,35 @@ test('the run route protects a bodyless POST and accepts the current confirmatio
   assert.equal((await post(confirmation)).body.job.lastHold, null);
   assert.equal(members.size, 40);
   assert.equal((await post(confirmation)).body.error.code, 'stale_album_update');
+});
+
+test('the run route treats an empty chunked POST as a normal run and refuses other content', async t => {
+  const { immich, store, writes } = await fixture(t);
+  const route = createAlbumsRoutes({ immich, store, config: { albums: config }, requireImmich: () => true });
+  const server = http.createServer((request, response) => {
+    route(request, response, new URL(request.url, 'http://localhost')).catch(error => {
+      response.writeHead(error.status ?? 500).end(JSON.stringify({ code: error.code }));
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const post = (body = '') => new Promise((resolve, reject) => {
+    const request = http.request({
+      host: '127.0.0.1', port: server.address().port, method: 'POST', agent: false,
+      path: '/api/albums/jobs/rule/run', headers: { 'transfer-encoding': 'chunked' },
+    }, async response => {
+      let text = '';
+      for await (const chunk of response) text += chunk;
+      resolve({ status: response.statusCode, body: JSON.parse(text) });
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+
+  immich.matches = ids(40);
+  const held = await post();
+  assert.equal(held.status, 200);
+  assert.ok(held.body.job.lastHold.confirmation);
+  assert.deepEqual(await post('updateAnyway=yes'), { status: 415, body: { code: 'unsupported_media_type' } });
+  assert.deepEqual(writes, []);
 });
