@@ -24,7 +24,10 @@ export class HttpBodyError extends Error {
 
 // Event-based reading (not for-await) so an early size-limit abort does not
 // destroy the socket before the error response can be written.
-export async function readJsonBody(request, { maxBytes = MAX_JSON_BODY_BYTES, timeoutMs = DEFAULT_JSON_BODY_TIMEOUT_MS } = {}) {
+//
+// allowEmpty is for routes whose body is optional: a request without a JSON
+// content type is then refused only once it actually sends a byte.
+export async function readJsonBody(request, { maxBytes = MAX_JSON_BODY_BYTES, timeoutMs = DEFAULT_JSON_BODY_TIMEOUT_MS, allowEmpty = false } = {}) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new TypeError('timeoutMs must be a finite positive number.');
   }
@@ -32,12 +35,16 @@ export async function readJsonBody(request, { maxBytes = MAX_JSON_BODY_BYTES, ti
     .split(';', 1)[0]
     .trim()
     .toLowerCase();
+  let mediaTypeError = null;
   if (mediaType !== 'application/json' && !(mediaType.startsWith('application/') && mediaType.endsWith('+json'))) {
-    throw new HttpBodyError(
+    mediaTypeError = new HttpBodyError(
       'Request body must use an application/json content type.',
       415,
       'unsupported_media_type',
     );
+    if (!allowEmpty) {
+      throw mediaTypeError;
+    }
   }
   return new Promise((resolvePromise, reject) => {
     const chunks = [];
@@ -72,6 +79,11 @@ export async function readJsonBody(request, { maxBytes = MAX_JSON_BODY_BYTES, ti
     function onData(chunk) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       byteLength += buffer.byteLength;
+      if (mediaTypeError && byteLength > 0) {
+        request.pause();
+        finish(mediaTypeError);
+        return;
+      }
       if (byteLength > maxBytes) {
         request.pause();
         finish(new HttpBodyError('Request body is too large.', 413, 'payload_too_large'));

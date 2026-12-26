@@ -450,7 +450,7 @@ export class ReviewService {
   // a short settle and repair once; if it is still inconsistent, throw so the
   // durable queue retries the whole (idempotent) job. A never-show decision
   // must not complete while the remote photo is still eligible.
-  async verifyAndRepairTags(job, { localTagsByAsset = this.repo.loadAssetTagsFor(job.assetIds, { prefix: 'ai/' }), verifyAiRemovals = false } = {}) {
+  async verifyAndRepairTags(job, { localTagsByAsset = this.repo.loadAiTagsForSync(job.assetIds), verifyAiRemovals = false } = {}) {
     const expectedByAsset = new Map(
       job.assetIds.map((assetId) => [assetId, [...(localTagsByAsset[assetId] ?? []), ...job.add]]),
     );
@@ -473,9 +473,12 @@ export class ReviewService {
         if (missing.length > 0) {
           missingByAsset.set(assetId, missing);
         }
+        const localAiTags = localTagsByAsset[assetId];
         const retained = [...new Set([
           ...job.remove.filter((tag) => remoteTags.has(tag)),
-          ...(verifyAiRemovals ? [...remoteTags].filter(tag => tag.startsWith('ai/') && !(localTagsByAsset[assetId] ?? []).includes(tag)) : []),
+          ...(verifyAiRemovals && localAiTags
+            ? [...remoteTags].filter(tag => tag.startsWith('ai/') && !localAiTags.includes(tag))
+            : []),
         ])];
         if (retained.length > 0) {
           retainedByAsset.set(assetId, retained);
@@ -533,9 +536,9 @@ export class ReviewService {
     }
   }
 
-  // Reconcile ai/* tags in Immich with the local source of truth for the
-  // decided assets: parallel reads, then one grouped write per tag.
-  async syncAiTagsForAssets(assetIds, knownTagIds, { localTagsByAsset = this.repo.loadAssetTagsFor(assetIds, { prefix: 'ai/' }), remoteAssets = null } = {}) {
+  // Only assets with a successful local enrichment have a snapshot entry.
+  // An empty entry still authorizes removal of stale ai/* tags.
+  async syncAiTagsForAssets(assetIds, knownTagIds, { localTagsByAsset = this.repo.loadAiTagsForSync(assetIds), remoteAssets = null } = {}) {
     const allLocalTags = [...new Set(assetIds.flatMap((assetId) => localTagsByAsset[assetId] ?? []))].sort();
     const tagIds = { ...knownTagIds };
     if (allLocalTags.length > 0) {
@@ -550,9 +553,10 @@ export class ReviewService {
     const removalsByTagId = new Map();
     const additionTagIdsByAsset = new Map();
     assetIds.forEach((assetId, index) => {
+      if (!Object.hasOwn(localTagsByAsset, assetId)) return;
       const remoteTagIds = remoteMaps[index];
       const remoteAiTags = new Set(Object.keys(remoteTagIds).filter((tag) => tag.startsWith('ai/')));
-      const localAiTags = new Set(localTagsByAsset[assetId] ?? []);
+      const localAiTags = new Set(localTagsByAsset[assetId]);
       for (const tag of remoteAiTags) {
         if (!localAiTags.has(tag)) {
           const immichTagId = remoteTagIds[tag] ?? tagIds[tag];

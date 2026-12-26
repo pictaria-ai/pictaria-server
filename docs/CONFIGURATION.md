@@ -42,7 +42,7 @@ deliberately testing another published tag.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `PICTARIA_IMAGE_TAG` | `1.2.6` | Published container image tag selected by `docker-compose.yml`. Image tags omit the `v` used by Git release refs (`1.2.6` versus `v1.2.6`). |
+| `PICTARIA_IMAGE_TAG` | `1.2.7` | Published container image tag selected by `docker-compose.yml`. Image tags omit the `v` used by Git release refs (`1.2.7` versus `v1.2.7`). |
 
 ## Required
 
@@ -215,7 +215,7 @@ See [docs/BACKUP.md](BACKUP.md) for the full guide.
 | `OPENAI_INTERESTING_MAX_OUTPUT_TOKENS` | `420` | Answer budget for "interesting". **UI** |
 | `OPENAI_ASK_MODEL` | `gpt-5.4-nano` | OpenAI's default model for "tell me …", used when `VOICE_ASK_MODEL` is empty. |
 | `OPENAI_ASK_MAX_OUTPUT_TOKENS` | `600` | Raise if spoken answers come through clipped. **UI** |
-| `STT_PROVIDER` | *(empty)* | Reserved; speech-to-text runs on-device in Pictaria Frame. |
+| `STT_PROVIDER` | *(empty)* | Reserved. Pictaria Frame uses the speech-recognition service configured on its Android device, which may process audio on the device or on the service provider's servers. Pictaria Server does not receive the recording. |
 
 **Choosing a voice provider.** These two commands talk back, so they are
 latency-bound in a way enrichment is not — Pictaria Frame stands silent until

@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import {
   assertPrivateDatabasePath,
   preparePrivateDatabasePath,
+  restrictPrivateDatabaseModes,
 } from '../src/privateDatabase.mjs';
 
 function withDir(work) {
@@ -85,4 +86,34 @@ test('an operator-configured symlinked database parent is accepted and pinned', 
     assert.deepEqual(assertPrivateDatabasePath(path), { exists: true, path });
     assert.equal(statSync(join(real, 'state.sqlite')).mode & 0o777, 0o600);
   });
+});
+
+test('restored main, WAL and SHM files are private before and after WAL activation', () => {
+  withDir((dir) => {
+    const path = join(dir, 'state.sqlite');
+    const entries = [path, `${path}-wal`, `${path}-shm`];
+    for (const entry of entries) writeFileSync(entry, 'fixture');
+    for (const check of [preparePrivateDatabasePath, restrictPrivateDatabaseModes]) {
+      for (const entry of entries) chmodSync(entry, 0o644);
+      check(path);
+      for (const entry of entries) assert.equal(statSync(entry).mode & 0o777, 0o600);
+    }
+  });
+});
+
+test('a substituted main or sidecar is rejected before a live permission check changes modes', () => {
+  for (const suffix of ['', '-wal', '-shm']) {
+    for (const link of [linkSync, symlinkSync]) {
+      withDir((dir) => {
+        const path = join(dir, 'state.sqlite');
+        const outside = join(dir, 'outside');
+        writeFileSync(outside, 'unchanged');
+        chmodSync(outside, 0o640);
+        if (suffix) writeFileSync(path, 'main');
+        link(outside, path + suffix);
+        assert.throws(() => restrictPrivateDatabaseModes(path), /Unsafe SQLite path/);
+        assert.equal(statSync(outside).mode & 0o777, 0o640);
+      });
+    }
+  }
 });

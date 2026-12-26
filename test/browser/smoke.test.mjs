@@ -976,6 +976,196 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     assert.deepEqual(result, { before: 'visible', afterRepeat: 'visible', after: 'hidden', index: 0, nextPage: null, tiles: 1 });
   });
 
+  await t.test('Insights toasts show the server\'s own message as visible plain text', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const node = document.getElementById('toast');
+      let photosAnswer = null;
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (photosAnswer && url.pathname === '/api/insights/photos') return Promise.resolve(photosAnswer());
+        return realFetch(input, init);
+      };
+      // Opens a slice and reads the toast once its fade-in has finished.
+      const shown = async (answer) => {
+        photosAnswer = answer;
+        node.textContent = '';
+        openSlice({ title: 'Refused', filters: {} });
+        for (let i = 0; i < 100 && !(node.textContent && getComputedStyle(node).opacity === '1'); i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        const seen = { text: node.textContent, opacity: getComputedStyle(node).opacity, elements: node.childElementCount };
+        closeModal();
+        return seen;
+      };
+      const failure = (body, status, type = 'application/json') => () => new Response(body, { status, headers: { 'Content-Type': type } });
+      try {
+        return {
+          // The real server refuses a slice without filters.
+          refused: await shown(null),
+          gatewayPage: await shown(failure('<html><body>Bad Gateway</body></html>', 502, 'text/html')),
+          noMessage: await shown(failure('{"error":{"code":"x"}}', 503)),
+          notText: await shown(failure('{"error":{"message":{"nested":true}}}', 500)),
+          markup: await shown(failure(JSON.stringify({ error: { message: '<b>bold</b><img src=x>' } }), 502)),
+          conflict: await shown(failure('{"error":{"code":"immich_error","message":"Search conflict."}}', 409)),
+        };
+      } finally {
+        window.fetch = realFetch;
+      }
+    })()`);
+    const toast = (text) => ({ text: `Could not load photos: ${text}`, opacity: '1', elements: 0 });
+    assert.deepEqual(result, {
+      refused: toast('At least one valid slice filter is required.'),
+      gatewayPage: toast('Request failed: 502'),
+      noMessage: toast('Request failed: 503'),
+      notText: toast('Request failed: 500'),
+      markup: toast('<b>bold</b><img src=x>'),
+      conflict: toast('Search conflict.'),
+    });
+  });
+
+  await t.test('Insights says nothing when a slice or person closed in the meantime fails to load', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const node = document.getElementById('toast');
+      const pending = [];
+      const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      const fail = (resolve) => resolve(json({ error: { message: 'Too late.' } }, 502));
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname === '/api/insights/photos' || url.pathname.startsWith('/api/insights/person/')) {
+          return new Promise((resolve) => pending.push(resolve));
+        }
+        return realFetch(input, init);
+      };
+      try {
+        openSlice({ title: 'First', filters: { country: 'A' } });
+        closeModal();
+        openSlice({ title: 'Second', filters: { country: 'B' } });
+        pending[1](json({ items: [], nextPage: null }));
+        await settle();
+        toast('Second slice was sent');
+        fail(pending[0]);
+        await settle();
+        const closedSlice = node.textContent;
+        closeModal();
+
+        void openPersonCard('not-in-the-snapshot');
+        closePersonCard();
+        toast('Person card is closed');
+        fail(pending[2]);
+        await settle();
+        const closedPerson = node.textContent;
+
+        // The one on screen still reports its failure.
+        openSlice({ title: 'Third', filters: { country: 'C' } });
+        fail(pending[3]);
+        await settle();
+        return { closedSlice, closedPerson, openSlice: node.textContent };
+      } finally {
+        closeModal();
+        window.fetch = realFetch;
+      }
+    })()`);
+    assert.deepEqual(result, {
+      closedSlice: 'Second slice was sent',
+      closedPerson: 'Person card is closed',
+      openSlice: 'Could not load photos: Too late.',
+    });
+  });
+
+  await t.test('Insights names the slice when its Curate or Enrich answer arrives late', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const node = document.getElementById('toast');
+      const pending = [];
+      const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      const refusal = () => json({ error: { message: 'No photos matched this slice.' } }, 400);
+      const answer = async (index, response) => {
+        pending[index](response);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return node.textContent;
+      };
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname === '/api/review/send' || url.pathname === '/api/enrich/queue') {
+          return new Promise((resolve) => pending.push(resolve));
+        }
+        if (url.pathname === '/api/insights/photos') return Promise.resolve(json({ items: [], nextPage: null }));
+        return realFetch(input, init);
+      };
+      const send = (title, button) => {
+        openSlice({ title, filters: { country: title } });
+        el(button).disabled = false; // Enrich is off in this library
+        el(button).click();
+      };
+      try {
+        send('Videos', 'modalCurateBtn');
+        send('Videos', 'modalEnrichBtn');
+        send('All photos', 'modalCurateBtn');
+        const texts = {
+          onScreen: await answer(2, json({ added: 1, alreadyListed: 0, truncated: false })),
+          lateCurate: await answer(0, refusal()),
+          lateEnrich: await answer(1, refusal()),
+        };
+        send('All photos', 'modalCurateBtn');
+        texts.capped = await answer(3, json({ added: 1000, alreadyListed: 1000, truncated: true, incomplete: false }));
+        send('All photos', 'modalCurateBtn');
+        texts.incomplete = await answer(4, json({ added: 2, alreadyListed: 0, truncated: false, incomplete: true }));
+        return texts;
+      } finally {
+        closeModal();
+        window.fetch = realFetch;
+      }
+    })()`);
+    assert.deepEqual(result, {
+      onScreen: '1 photo added to Curate',
+      lateCurate: 'Videos: No photos matched this slice.',
+      lateEnrich: 'Videos: No photos matched this slice.',
+      capped: '1,000 photos added to Curate (1,000 already there; capped at 1,000 — send again for the rest)',
+      incomplete: '2 photos added to Curate (the slice could not be read to its end, so some photos may be missing)',
+    });
+  });
+
+  await t.test('Insights follows a refresh that was already running', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor(
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
+    );
+    const text = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        if (url.pathname !== '/api/insights/refresh') return realFetch(input, init);
+        return Promise.resolve(new Response('{"error":{"code":"insights_refresh_conflict","message":"Already running."}}', { status: 409 }));
+      };
+      try {
+        await refresh();
+        return document.getElementById('toast').textContent;
+      } finally {
+        window.fetch = realFetch;
+      }
+    })()`);
+    assert.equal(text, 'Refresh started');
+  });
+
   await t.test('Insights keeps a first-poll refresh failure visible', async () => {
     await page.navigate(`${server.base}/insights.html`);
     await page.waitFor(
@@ -1691,6 +1881,62 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       { label: 'validation toast' },
     );
     assert.match(toast, /Multiple countries cannot be combined with a city or state/);
+  });
+
+  await t.test('Smart Albums: held updates survive refresh and only a nonempty result can be approved', async () => {
+    await page.evaluate(`
+      const job = {
+        id: 'trail', albumName: 'On the trail', query: 'mountains', filters: {}, enabled: true, intervalDays: 7,
+        lastSuccessAt: '2026-01-01T00:00:00Z', lastResult: { rankedCount: 120, addedCount: 9 },
+        lastHold: { message: 'This update would remove 80 of 120 photos and leave 40.', confirmation: 'proposal' },
+      };
+      const empty = { ...job, id: 'winter', albumName: 'Winter light', lastHold: { message: 'No photos matched.' } };
+      const realFetch = window.fetch.bind(window);
+      window.albumRuns = [];
+      window.fetch = async (path, init) => {
+        if (path === '/api/albums/jobs') return Response.json({ jobs: [job, empty] });
+        if (path === '/api/albums/jobs/trail/run') {
+          window.albumRuns.push(init.body ? JSON.parse(init.body) : null);
+          if (window.albumRuns.length === 2) {
+            job.lastHold.confirmation = 'current';
+            return Response.json({ error: { message: 'Proposal expired' } }, { status: 409 });
+          }
+          if (window.albumRuns.length === 4) {
+            job.lastHold = null;
+            job.lastError = 'Removal interrupted';
+            return Response.json({ error: { message: job.lastError } }, { status: 502 });
+          }
+          if (init.body) {
+            job.lastHold = null;
+            job.lastResult = { rankedCount: 40, removedCount: 80 };
+          }
+          return Response.json({ job });
+        }
+        return realFetch(path, init);
+      };
+      document.querySelector('#refreshButton').click();
+    `);
+    await page.waitFor('document.querySelector("#jobsList").textContent.includes("Winter light")');
+    assert.equal(await page.evaluate('document.querySelectorAll(".job-hold button").length'), 1);
+    assert.match(await page.evaluate('document.querySelector(".job-row").textContent'), /Last success:.*Album unchanged\. .*80 of 120/);
+    assert.match(await page.evaluate('document.querySelector(".job-row:last-child").textContent'), /No photos matched/);
+    await page.evaluate('document.querySelector(".job-controls button").click()');
+    await page.waitFor('document.querySelector("#toast").textContent === "Album unchanged" && !document.querySelector("#refreshButton").disabled');
+    assert.equal(await page.evaluate('document.querySelector(".job-hold button").textContent'), 'Update anyway');
+    await page.evaluate('document.querySelector(".job-hold button").click()');
+    await page.waitFor('document.querySelector("#toast").textContent === "Proposal expired"');
+    await page.evaluate('document.querySelector(".job-hold button").click()');
+    await page.waitFor('document.querySelector(".job-row").textContent.includes("Removed: 80")');
+    assert.equal(await page.evaluate('document.querySelectorAll(".job-hold button").length'), 0);
+    assert.deepEqual(await page.evaluate('window.albumRuns'), [null, { updateAnyway: 'proposal' }, { updateAnyway: 'current' }]);
+    await page.evaluate(`
+      job.lastHold = { message: 'A later update was held.', confirmation: 'later' };
+      document.querySelector('#refreshButton').click();
+    `);
+    await page.waitFor('document.querySelector(".job-hold button") !== null');
+    await page.evaluate('document.querySelector(".job-controls button").click()');
+    await page.waitFor('document.querySelector("#toast").textContent === "Removal interrupted"');
+    assert.doesNotMatch(await page.evaluate('document.querySelector(".job-row").textContent'), /Album unchanged/);
   });
 
   await t.test('Settings: AI Providers groups reusable connections without changing persistence', async () => {

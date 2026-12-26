@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 
+import { sanitizeDiagnostic } from '../diagnostics.mjs';
 import { UpstreamPaginationError } from '../pagination.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
 import { albumReadConfig, albumRead, readMetadataAssets, MAX_ALBUM_READ_REQUESTS } from './metadataSearch.mjs';
@@ -268,7 +269,7 @@ export class SmartAlbumRunInProgressError extends Error {
   }
 }
 
-export async function runSmartAlbumJob({ immich, store, config, enrichRepo = null, jobId }) {
+export async function runSmartAlbumJob({ immich, store, config, enrichRepo = null, jobId, updateAnyway = null }) {
   const job = await store.getJob(jobId);
 
   if (!job) {
@@ -278,18 +279,58 @@ export async function runSmartAlbumJob({ immich, store, config, enrichRepo = nul
   if (activeJobRuns.has(job.id)) {
     throw new SmartAlbumRunInProgressError(job.id);
   }
+  if (updateAnyway !== null && (!updateAnyway || updateAnyway !== job.lastHold?.confirmation)) {
+    const error = new Error('This album update is no longer current. Refresh and run the album again.');
+    error.code = 'stale_album_update';
+    throw error;
+  }
   activeJobRuns.add(job.id);
   try {
-    return await executeSmartAlbumJob({ immich, store, config, enrichRepo, job });
+    return await executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway });
   } finally {
     activeJobRuns.delete(job.id);
   }
 }
 
-async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job }) {
+// Bind a one-run confirmation to the actual membership on both sides. A
+// second search can return different photos even if the counts are identical.
+function updateConfirmation(job, runAt, existingIds, desiredIds) {
+  return crypto.hash('sha256', JSON.stringify([
+    job.id, job.albumId, runAt, [...existingIds].sort(), [...desiredIds].sort(),
+  ]));
+}
+
+function albumUpdateHold({ job, heldAt, existingIds, desiredIds, removalCount, complete, updateAnyway }) {
+  const currentCount = existingIds.size;
+  const proposedCount = desiredIds.size;
+  // Compare final sizes. Replacing photos in a full Top N is normal.
+  if (!complete || !String(job.query || '').trim() || proposedCount * 2 >= currentCount) {
+    if (!updateAnyway) return null;
+    // The user confirmed a specific change. Even a recovery needs a fresh Run.
+    return {
+      heldAt, currentCount, proposedCount, removalCount, confirmation: null,
+      message: complete
+        ? `The result changed. The album has ${currentCount} photos and there are now ${proposedCount} matches. Choose Run to update the album.`
+        : 'The search is incomplete. Choose Run to check again.',
+    };
+  }
+  if (proposedCount && updateAnyway && updateAnyway === updateConfirmation(job, job.lastHold.heldAt, existingIds, desiredIds)) {
+    return null;
+  }
+  return {
+    heldAt, currentCount, proposedCount, removalCount,
+    confirmation: proposedCount ? updateConfirmation(job, heldAt, existingIds, desiredIds) : null,
+    message: proposedCount
+      ? `This update would remove ${removalCount} of ${currentCount} photos and leave ${proposedCount}. Immich search results may be incomplete.`
+      : 'No photos matched. This update would empty the album. Try Run again when Immich search is ready.',
+  };
+}
+
+async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway }) {
   config = albumReadConfig(config);
   const jobId = job.id;
   const startedAt = new Date();
+  let writesStarted = false;
 
   try {
     assertBoundedString(String(job.query || '').trim(), 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
@@ -310,26 +351,37 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job }) 
     const matchedIds = resolved.assetIds;
     const desiredIds = new Set(matchedIds);
     const newIds = matchedIds.filter((assetId) => !existingIds.has(assetId));
-    const addedCount = await addAssetsInBatches(immich, job.albumId, newIds);
-    let removedCount = 0;
-    if (resolved.reconciliationComplete) {
-      // Reconcile to the exact desired membership: anything in the album that
-      // no longer matches — fell below a ranked cap, metadata changed, or
-      // carries a blanket-exclusion tag — comes out. A trustworthy prefix from
-      // a capped All-results traversal can add matches, but cannot prove that
-      // an absent ID is no longer a match, so that case preserves every member.
-      const removeIds = [...existingIds].filter((assetId) => !desiredIds.has(assetId));
-      removedCount = await removeAssetsInBatches(immich, job.albumId, removeIds);
-    }
+    // An incomplete All-results traversal is additive only. It cannot
+    // establish that an absent photo no longer belongs in the album.
+    const removeIds = resolved.reconciliationComplete
+      ? [...existingIds].filter((assetId) => !desiredIds.has(assetId))
+      : [];
     const nextRunAt = job.smart && job.enabled && job.intervalDays
       ? computeNextRunAt(startedAt, job.intervalDays).toISOString()
       : null;
 
+    const lastHold = albumUpdateHold({
+      job, heldAt: startedAt.toISOString(), existingIds, desiredIds, removalCount: removeIds.length,
+      complete: resolved.reconciliationComplete, updateAnyway,
+    });
+    if (lastHold) {
+      console.warn(`[Pictaria] Smart Album “${sanitizeDiagnostic(job.albumName)}” unchanged. ${lastHold.message}`);
+      // Await it here so that a failed save is recorded and rescheduled below.
+      return await store.updateJob(jobId, () => ({
+        lastRunAt: startedAt.toISOString(), nextRunAt, lastHold, lastError: null,
+      }));
+    }
+
+    // Even a failed request can have changed membership in Immich.
+    writesStarted = newIds.length > 0 || removeIds.length > 0;
+    const addedCount = await addAssetsInBatches(immich, job.albumId, newIds);
+    const removedCount = await removeAssetsInBatches(immich, job.albumId, removeIds);
     return store.updateJob(jobId, () => ({
       lastRunAt: startedAt.toISOString(),
       lastSuccessAt: new Date().toISOString(),
       nextRunAt,
       lastError: null,
+      lastHold: null,
       lastResult: {
         rankedCount: matchedIds.length,
         addedCount,
@@ -351,6 +403,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job }) 
     await store.updateJob(jobId, () => ({
       lastRunAt: startedAt.toISOString(),
       nextRunAt,
+      ...(writesStarted ? { lastHold: null } : {}),
       lastError: error instanceof Error ? error.message : String(error),
     }));
 

@@ -52,7 +52,7 @@ Production installs should select an explicit reviewed release. The source
 tag and matching versioned GHCR image keep the deployment inputs aligned.
 
 ```sh
-PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
 mkdir pictaria-server && cd pictaria-server
 curl -fsSLO \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
@@ -89,7 +89,7 @@ at boot. Its inclusion of older patches and odd-numbered lines is not a
 security-update recommendation.
 
 ```sh
-PICTARIA_RELEASE=v1.2.6 # replace with the release you are installing
+PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
 git clone --branch "$PICTARIA_RELEASE" --depth 1 \
   https://github.com/pictaria-ai/pictaria-server.git
 cd pictaria-server
@@ -175,6 +175,8 @@ Pictaria Server is built as a LAN tool: it speaks plain HTTP and uses a single s
 If Docker publishes the port directly on a Tailscale or other VPN-owned host
 address, read the [VPN boot-order guidance](docs/RUNNING.md#docker-with-a-vpn-owned-host-address).
 The default `4080:4080` mapping does not have that address dependency.
+
+Every answer from Pictaria Server asks search engines not to index it (`X-Robots-Tag: noindex, nofollow`), and `/robots.txt` disallows everything without a login. This makes an address that did become public less likely to turn up in search results, but cannot guarantee it: a search engine may still list a bare address that other sites link to, and one it already lists may stay. It does not restrict access and is no reason to expose the server.
 
 When it is only ever reached through HTTPS, also set `SESSION_COOKIE_SECURE=true` so the browser session cookie is never sent over plain HTTP (leave it unset for normal LAN use — it breaks plain-`http://` login). For a public custom domain, set `BROWSER_ALLOWED_HOSTS` to its exact `host` or `host:port` (comma-separated for more than one). IP addresses, single-label LAN names, `.local`, `.home.arpa`, and Tailscale `.ts.net` names are accepted automatically. This allowlist keeps an arbitrary DNS-rebinding hostname from serving the login UI, becoming its own cookie/Origin trust anchor, or reaching the API in deliberate open mode.
 

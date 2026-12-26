@@ -271,15 +271,21 @@ export function validateSmartAlbumPersistentState(filePath) {
   }
 }
 
+// Leave an absent hold out of the file. Writing `null` for every job would push
+// a file that v1.2.6 accepted near the size limit over it at startup.
+function omitAbsentHold(key, value) {
+  return key === 'lastHold' && value === null ? undefined : value;
+}
+
 function serializeState(state) {
-  const pretty = `${JSON.stringify(state, null, 2)}\n`;
+  const pretty = `${JSON.stringify(state, omitAbsentHold, 2)}\n`;
   if (Buffer.byteLength(pretty, 'utf8') <= MAX_SMART_ALBUM_STATE_BYTES) {
     return pretty;
   }
   // Sparse legacy jobs expand during normalization. Keep accepted state
   // recoverable with compact canonical JSON when indentation alone would
   // cross the encoded-size boundary.
-  const compact = `${JSON.stringify(state)}\n`;
+  const compact = `${JSON.stringify(state, omitAbsentHold)}\n`;
   if (Buffer.byteLength(compact, 'utf8') <= MAX_SMART_ALBUM_STATE_BYTES) {
     return compact;
   }
@@ -311,6 +317,7 @@ function normalizeJob(job) {
     lastSuccessAt: job.lastSuccessAt || null,
     nextRunAt: job.nextRunAt || null,
     lastError: job.lastError || null,
+    lastHold: job.lastHold || null,
     lastResult: job.lastResult || null,
     scheduleQuarantined: Boolean(job.scheduleQuarantined),
     scheduleConfirmation: typeof job.scheduleConfirmation === 'string'

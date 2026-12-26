@@ -107,8 +107,7 @@ meaningful.
 
 ## What a run does
 
-Every run — scheduled or manual — re-syncs the album to exactly what
-the rule matches right now:
+Scheduled and manual runs normally sync the album to the current matches.
 
 - New matches are added (in batches of 50).
 - Anything in the album that no longer matches comes out: photos whose
@@ -123,7 +122,35 @@ the rule matches right now:
   changes no album membership. A trustworthy All-results traversal that reaches
   its reading limit is safely additive: matching photos found so far can be added,
   but no existing member is removed. A deliberate Top-N limit or Best-of cutoff
-  is still a complete rule-defined selection and reconciles normally.
+  is still a complete selection, subject to the size check below.
+
+### When an album stays unchanged
+
+For **ranked text search** and **Best of**, Pictaria compares the final
+selection after exclusions with the current album size, before adding or
+removing anything. If fewer than half as many photos would remain, Pictaria
+leaves the entire album alone. A 120-photo album can update to 60 or 100
+photos, but an update to 40 waits. This checks the final size even when new
+photos replace old ones. Filter-only rules skip this check.
+
+**Managed Albums** shows the reason under the rule. The server log records
+it too. The counts from the last successful run stay visible, and the next
+scheduled run still checks the size. Use **Run** to check again sooner.
+
+- If no photos match, wait for search to recover or check the rule. You
+  cannot approve an empty result.
+- If the smaller selection is intentional, for example after lowering
+  **Limit**, choose **Update anyway**. Pictaria checks the photos again
+  and applies only that change, once. If the album or selection changed,
+  review the new result first.
+
+**Before rebuilding Immich Smart Search**, pause ranked and Best of rules.
+Wait until the rebuild finishes before running or resuming them. With the
+recommended permissions, Pictaria cannot tell when Immich is rebuilding.
+A partly rebuilt search can fill a fixed-size album with different photos
+without changing its size, so this check cannot catch that case.
+
+### Search results and pagination
 
 **Repeated photos in a text search.** Immich 2.x, 3.0.x and 4.0 order
 text-search results by score alone (Immich 3.1.0 to 3.4.3 also order them by
@@ -172,7 +199,9 @@ remain in effect. Ranked text search and Best of retain their relevance
 ordering; their exclusion and membership reads still use the compatibility
 reader.
 
-**Scheduling.** A rule can refresh itself every 1–365 days (default 7).
+### Scheduling
+
+A rule can refresh itself every 1–365 days (default 7).
 The scheduler checks every minute for due rules; a failed run records
 its error on the card and stays on schedule, so a flaky night doesn't
 stop future refreshes. Rules can be paused and resumed, and each rule's
@@ -202,10 +231,10 @@ refresh. See the
 [Pictaria Frame guide](https://pictaria.ai/frame-guide#server)
 for the complete display behavior.
 
-Smart Albums provide a separate safeguard. On the next run, each managed
-album removes photos carrying its blanket-exclusion tags, and the rule never
-re-adds them while they remain excluded. This keeps the Immich album itself
-aligned with its rule, independently of Pictaria Frame's own enforcement.
+Smart Albums remove photos carrying blanket-exclusion tags on the next
+complete update and never re-add them while they remain excluded. When a
+size check holds an update, even those photos stay in the Immich album.
+Pictaria Frame still enforces `frame/never-show` independently.
 
 **Blanket Exclusion** in the rule builder replaces that default with
 your own list of excluded tags (say, a `private` tag). An exclusion tag
@@ -267,7 +296,11 @@ Authentication follows the server-wide rule — required whenever
 - `DELETE /api/albums/jobs/:id` — delete the rule record (the Immich
   album stays).
 - `POST /api/albums/jobs/:id/run` — run now (`409 job_running` if it
-  already is).
+  already is). A held run returns `200` with `job.lastHold` describing the
+  proposed change. When `job.lastHold.confirmation` contains a string,
+  send it as `{"updateAnyway":"…"}` to approve that change once. A changed
+  selection returns a new hold for review. An expired confirmation returns
+  `409 stale_album_update`.
 - `POST /api/albums/preview` — dry-run a search without creating
   anything.
 - `GET /api/albums/people?name=` / `GET /api/albums/tags` — pickers for

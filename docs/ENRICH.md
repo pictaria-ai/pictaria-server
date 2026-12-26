@@ -59,20 +59,31 @@ continues; it does not wait for the whole batch. **Send to Curate** controls
 review-list membership only. Curate retains authority over human decisions
 such as `frame/eligible`, `frame/favorite`, and `frame/never-show`.
 
-Pictaria manages the `ai/*` namespace: re-enrichment adds missing tags and
-removes stale ones, including manually added Immich tags inside that prefix.
+Pictaria manages `ai/*` tags on photos it has successfully enriched.
+Re-enrichment adds missing tags and removes stale ones, including manually
+added Immich tags inside that prefix.
 Tags outside `ai/*` are preserved. The AI-derived `frame/review` marker stays
 local and is not published by automatic tag sync. An album/search filtering
 on AI tags can now include photos before review; use Curate decision tags
 when approval is required.
 
-**Immich tag sync** in Enrich's Status card shows pending/failed photos, the
-latest error, and **Retry sync** when intervention is needed. A remote sync
+**Immich tag sync** in Enrich's Status card shows pending/failed photos,
+photos Immich does not show, the latest error, and **Retry sync** when there is
+something to try again. A remote sync
 failure does not fail enrichment or repeat an AI call. Enable **Tags** under
 **Immich Account Settings → Features** for the API-key account, and grant
 `tag.read`, `tag.create`, and `tag.asset`. Fix connection/permission problems
-and retry there. Deleted photos are skipped. Turning Enrich off pauses this
-queue while preserving pending work; it does not block Curate sync.
+and retry there. Turning Enrich off pauses this queue while preserving pending
+work; it does not block Curate sync.
+
+A photo is skipped when Immich no longer shows it to Pictaria: it was deleted,
+is locked, or belongs to an account the API key cannot read. Immich's answer
+does not say which. Pictaria believes it only while Immich answers normally. It
+asks Immich to list one photo, then asks for the missing one again. If Immich
+does not list a photo, for example because it is restarting, in maintenance or
+being upgraded, the item stays queued without using up an attempt. **Retry
+sync** also checks skipped photos again. Caption writeback follows the same
+rule; see [below](#writing-captions-to-immich-descriptions).
 
 Enrich and Curate create missing tag hierarchies through Immich's bulk tag
 upsert. If a successful response omits requested tag IDs, Pictaria refreshes
@@ -1066,6 +1077,11 @@ The rule is **never knowingly overwrite a human**:
   produced a better caption.
 - Anything else is someone's own words and is skipped permanently.
 
+A photo that Immich no longer shows to Pictaria is skipped as well, under the
+same rule as [AI tags](#the-pipeline): only while Immich answers normally, and
+otherwise its caption stays queued. **Write existing captions now** checks
+these photos again. It leaves photos with someone's own description alone.
+
 Pictaria reads the current description at its final safe decision point before
 every write. Immich's supported API does not offer an atomic conditional
 description update, so there is still an unavoidable, very narrow interval
@@ -1163,9 +1179,15 @@ alone no longer implies review. Databases that predate the review list
 grandfather every already-enriched photo in once, preserving old behavior.
 Photos sent without enrichment appear in Candidates marked "not enriched".
 
-Human decisions always win for display eligibility; buckets only organize the
-queue. Decisions are recorded locally first (source of truth), then pushed to
-Immich by the sync worker.
+Human decisions always win for display eligibility. Buckets only organize the
+queue. Pictaria records decisions locally, then syncs them to Immich.
+
+For each photo in a decision, Curate checks for a successful enrichment
+on this Server. If it finds one, it syncs the photo's `ai/*` tags to match
+the saved result. If the saved list is empty, Curate removes all `ai/*`
+tags from that photo in Immich. Without a successful local enrichment,
+Curate leaves existing `ai/*` tags alone, including tags from another tool
+or an earlier installation.
 
 After a single-photo or Stack decision, the confirmation at the bottom of
 Curate offers **Undo (Z)** for five seconds. The decision still applies and
@@ -1399,8 +1421,13 @@ and expect the queue to breathe a little while enrichment is running.
   `plan` array of `{ id, sendToCurate, reopenDecided }` entries (optional
   `provider`); an empty or missing plan is a 400 `empty_plan`.
 - `POST /api/review/send` — add a slice to the Curate review list directly
-  (no enrichment; works with enrichment off). Returns
-  `{ total, added, alreadyListed, truncated }`.
+  (no enrichment; works with enrichment off). Adds up to 1,000 photos that
+  are not on the list yet; `truncated` means that sending the slice again adds
+  more. `incomplete` means that the slice was too long to read to its end, so
+  photos may be left. Returns
+  `{ total, added, alreadyListed, truncated, incomplete }`, where `total` is
+  `added` plus `alreadyListed`. Photos already on the list keep their
+  decisions; a changed path or capture time is taken over.
 - `POST /api/review/coverage` — `{ assetIds }` → per-photo
   `{ enriched, curated }` flags (local reads; powers the Insights grid
   marks).

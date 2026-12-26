@@ -22,10 +22,18 @@ class Immich {
   error = null;
   onWrite = null;
   dropRemoval = false;
+  restarting = false;
+  searchDown = false;
+  async searchMetadata() {
+    if (this.searchDown) throw new ImmichApiError('Immich request failed with status 503', 503);
+    if (this.restarting) throw new ImmichApiError('Cannot POST /api/search/metadata', 404);
+    return { assets: { items: [{ id: 'another-photo' }] } };
+  }
   async getAsset(assetId) {
     this.calls.push(['get', assetId]);
     if (this.error) throw this.error;
-    if (!this.photos.has(assetId)) throw new ImmichApiError('gone', 404);
+    if (this.restarting) throw new ImmichApiError(`Cannot GET /api/assets/${assetId}`, 404);
+    if (!this.photos.has(assetId)) throw new ImmichApiError('Not found or no asset.read access', 400);
     return { id: assetId, type: 'IMAGE', tags: [...this.photos.get(assetId)].map(value => ({ id: value, value })) };
   }
   async getAssetThumbnail() { return { data: Buffer.from('photo'), contentType: 'image/jpeg' }; }
@@ -149,13 +157,155 @@ test('deleted photo is skipped; disabled Enrich pauses and a slice is bounded', 
   });
 });
 
+test('while Immich restarts, tags wait without losing an attempt and are synced afterwards', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+    seed(1); await nextMs(); seed(2); await nextMs();
+    immich.restarting = true;
+    // More rounds than the five attempts of a photo-specific failure.
+    for (let round = 1; round <= 7; round++) {
+      assert.equal(await sync.tick(), true);
+      const { pending, skipped, failed, retryAfter, lastError } = repo.aiTagSync.status();
+      assert.deepEqual({ pending, skipped, failed }, { pending: 2, skipped: 0, failed: 0 });
+      assert.ok(retryAfter > Date.now(), 'the lane pauses');
+      assert.match(lastError, /not answering normally right now.*stays queued/);
+      assert.deepEqual(repo.aiTagSync.next().map(item => item.attempts), [0, 0]);
+      repo.aiTagSync.defer(null, 0); await nextMs();
+    }
+    // The waiting photo goes behind the other one.
+    assert.deepEqual(immich.calls.filter(c => c[0] === 'get').slice(0, 3).map(c => c[1]), [id(1), id(2), id(1)]);
+    immich.restarting = false; await sync.tick();
+    assert.equal(repo.aiTagSync.status().written, 2); assert.equal(repo.aiTagSync.status().lastError, null);
+  });
+});
+
+test('a waiting photo does not hold up the photos read before it', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+    const readable = seed(1); await nextMs(); const waiting = seed(2); await nextMs(); const last = seed(3); await nextMs();
+    // Immich does not show one photo, and its search is out of order for good.
+    immich.photos.delete(waiting); immich.searchDown = true;
+    await sync.tick();
+    assert.ok(immich.photos.get(readable).has('ai/scene/mountains'));
+    let status = repo.aiTagSync.status();
+    assert.equal(status.written, 1); assert.ok(status.retryAfter > Date.now(), 'the lane still pauses');
+    assert.match(status.lastError, /not answering normally right now/);
+    repo.aiTagSync.defer(null, 0); await sync.tick();
+    assert.ok(immich.photos.get(last).has('ai/scene/mountains'));
+    status = repo.aiTagSync.status();
+    assert.deepEqual([status.written, status.pending, status.failed], [2, 1, 0]);
+    assert.deepEqual(repo.aiTagSync.next().map(item => [item.assetId, item.attempts]), [[waiting, 0]]);
+  });
+});
+
+test('a photo whose tags Immich refuses gives up while another one waits, so it cannot hold up a third', async () => {
+  for (const [message, status] of [['Not found or no asset.update access', 400], ['Not Found', 404]]) {
+    await fixture(async ({ seed, immich, sync, repo }) => {
+      const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+      const round = async () => { await nextMs(); await sync.tick(); repo.aiTagSync.defer(null, 0); };
+      const refused = seed(1); await nextMs(); const waiting = seed(2);
+      immich.photos.delete(waiting); immich.searchDown = true;
+      const write = immich.tagAssetsBulk;
+      immich.tagAssetsBulk = async function (body) {
+        if (body.assetIds.includes(refused)) throw new ImmichApiError(message, status);
+        return write.call(this, body);
+      };
+      for (let i = 0; i < 5; i += 1) await round();
+      const third = seed(3);
+      for (let i = 0; i < 12; i += 1) await round();
+      assert.ok(immich.photos.get(third).has('ai/scene/mountains'), String(status));
+      const { written, failed, pending } = repo.aiTagSync.status();
+      assert.deepEqual({ written, failed, pending }, { written: 1, failed: 1, pending: 1 });
+      assert.deepEqual(repo.aiTagSync.next().map(item => [item.assetId, item.attempts]), [[waiting, 0]]);
+    });
+  }
+});
+
+test('a photo that disappears during the check after a write costs no attempt, and the next round decides', async () => {
+  for (const [message, status] of [['Not found or no asset.read access', 400], ['Cannot GET /api/assets/x', 404], ['Immich request failed with status 404', 404]]) {
+    for (const [searchDown, comesBack] of [[true, true], [false, true], [false, false]]) {
+      const label = JSON.stringify({ message, searchDown, comesBack });
+      await fixture(async ({ seed, immich, sync, repo }) => {
+        const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+        const photo = seed(1); await nextMs(); seed(2);
+        repo.db.prepare('UPDATE ai_tag_sync SET attempts=4').run(); // one more failure would give up
+        const { getAsset } = immich;
+        let away = false;
+        immich.onWrite = () => { away = true; immich.searchDown = searchDown; };
+        immich.getAsset = async function (assetId) {
+          if (away && assetId === photo) throw new ImmichApiError(message, status, `GET /assets/${assetId}`);
+          return getAsset.call(this, assetId);
+        };
+        await sync.tick();
+        assert.deepEqual(repo.aiTagSync.next().map(item => [item.assetId, item.attempts]), [[photo, 4]], label);
+        assert.equal(repo.aiTagSync.status().written, 1, label);
+        assert.ok(repo.aiTagSync.status().retryAfter > Date.now(), label);
+        immich.searchDown = false;
+        immich.getAsset = getAsset;
+        if (!comesBack) immich.photos.delete(photo);
+        repo.aiTagSync.defer(null, 0); await sync.tick();
+        const { written, skipped, failed, pending } = repo.aiTagSync.status();
+        assert.deepEqual({ written, skipped, failed, pending }, { written: comesBack ? 2 : 1, skipped: comesBack ? 0 : 1, failed: 0, pending: 0 }, label);
+      });
+    }
+  }
+});
+
+test('photos that Immich keeps losing after the write do not hold up the others', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+    const lost = [seed(1), seed(2)]; await nextMs();
+    const others = []; for (let n = 3; n <= 12; n += 1) others.push(seed(n));
+    // Two servers behind one address disagree: every second read is refused.
+    const { getAsset } = immich; const reads = new Map();
+    immich.getAsset = async function (assetId) {
+      reads.set(assetId, (reads.get(assetId) ?? 0) + 1);
+      if (lost.includes(assetId) && reads.get(assetId) % 2 === 0) throw new ImmichApiError('Not found or no asset.read access', 400, `GET /assets/${assetId}`);
+      return getAsset.call(this, assetId);
+    };
+    for (let i = 0; i < 2; i += 1) { await sync.tick(); repo.aiTagSync.defer(null, 0); }
+    for (const assetId of others) assert.ok(immich.photos.get(assetId).has('ai/scene/mountains'));
+    const { written, failed, pending } = repo.aiTagSync.status();
+    assert.deepEqual({ written, failed, pending }, { written: 10, failed: 0, pending: 2 });
+    assert.deepEqual(repo.aiTagSync.next().map(item => [item.assetId, item.attempts]), lost.map(assetId => [assetId, 0]));
+  });
+});
+
+test('a refused write counts as an attempt even when a proxy answers it like a missing photo route', async () => {
+  for (const request of ['DELETE /tags/old/assets', 'GET /tags']) {
+    await fixture(async ({ seed, immich, sync, repo }) => {
+      const refused = seed(1); immich.photos.get(refused).add('ai/scene/old');
+      const refuse = async () => { throw new ImmichApiError('Cannot GET /api/404', 404, request); };
+      if (request === 'GET /tags') immich.listTags = refuse; else immich.untagAssets = refuse;
+      for (let i = 0; i < 5; i += 1) { await sync.tick(); repo.aiTagSync.defer(null, 0); }
+      const { failed, pending } = repo.aiTagSync.status();
+      assert.deepEqual({ failed, pending }, { failed: 1, pending: 0 }, request);
+    });
+  }
+});
+
+test('retry checks photos again that Immich did not show, and only those', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const back = seed(1); seed(2); immich.photos.delete(back);
+    await sync.tick();
+    assert.deepEqual({ ...repo.db.prepare('SELECT status, last_error FROM ai_tag_sync WHERE asset_id=?').get(back) },
+      { status: 'skipped', last_error: 'Immich no longer shows this photo to Pictaria.' });
+    immich.photos.set(back, new Set());
+    assert.equal(sync.retry(), 1); await sync.tick();
+    const { written, skipped, pending } = repo.aiTagSync.status();
+    assert.deepEqual({ written, skipped, pending }, { written: 2, skipped: 0, pending: 0 });
+    assert.ok(immich.photos.get(back).has('ai/scene/mountains'));
+  });
+});
+
 test('a silently dropped removal is verified and never acknowledged as synced', async () => {
   await fixture(async ({ seed, immich, repo, sync }) => {
-    const assetId = seed(1); immich.photos.get(assetId).add('ai/scene/old'); immich.dropRemoval = true;
+    const assetId = seed(1, []); immich.photos.get(assetId).add('ai/scene/old'); immich.dropRemoval = true;
     await sync.tick(); assert.equal(repo.aiTagSync.status().written, 0); assert.equal(repo.aiTagSync.status().pending, 1);
     assert.match(repo.aiTagSync.status().lastError, /Still present/);
     immich.dropRemoval = false; sync.retry(); await sync.tick();
     assert.equal(repo.aiTagSync.status().written, 1);
+    assert.deepEqual([...immich.photos.get(assetId)], []);
   });
 });
 

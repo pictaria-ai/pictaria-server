@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,12 +10,15 @@ import { validateAssetBatch } from './assetBatch.mjs';
 import { EnrichTimingStore, TIMING_SCHEMA } from './timing.mjs';
 import { historyRetention } from './historyRetention.mjs';
 import { AiTagSyncStore, AI_TAG_SYNC_SCHEMA } from './aiTagSyncStore.mjs';
+import { PHOTO_NOT_SHOWN } from './missingPhoto.mjs';
 import { DISCOVERY_SCHEMA } from './discovery.mjs';
 import { matchingRun, workEligibility } from './eligibility.mjs';
 import { ACTION_RULES } from './reviewActions.mjs';
 import { canonicalJson, MAX_RUN_CONFIGURATION_BYTES } from './runConfiguration.mjs';
 
 const MAX_NORMALIZED_OUTPUT_BYTES = 64 * 1024;
+// The note older versions stored for PHOTO_NOT_SHOWN; those rows stay in use.
+const CAPTION_NOT_FOUND_BEFORE_1_2_7 = 'asset not found in Immich';
 const MAX_JOB_RUNS = 100;
 const MAX_JOB_LOG_ENTRIES = 500;
 const MAX_JOB_LOG_BYTES = 256 * 1024;
@@ -630,11 +633,14 @@ export class Repository {
   }
 
   backupTo(outputPath) {
-    mkdirSync(dirname(String(outputPath)), { recursive: true });
-    // Checkpoint the WAL so a plain file copy is a complete snapshot.
-    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-    copyFileSync(this.databasePath, String(outputPath));
-    return String(outputPath);
+    // Keep this synchronous snapshot inside SQLite. A plain copy closes a
+    // descriptor for the live source and drops all of its POSIX locks.
+    const path = String(outputPath);
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    // VACUUM INTO needs a fresh destination. Reserve it privately first.
+    writeFileSync(path, '', { flag: 'wx', mode: 0o600 });
+    this.db.prepare('VACUUM INTO ?').run(path);
+    return path;
   }
 
   // Monotonic counter of writes to review-relevant state: assets, processing
@@ -1323,6 +1329,46 @@ export class Repository {
     return members;
   }
 
+  // A slice search shows that a photo exists, where it is and when it was
+  // taken. Which of these photos are stored differently, and how?
+  changedAssets(assets) {
+    const find = this.db.prepare('SELECT original_path, file_created_at, missing_since FROM assets WHERE asset_id = ?');
+    return assets.map((asset) => ({ ...asset, stored: find.get(asset.id) })).filter(({ originalPath, fileCreatedAt, stored }) => (
+      !stored || stored.missing_since !== null
+      || (originalPath ?? stored.original_path) !== stored.original_path
+      || (fileCreatedAt ?? stored.file_created_at) !== stored.file_created_at
+    ));
+  }
+
+  // Take that over (the capture time decides a photo's Stack) without touching
+  // the metadata such a search leaves out. Reading a long slice takes a while:
+  // a photo stored differently since then has a newer answer, which stays.
+  refreshAssets(assets) {
+    if (assets.length === 0) return;
+    const now = utcNow();
+    const refresh = this.db.prepare(
+      `
+      INSERT INTO assets (asset_id, original_path, file_created_at, first_seen_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(asset_id) DO UPDATE SET
+        original_path=COALESCE(excluded.original_path, assets.original_path),
+        file_created_at=COALESCE(excluded.file_created_at, assets.file_created_at),
+        missing_since=NULL,
+        last_seen_at=excluded.last_seen_at
+      WHERE assets.original_path IS ? AND assets.file_created_at IS ? AND assets.missing_since IS ?
+      `,
+    );
+    this.transaction(() => {
+      for (const { id, originalPath, fileCreatedAt, stored } of assets) {
+        refresh.run(
+          id, originalPath, fileCreatedAt, now, now,
+          stored?.original_path ?? null, stored?.file_created_at ?? null, stored?.missing_since ?? null,
+        );
+      }
+    });
+    this.#reviewStateChanged();
+  }
+
   // BM25-ranked caption search. The query is free text; it's tokenized and
   // turned into prefix terms ("beach"* "sunse"*) so FTS5 syntax characters
   // can't break the MATCH expression. AND semantics across tokens.
@@ -1400,9 +1446,10 @@ export class Repository {
   }
 
   // Queue every enriched photo that has a caption: new assets, failed rows,
-  // and previously written rows whose caption has since changed (knowable
-  // locally — no Immich call). Skipped rows (human text) stay skipped, and
-  // written rows with unchanged captions aren't re-checked.
+  // photos Immich did not show last time, and previously written rows whose
+  // caption has since changed (knowable locally — no Immich call). Other
+  // skipped rows (human text) stay skipped, and written rows with unchanged
+  // captions aren't re-checked.
   captionWritebackBackfill() {
     const now = utcNow();
     return this.transaction(() => {
@@ -1419,10 +1466,10 @@ export class Repository {
           `
           UPDATE caption_writeback
           SET status = 'pending', attempts = 0, last_error = NULL, updated_at = ?
-          WHERE status = 'failed'
+          WHERE status = 'failed' OR (status = 'skipped' AND last_error IN (?, ?))
           `,
         )
-        .run(now);
+        .run(now, PHOTO_NOT_SHOWN, CAPTION_NOT_FOUND_BEFORE_1_2_7);
       const changed = this.db
         .prepare(
           `
@@ -1452,7 +1499,7 @@ export class Repository {
         `
         SELECT asset_id, attempts, written_description FROM caption_writeback
         WHERE status = 'pending'
-        ORDER BY attempts, updated_at, asset_id
+        ORDER BY updated_at, attempts, asset_id
         LIMIT ?
         `,
       )
@@ -1488,8 +1535,8 @@ export class Repository {
       .run(String(status), writtenDescription, note, utcNow(), assetId);
   }
 
-  // Failed pushes rotate behind fresh rows (attempts-first ordering) and
-  // give up after maxAttempts — one unreachable asset can't stall the rest.
+  // Failed pushes rotate behind every row queued by then and give up after
+  // maxAttempts — one unreachable asset can't stall the rest.
   captionWritebackFailure(assetId, error, { maxAttempts = 5 } = {}) {
     this.db
       .prepare(
@@ -1502,6 +1549,16 @@ export class Repository {
         `,
       )
       .run(sanitizeDiagnostic(error), maxAttempts, utcNow(), assetId);
+  }
+
+  // The photo stays pending with its attempts untouched, behind the others,
+  // whatever their attempts.
+  captionWritebackWait(assetId, error) {
+    this.db
+      .prepare(
+        `UPDATE caption_writeback SET last_error = ?, updated_at = ? WHERE asset_id = ? AND status = 'pending'`,
+      )
+      .run(sanitizeDiagnostic(error), utcNow(), assetId);
   }
 
   captionWritebackCounts() {
@@ -1687,6 +1744,15 @@ export class Repository {
       }
     }
     return grouped;
+  }
+
+  // No entry means leave Immich's AI tags alone. An empty list means we
+  // enriched the photo but the last local AI tag may have been removed.
+  loadAiTagsForSync(assetIds) {
+    const enriched = this.latestSuccessFor(assetIds).map(row => row.asset_id);
+    const tags = this.loadAssetTagsFor(enriched, { prefix: 'ai/' });
+    for (const id of enriched) tags[id] ??= [];
+    return tags;
   }
 
   // Applies a manual review decision locally and enqueues its Immich sync job

@@ -23,10 +23,13 @@ const MAX_SEARCH_PAGE_SIZE = 1_000;
 const LIST_TRAVERSAL_TIMEOUT_MS = 5 * 60 * 1000;
 
 export class ImmichApiError extends Error {
-  constructor(message, status = null) {
+  // request: what failed, e.g. "GET /assets/<id>", when Immich or a proxy
+  // answered. The message alone does not show it.
+  constructor(message, status = null, request = null) {
     super(message);
     this.name = 'ImmichApiError';
     this.status = status;
+    this.request = request;
   }
 }
 
@@ -325,7 +328,7 @@ export class ImmichClient {
         body: body === null ? undefined : JSON.stringify(body),
       });
       if (!response.ok) {
-        throw new ImmichApiError(await readErrorMessage(response, this.apiKey), response.status);
+        throw new ImmichApiError(await readErrorMessage(response, this.apiKey), response.status, `${method} ${path}`);
       }
       // Injected fetchImpl doubles without a body stream (tests) read whole.
       const buffer = typeof response.body?.getReader === 'function'

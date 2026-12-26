@@ -41,14 +41,16 @@ function fmtRange(start, end) {
 }
 const el = (id) => document.getElementById(id);
 
-async function api(path, options = {}) {
+async function api(path, options = {}, { acceptConflict = false } = {}) {
   const response = await fetch(path, options);
   if (response.status === 401) throw Object.assign(new Error('unauthorized'), { unauthorized: true });
-  if (!response.ok && response.status !== 409) {
+  if (!response.ok && !(acceptConflict && response.status === 409)) {
     let message = `Request failed: ${response.status}`;
     try {
-      const body = await response.json();
-      if (body?.message) message = body.message;
+      // The Server's error shape is { error: { code, message } }. An answer
+      // without it, such as a gateway's error page, keeps the default.
+      const serverMessage = (await response.json())?.error?.message;
+      if (typeof serverMessage === 'string' && serverMessage.trim()) message = serverMessage;
     } catch { /* keep default */ }
     throw new Error(message);
   }
@@ -58,8 +60,15 @@ async function api(path, options = {}) {
 function toast(message) {
   const node = el('toast');
   node.textContent = message;
-  node.classList.add('show');
-  setTimeout(() => node.classList.remove('show'), 2600);
+  node.classList.add('visible');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => node.classList.remove('visible'), 2600);
+}
+
+// The answer to a slice's Send button. It can arrive after that slice was
+// closed or replaced, and then says which one it is about.
+function sliceToast(slice, message) {
+  toast(state.browser?.slice === slice ? message : `${slice.title}: ${message}`);
 }
 
 function showLogin() {
@@ -341,6 +350,7 @@ async function loadGridPage() {
     el('gridMore').hidden = browser.nextPage === null;
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }
+    if (state.browser !== browser) return; // a slice no longer on screen
     toast(`Could not load photos: ${error.message}`);
   } finally {
     browser.loading = false;
@@ -1355,14 +1365,15 @@ async function openPersonCard(personId, { push = false } = {}) {
     renderPersonCard(detail);
   } catch (error) {
     if (error.unauthorized) { showLogin(); return; }
-    if (state.personCard === card && card.seq === seq) closePersonCard();
+    const current = state.personCard === card && card.seq === seq;
+    if (current) closePersonCard();
     // A server that predates the person endpoint (static files go live
     // before a restart) or a transient failure: fall back to the person's
     // photos rather than a dead end.
     const name = personNameFromSnapshot(personId);
     if (name) {
       openSlice(personSliceFor({ id: personId, name }));
-    } else {
+    } else if (current) {
       toast(`Could not load person: ${error.message}`);
     }
   }
@@ -2846,7 +2857,8 @@ async function refresh() {
   state.refreshPending = true;
   renderRefreshStatus({ running: true, phase: 'starting', progress: {} });
   try {
-    await api('/api/insights/refresh', { method: 'POST' });
+    // 409: a refresh is already running, so just follow that one.
+    await api('/api/insights/refresh', { method: 'POST' }, { acceptConflict: true });
     toast('Refresh started');
     await poll();
   } catch (error) {
@@ -2905,7 +2917,7 @@ el('modalEnrichBtn').addEventListener('click', async () => {
     if (response.status === 401) { showLogin(); return; }
     const body = await response.json().catch(() => null);
     if (!response.ok) {
-      toast(body?.error?.message ?? 'Could not queue enrichment');
+      sliceToast(slice, body?.error?.message ?? 'Could not queue enrichment');
       el('modalEnrichBtn').disabled = false;
       return;
     }
@@ -2918,7 +2930,7 @@ el('modalEnrichBtn').addEventListener('click', async () => {
       ? `"${slice.title}" is already queued on the Enrich page`
       : `Queued "${slice.title}" — run it from the Enrich page`);
   } catch {
-    toast('Could not queue enrichment');
+    sliceToast(slice, 'Could not queue enrichment');
     el('modalEnrichBtn').disabled = false;
   }
 });
@@ -2939,7 +2951,7 @@ el('modalCurateBtn').addEventListener('click', async () => {
     if (response.status === 401) { showLogin(); return; }
     const body = await response.json().catch(() => null);
     if (!response.ok) {
-      toast(body?.error?.message ?? 'Could not send to Curate');
+      sliceToast(slice, body?.error?.message ?? 'Could not send to Curate');
       el('modalCurateBtn').disabled = false;
       return;
     }
@@ -2948,10 +2960,11 @@ el('modalCurateBtn').addEventListener('click', async () => {
     const extras = [
       body.alreadyListed ? `${body.alreadyListed.toLocaleString()} already there` : null,
       body.truncated ? 'capped at 1,000 — send again for the rest' : null,
+      body.incomplete ? 'the slice could not be read to its end, so some photos may be missing' : null,
     ].filter(Boolean).join('; ');
-    toast(`${body.added.toLocaleString()} photo${body.added === 1 ? '' : 's'} added to Curate${extras ? ` (${extras})` : ''}`);
+    sliceToast(slice, `${body.added.toLocaleString()} photo${body.added === 1 ? '' : 's'} added to Curate${extras ? ` (${extras})` : ''}`);
   } catch {
-    toast('Could not send to Curate');
+    sliceToast(slice, 'Could not send to Curate');
     el('modalCurateBtn').disabled = false;
   }
 });

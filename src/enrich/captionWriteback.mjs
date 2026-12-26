@@ -1,6 +1,6 @@
-import { ImmichApiError } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
+import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto } from './missingPhoto.mjs';
 
 // Opt-in writeback of enrichment captions into Immich's description field,
 // so photos become searchable in Immich itself by what's actually in them.
@@ -122,6 +122,11 @@ export class CaptionWritebackService {
           this._lastError = sanitizeDiagnostic(error instanceof Error ? error.message : error, {
             secrets: configuredSecrets(this.config, this.immich),
           });
+          if (error instanceof UnclearPhotoAnswerError) {
+            // Immich itself is the problem, so the rest of the batch waits too.
+            this.repo.captionWritebackWait(item.assetId, this._lastError);
+            break;
+          }
           this.repo.captionWritebackFailure(item.assetId, this._lastError, { maxAttempts: MAX_ATTEMPTS });
         }
       }
@@ -138,15 +143,10 @@ export class CaptionWritebackService {
       this.repo.captionWritebackMark(item.assetId, { status: 'skipped', note: 'no caption' });
       return;
     }
-    let asset;
-    try {
-      asset = await this.immich.getAsset(item.assetId);
-    } catch (error) {
-      if (error instanceof ImmichApiError && error.status === 404) {
-        this.repo.captionWritebackMark(item.assetId, { status: 'skipped', note: 'asset not found in Immich' });
-        return;
-      }
-      throw error;
+    const { asset, missing } = await readPhoto(this.immich, item.assetId);
+    if (missing) {
+      this.repo.captionWritebackMark(item.assetId, { status: 'skipped', note: PHOTO_NOT_SHOWN });
+      return;
     }
     const current = String(asset?.exifInfo?.description ?? '').trim();
     if (current === caption) {
