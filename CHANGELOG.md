@@ -25,6 +25,14 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- A day grid in Insights no longer waits for a busy neighbouring day (PIC-489).
+  Since 1.2.6 a grid also reads the photos close to its day and drops those
+  that belong to the day before or after. Next to a day with 2,000 photos, that
+  took about 20 Immich calls before the first photo appeared (east of UTC) or
+  before the last **Load more** finished (west of UTC). It now takes two or
+  three. The photos a grid shows and their order are unchanged, and nothing new
+  is stored.
+
 - Ranked and Best of Smart Albums now stay unchanged when an update would
   leave fewer than half their photos. Managed Albums explains why. You can
   approve a smaller, nonempty result once with **Update anyway**. Filter-only
