@@ -107,6 +107,10 @@ existing durable sync queue. The multi-keeper comparison UI follows separately.
   is a LAN (or Tailscale tailnet) posture — anything wider goes behind
   HTTPS or a VPN, per [Exposing beyond your
   LAN](../README.md#exposing-beyond-your-lan).
+- **Search engines**: `server.mjs` sets `X-Robots-Tag: noindex, nofollow`
+  before routing, so every answer carries it, and serves a disallow-all
+  `/robots.txt` to anyone. Set headers with `response.setHeader` or an object
+  passed to `writeHead`; both keep it.
 - **Errors**: JSON `{ "error": { "code", "message" } }` everywhere.
 - **Immich client**: `src/immich.mjs` is the only place that talks to
   Immich's public API. Binary responses are `{ data, contentType }`. The one

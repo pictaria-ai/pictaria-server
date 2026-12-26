@@ -462,6 +462,24 @@ All notable changes to Pictaria Server are documented here. This project follows
   Retrying after a lost replacement response resolves the current successor,
   including after restart, so abandoned views do not retain obsolete snapshots.
 
+### Security
+
+- Pictaria Server now asks search engines not to index it (PIC-525). Every
+  answer carries `X-Robots-Tag: noindex, nofollow`, and `/robots.txt` disallows
+  everything and needs no login. A Server that someone made reachable from the
+  internet could previously turn up in search results like any website; now that
+  is less likely, though a search engine may still list a bare address that
+  other sites link to. This does not restrict access: a Server still should not
+  be [exposed directly to the internet](README.md#exposing-beyond-your-lan).
+
+### Documentation
+
+- The notes on the reserved `STT_PROVIDER` setting no longer say that
+  speech-to-text runs on-device in Pictaria Frame (PIC-470). Frame uses the
+  speech-recognition service configured on its Android device, and that service
+  may process audio on the provider's servers. Pictaria Server does not receive
+  the recording. Nothing about how voice commands work has changed.
+
 ### Fixed
 
 - Insights now shows its short pop-up messages, with the Server's own
