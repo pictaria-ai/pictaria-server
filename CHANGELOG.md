@@ -462,6 +462,16 @@ All notable changes to Pictaria Server are documented here. This project follows
   Retrying after a lost replacement response resolves the current successor,
   including after restart, so abandoned views do not retain obsolete snapshots.
 
+### Security
+
+- Pictaria Server now asks search engines not to index it (PIC-525). Every
+  answer carries `X-Robots-Tag: noindex, nofollow`, and `/robots.txt` disallows
+  everything and needs no login. A Server that someone made reachable from the
+  internet could previously turn up in search results like any website; now that
+  is less likely, though a search engine may still list a bare address that
+  other sites link to. This does not restrict access: a Server still should not
+  be [exposed directly to the internet](README.md#exposing-beyond-your-lan).
+
 ### Documentation
 
 - The notes on the reserved `STT_PROVIDER` setting no longer say that
@@ -471,6 +481,15 @@ All notable changes to Pictaria Server are documented here. This project follows
   the recording. Nothing about how voice commands work has changed.
 
 ### Fixed
+
+- Insights now shows its short pop-up messages, with the Server's own
+  explanation when something fails (PIC-488). The page prepared these messages
+  but never made them visible, including the ones that confirm an action such
+  as **Send to Curate**. The text for a failed request was also only "Request
+  failed: 400", without the reason the Server had sent. It now says, for
+  example, "Could not load photos: At least one valid slice filter is
+  required." An answer without a reason, such as a gateway's error page, still
+  reads "Request failed: 502".
 
 - Sending a slice of more than 1,000 photos to Curate again now continues with
   the photos that are not on the review list yet (PIC-492). Each send still adds

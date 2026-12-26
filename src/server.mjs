@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { loadConfig, missingImmichSettings, validateServerAuthConfig } from './config.mjs';
 import { createAuthAdmissionGate, createAuthFailureLimiter } from './authFailureLimiter.mjs';
 import { awaitDrain, createLifecycle } from './lifecycle.mjs';
-import { handleBodyError, readJsonBody, sendError, sendJson, serveStaticFile } from './http.mjs';
+import { handleBodyError, readJsonBody, sendBinary, sendError, sendJson, serveStaticFile } from './http.mjs';
 import { ImmichApiError, ImmichClient } from './immich.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from './diagnostics.mjs';
 import { isImmichVersionSupported, parseImmichVersion } from './immichCompatibility.mjs';
@@ -127,6 +127,12 @@ const sessionTokens = config.appPassword
 // never terminates TLS, so the default must stay plain-HTTP compatible.
 const SESSION_COOKIE_ATTRIBUTES = `Path=/; HttpOnly; SameSite=Lax${config.sessionCookieSecure ? '; Secure' : ''}`;
 const UNSAFE_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+// A Server someone makes reachable from the internet is a private photo
+// installation, not a website: ask search engines to stay out. This does not
+// restrict access; the password and the network do that.
+const ROBOTS_HEADER = ['X-Robots-Tag', 'noindex, nofollow'];
+const ROBOTS_TXT = Buffer.from('User-agent: *\nDisallow: /\n');
 const LOGIN_MAX_BODY_BYTES = 4 * 1024;
 const LOGIN_BODY_TIMEOUT_MS = 5_000;
 // Owns every background timer and the shutdown registry: shutdown() clears
@@ -370,6 +376,8 @@ const server = http.createServer(async (request, response) => {
   response.once('finish', () => {
     if (!request.complete) request.destroy();
   });
+  // Set before routing, so an answer to a URL that cannot be parsed has it too.
+  response.setHeader(...ROBOTS_HEADER);
   try {
     await routeRequest(request, response);
   } catch (error) {
@@ -396,6 +404,7 @@ const server = http.createServer(async (request, response) => {
 // cannot retain a keep-alive connection outside the shared cleanup guard.
 server.on('checkExpectation', (request, response) => {
   response.once('finish', () => request.destroy());
+  response.setHeader(...ROBOTS_HEADER);
   response.writeHead(417, { Connection: 'close', 'Content-Length': '0' });
   response.end();
 });
@@ -800,6 +809,14 @@ async function routeRequest(request, response) {
       }
     }
     sendError(response, 404, 'not_found', 'Route not found.');
+    return;
+  }
+
+  // Crawlers never sign in, and they read a 4xx answer here as "no
+  // restrictions". So this fixed text needs no password and is not limited to
+  // the allowed browser hosts.
+  if (url.pathname === '/robots.txt' && (request.method === 'GET' || request.method === 'HEAD')) {
+    sendBinary(response, 200, ROBOTS_TXT, 'text/plain; charset=utf-8');
     return;
   }
 
