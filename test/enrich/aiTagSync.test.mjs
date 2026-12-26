@@ -23,7 +23,9 @@ class Immich {
   onWrite = null;
   dropRemoval = false;
   restarting = false;
+  searchDown = false;
   async searchMetadata() {
+    if (this.searchDown) throw new ImmichApiError('Immich request failed with status 503', 503);
     if (this.restarting) throw new ImmichApiError('Cannot POST /api/search/metadata', 404);
     return { assets: { items: [{ id: 'another-photo' }] } };
   }
@@ -174,6 +176,35 @@ test('while Immich restarts, tags wait without losing an attempt and are synced 
     assert.deepEqual(immich.calls.filter(c => c[0] === 'get').slice(0, 3).map(c => c[1]), [id(1), id(2), id(1)]);
     immich.restarting = false; await sync.tick();
     assert.equal(repo.aiTagSync.status().written, 2); assert.equal(repo.aiTagSync.status().lastError, null);
+  });
+});
+
+test('a waiting photo does not hold up the photos read before it', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const nextMs = () => new Promise(resolve => setTimeout(resolve, 5));
+    const readable = seed(1); await nextMs(); const waiting = seed(2); await nextMs(); const last = seed(3); await nextMs();
+    // Immich does not show one photo, and its search is out of order for good.
+    immich.photos.delete(waiting); immich.searchDown = true;
+    await sync.tick();
+    assert.ok(immich.photos.get(readable).has('ai/scene/mountains'));
+    let status = repo.aiTagSync.status();
+    assert.equal(status.written, 1); assert.ok(status.retryAfter > Date.now(), 'the lane still pauses');
+    assert.match(status.lastError, /not answering normally right now/);
+    repo.aiTagSync.defer(null, 0); await sync.tick();
+    assert.ok(immich.photos.get(last).has('ai/scene/mountains'));
+    status = repo.aiTagSync.status();
+    assert.deepEqual([status.written, status.pending, status.failed], [2, 1, 0]);
+    assert.deepEqual(repo.aiTagSync.next().map(item => [item.assetId, item.attempts]), [[waiting, 0]]);
+  });
+});
+
+test('a write refused while Immich is not answering normally costs no attempt', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    seed(1); await new Promise(resolve => setTimeout(resolve, 5)); immich.photos.delete(seed(2)); immich.searchDown = true;
+    immich.onWrite = () => { throw new ImmichApiError('Cannot PUT /api/tags/assets', 404); };
+    await sync.tick();
+    assert.deepEqual(repo.aiTagSync.next().map(item => item.attempts), [0, 0]);
+    assert.ok(repo.aiTagSync.status().retryAfter > Date.now());
   });
 });
 

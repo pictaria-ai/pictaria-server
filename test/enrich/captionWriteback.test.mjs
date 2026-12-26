@@ -40,7 +40,9 @@ function fakeImmich({ descriptions = {}, missing = [] } = {}) {
     updates,
     reads,
     restarting: false,
+    searchDown: false,
     async searchMetadata() {
+      if (immich.searchDown) throw new ImmichApiError('Immich request failed with status 503', 503);
       if (immich.restarting) throw new ImmichApiError('Cannot POST /api/search/metadata', 404);
       return { assets: { items: [{ id: 'another-photo' }] } };
     },
@@ -241,14 +243,28 @@ test('while Immich restarts, captions wait without losing an attempt and are wri
   });
 });
 
-test('a waiting caption goes behind the others', async () => {
+test('a waiting caption does not hold up another one, even one that failed before', async () => {
   await withRepo(async (repo) => {
     enrich(repo, 'a1', 'Caption one.');
     enrich(repo, 'a2', 'Caption two.');
     repo.captionWritebackEnqueue(['a1', 'a2']);
     await new Promise((resolve) => setTimeout(resolve, 5));
-    repo.captionWritebackWait('a1', 'Immich is restarting');
-    assert.deepEqual(repo.captionWritebackNext().map(({ assetId, attempts }) => [assetId, attempts]), [['a2', 0], ['a1', 0]]);
+    repo.captionWritebackFailure('a2', 'one bad moment');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // Immich shows a2 but not a1, and its search is out of order for good.
+    const immich = fakeImmich({ missing: ['a1'] });
+    immich.searchDown = true;
+    const writeback = service(repo, immich);
+    writeback.start();
+    try {
+      await until(() => writeback._wake);
+      writeback.wake();
+      await until(() => repo.captionWritebackCounts().written === 1);
+      assert.deepEqual(immich.updates.map((update) => update.assetId), ['a2']);
+      assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], ['pending', 0]);
+    } finally {
+      await writeback.stop();
+    }
   });
 });
 

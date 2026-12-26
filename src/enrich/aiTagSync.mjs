@@ -61,11 +61,24 @@ export class AiTagSyncService {
       const remoteAssets = new Map();
       let attempted = null;
       let stage = 'read';
+      let unconfirmed = null;
+      // Immich was not answering normally for one photo: pause as after an error.
+      const settle = () => this.store.defer(unconfirmed, unconfirmed ? Date.now() + BACKOFF_MS : 0);
       try {
         for (const item of batch) {
           if (!this.store.current(item)) continue;
           attempted = item;
-          const { asset, missing } = await readPhoto(this.immich, item.assetId);
+          let photo;
+          try { photo = await readPhoto(this.immich, item.assetId); }
+          catch (error) {
+            if (!(error instanceof UnconfirmedMissingPhotoError)) throw error;
+            // This photo waits behind the others. Read no further, but let the
+            // photos read so far finish, so that it cannot hold them up.
+            unconfirmed = this.diagnostic(error);
+            this.store.wait(item, unconfirmed);
+            break;
+          }
+          const { asset, missing } = photo;
           if (missing) {
             this.store.mark(item, 'skipped', PHOTO_NOT_SHOWN);
             continue;
@@ -76,22 +89,21 @@ export class AiTagSyncService {
           remoteAssets.set(item.assetId, asset);
           active.push(item);
         }
-        if (!active.length) { this.store.defer(null, 0); return true; }
+        if (!active.length) { settle(); return true; }
         stage = 'write';
         const assetIds = active.map(item => item.assetId);
         const localTagsByAsset = this.repo.loadAiTagsForSync(assetIds);
         await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets });
         await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
         for (const item of active) this.store.mark(item, 'written');
-        this.store.defer(null, 0);
+        settle();
       } catch (error) {
         const message = this.diagnostic(error);
-        // The photo waits behind the others, so it cannot hold up the queue.
-        if (error instanceof UnconfirmedMissingPhotoError) this.store.wait(attempted, message);
         // Permission, connectivity, overload and server errors pause the lane
-        // without burning retries on thousands of individual photos.
+        // without burning retries on thousands of individual photos. So does
+        // any refusal while Immich is known not to answer normally.
         const systemic = error.code !== 'immich_tag_inconsistent' && (
-          !(error instanceof ImmichApiError) || error.status == null
+          unconfirmed !== null || !(error instanceof ImmichApiError) || error.status == null
           || [401, 403, 408, 429].includes(error.status) || error.status >= 500);
         if (!systemic) {
           for (const item of stage === 'read' ? (attempted ? [attempted] : []) : active) {

@@ -1504,7 +1504,7 @@ export class Repository {
         `
         SELECT asset_id, attempts, written_description FROM caption_writeback
         WHERE status = 'pending'
-        ORDER BY attempts, updated_at, asset_id
+        ORDER BY updated_at, attempts, asset_id
         LIMIT ?
         `,
       )
@@ -1540,8 +1540,8 @@ export class Repository {
       .run(String(status), writtenDescription, note, utcNow(), assetId);
   }
 
-  // Failed pushes rotate behind fresh rows (attempts-first ordering) and
-  // give up after maxAttempts — one unreachable asset can't stall the rest.
+  // Failed pushes rotate behind every row queued by then and give up after
+  // maxAttempts — one unreachable asset can't stall the rest.
   captionWritebackFailure(assetId, error, { maxAttempts = 5 } = {}) {
     this.db
       .prepare(
@@ -1556,7 +1556,8 @@ export class Repository {
       .run(sanitizeDiagnostic(error), maxAttempts, utcNow(), assetId);
   }
 
-  // The photo stays pending with its attempts untouched, behind the others.
+  // The photo stays pending with its attempts untouched, behind the others,
+  // whatever their attempts.
   captionWritebackWait(assetId, error) {
     this.db
       .prepare(

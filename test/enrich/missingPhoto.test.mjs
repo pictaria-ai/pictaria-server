@@ -26,7 +26,7 @@ function immich({ photos, search = [healthy] }) {
       const answer = next(path === '/api/search/metadata' ? search : photos);
       if (answer instanceof Error) throw answer;
       const [status, body] = answer;
-      return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+      return new Response(typeof body === 'string' || body === null ? body : JSON.stringify(body), { status });
     },
   });
   return { client, calls };
@@ -48,7 +48,7 @@ test('a missing photo counts while Immich lists other photos', async () => {
     [404, { message: 'Not Found' }],
   ]) {
     const { client, calls } = immich({ photos: [answer] });
-    assert.deepEqual(await readPhoto(client, ID), { missing: true });
+    assert.equal((await readPhoto(client, ID)).missing, true);
     assert.deepEqual(calls, [read, check, read]);
   }
 });
@@ -62,6 +62,8 @@ test('a missing photo does not count while Immich does not answer normally', asy
     [[200, '<html>starting up</html>'], /JSON|Unexpected/i],
     [[200, []], /unexpected answer/],
     [lists([]), /lists no photos/],
+    [lists([null]), /lists no photos/],
+    [lists([{ id: '' }]), /lists no photos/],
   ]) {
     const { client } = immich({ photos: [noRoute], search: [search] });
     await assert.rejects(readPhoto(client, ID), (error) => {
@@ -80,6 +82,19 @@ test('only an answer given after the check decides', async () => {
   // It went away again right after the check.
   const gone = immich({ photos: [noRoute, [502, 'bad gateway']] });
   await assert.rejects(readPhoto(gone.client, ID), UnconfirmedMissingPhotoError);
+});
+
+test('an answer after the check that is not about the photo decides nothing', async () => {
+  for (const [answer, reason] of [
+    [noRoute, /Cannot GET/], // the search works, but the photo route does not exist
+    [[204, null], /no details/], // the client makes a bare { id } of it
+    [[200, {}], /no details/],
+    [[200, { id: 'another-photo', tags: [] }], /no details/],
+  ]) {
+    const { client, calls } = immich({ photos: [noRoute, answer] });
+    await assert.rejects(readPhoto(client, ID), (error) => error instanceof UnconfirmedMissingPhotoError && reason.test(error.message));
+    assert.deepEqual(calls, [read, check, read]);
+  }
 });
 
 test('other refusals are not a missing photo', async () => {
