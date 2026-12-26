@@ -1696,7 +1696,7 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
   await t.test('Smart Albums: held updates survive refresh and only a nonempty result can be approved', async () => {
     await page.evaluate(`
       const job = {
-        id: 'trail', albumName: 'On the trail', query: 'mountains', filters: {}, enabled: true,
+        id: 'trail', albumName: 'On the trail', query: 'mountains', filters: {}, enabled: true, intervalDays: 7,
         lastSuccessAt: '2026-01-01T00:00:00Z', lastResult: { rankedCount: 120, addedCount: 9 },
         lastHold: { message: 'This update would remove 80 of 120 photos and leave 40.', confirmation: 'proposal' },
       };
@@ -1707,6 +1707,15 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
         if (path === '/api/albums/jobs') return Response.json({ jobs: [job, empty] });
         if (path === '/api/albums/jobs/trail/run') {
           window.albumRuns.push(init.body ? JSON.parse(init.body) : null);
+          if (window.albumRuns.length === 2) {
+            job.lastHold.confirmation = 'current';
+            return Response.json({ error: { message: 'Proposal expired' } }, { status: 409 });
+          }
+          if (window.albumRuns.length === 4) {
+            job.lastHold = null;
+            job.lastError = 'Removal interrupted';
+            return Response.json({ error: { message: job.lastError } }, { status: 502 });
+          }
           if (init.body) {
             job.lastHold = null;
             job.lastResult = { rankedCount: 40, removedCount: 80 };
@@ -1725,9 +1734,19 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     await page.waitFor('document.querySelector("#toast").textContent === "Album unchanged" && !document.querySelector("#refreshButton").disabled');
     assert.equal(await page.evaluate('document.querySelector(".job-hold button").textContent'), 'Update anyway');
     await page.evaluate('document.querySelector(".job-hold button").click()');
+    await page.waitFor('document.querySelector("#toast").textContent === "Proposal expired"');
+    await page.evaluate('document.querySelector(".job-hold button").click()');
     await page.waitFor('document.querySelector(".job-row").textContent.includes("Removed: 80")');
     assert.equal(await page.evaluate('document.querySelectorAll(".job-hold button").length'), 0);
-    assert.deepEqual(await page.evaluate('window.albumRuns'), [null, { updateAnyway: 'proposal' }]);
+    assert.deepEqual(await page.evaluate('window.albumRuns'), [null, { updateAnyway: 'proposal' }, { updateAnyway: 'current' }]);
+    await page.evaluate(`
+      job.lastHold = { message: 'A later update was held.', confirmation: 'later' };
+      document.querySelector('#refreshButton').click();
+    `);
+    await page.waitFor('document.querySelector(".job-hold button") !== null');
+    await page.evaluate('document.querySelector(".job-controls button").click()');
+    await page.waitFor('document.querySelector("#toast").textContent === "Removal interrupted"');
+    assert.doesNotMatch(await page.evaluate('document.querySelector(".job-row").textContent'), /Album unchanged/);
   });
 
   await t.test('Settings: AI Providers groups reusable connections without changing persistence', async () => {

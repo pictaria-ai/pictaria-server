@@ -330,6 +330,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
   config = albumReadConfig(config);
   const jobId = job.id;
   const startedAt = new Date();
+  let writesStarted = false;
 
   try {
     assertBoundedString(String(job.query || '').trim(), 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
@@ -370,6 +371,8 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
       }));
     }
 
+    // Even a failed request can have changed membership in Immich.
+    writesStarted = newIds.length > 0 || removeIds.length > 0;
     const addedCount = await addAssetsInBatches(immich, job.albumId, newIds);
     const removedCount = await removeAssetsInBatches(immich, job.albumId, removeIds);
     return store.updateJob(jobId, () => ({
@@ -399,6 +402,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
     await store.updateJob(jobId, () => ({
       lastRunAt: startedAt.toISOString(),
       nextRunAt,
+      ...(writesStarted ? { lastHold: null } : {}),
       lastError: error instanceof Error ? error.message : String(error),
     }));
 

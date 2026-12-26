@@ -52,10 +52,11 @@ else waits on them.
 
   Roughly: the reads power search, Insights, and image fetches; `album.*`
   is Smart Albums doing its job — `albumAsset.create`/`albumAsset.delete`
-  re-sync each album to its rule on every run (photos that stop matching,
-  rank out of a Best-of cap, or get the voice command "never show this
-  photo" come out), and `album.delete` is narrower than it looks: its only
-  use is removing a just-created, still-empty album when saving a new rule
+  keep each album in sync with its rule. Ranked and Best of rules
+  [hold updates that would leave fewer than half the photos](ALBUMS.md#when-an-album-stays-unchanged).
+  Even newly excluded photos stay in a held album. Pictaria Frame still
+  enforces "never show this photo" independently. The only use of
+  `album.delete` is removing a just-created, still-empty album when saving a new rule
   fails halfway. Deleting a smart-album rule never deletes your Immich
   album. `tag.*` is Curate, Enrich, and Voice
   tagging. `asset.update` is the one conditional box: it covers only the

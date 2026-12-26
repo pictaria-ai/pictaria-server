@@ -111,8 +111,13 @@ test('a changed selection needs a new confirmation, and an empty answer cannot b
   const { immich, members, run, writes } = await fixture(t);
   immich.matches = ids(40);
   const first = await run();
+  immich.matches[0] = 'photo99';
+  const sameCounts = await run(first.lastHold.confirmation);
+  assert.equal(sameCounts.lastHold.removalCount, first.lastHold.removalCount);
+  assert.equal(sameCounts.lastHold.proposedCount, first.lastHold.proposedCount);
+  assert.notEqual(sameCounts.lastHold.confirmation, first.lastHold.confirmation);
   immich.matches[0] = 'different';
-  const second = await run(first.lastHold.confirmation);
+  const second = await run(sameCounts.lastHold.confirmation);
   assert.ok(second.lastHold.confirmation);
   assert.notEqual(second.lastHold.confirmation, first.lastHold.confirmation);
   members.delete('photo98');
@@ -151,6 +156,27 @@ test('a failed search keeps the last warning until an update succeeds', async t 
   immich.searchSmart = search;
   assert.equal((await run(failed.lastHold.confirmation)).lastHold, null);
 });
+
+for (const approve of [true, false]) {
+  test('a partial write clears the old hold on ' + (approve ? 'approval' : 'normal Run'), async t => {
+    const { immich, run, members, openStore } = await fixture(t);
+    immich.matches = [...ids(39), 'new'];
+    const held = await run();
+    if (!approve) immich.matches = ids(60);
+    const remove = immich.removeAssetsFromAlbum;
+    let batches = 0;
+    immich.removeAssetsFromAlbum = async (album, values) => {
+      if (++batches === 2) throw new Error('Removal interrupted');
+      await remove(album, values);
+    };
+    await assert.rejects(run(approve ? held.lastHold.confirmation : undefined), /Removal interrupted/);
+    assert.equal(members.size, approve ? 71 : 70);
+    const failed = await openStore().getJob('rule');
+    assert.match(failed.lastError, /Removal interrupted/);
+    assert.equal(failed.lastHold, null);
+    await assert.rejects(run(held.lastHold.confirmation), { code: 'stale_album_update' });
+  });
+}
 
 test('an already empty album can stay empty without a warning', async t => {
   const { members, run, log } = await fixture(t);

@@ -301,7 +301,9 @@ async function runJob(jobId, updateAnyway = null) {
     );
     await loadJobs();
   } catch (error) {
-    if (updateAnyway && error.status === 409) await loadJobs();
+    if (error.status !== 401 && state.jobs?.some(job => job.id === jobId && job.lastHold)) {
+      await loadJobs();
+    }
     handleError(error);
   } finally {
     setBusy(false);
