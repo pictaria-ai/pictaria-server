@@ -25,6 +25,10 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Curate decisions now preserve Immich `ai/*` tags on photos with no
+  successful enrichment on this Server. On enriched photos, Curate still
+  removes stale `ai/*` tags even when the saved list is empty (PIC-457).
+
 - Insights now shows its short pop-up messages, with the Server's own
   explanation when something fails (PIC-488). The page prepared these messages
   but never made them visible, including the ones that confirm an action such

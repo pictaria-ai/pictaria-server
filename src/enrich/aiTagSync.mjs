@@ -82,7 +82,7 @@ export class AiTagSyncService {
         if (!active.length) { this.store.defer(null, 0); return true; }
         stage = 'write';
         const assetIds = active.map(item => item.assetId);
-        const localTagsByAsset = this.repo.loadAssetTagsFor(assetIds, { prefix: 'ai/' });
+        const localTagsByAsset = this.repo.loadAiTagsForSync(assetIds);
         await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets });
         await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
         for (const item of active) this.store.mark(item, 'written');

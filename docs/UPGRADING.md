@@ -275,6 +275,14 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
+## Upgrading to v1.2.7
+
+In v1.2.0 through v1.2.6, a Curate decision could remove Immich `ai/*`
+tags from a photo sent straight to Curate without enrichment. Starting
+with v1.2.7, Curate syncs those tags only if this Server has a successful
+enrichment on record for that photo. Upgrading cannot restore tags that
+earlier versions already removed.
+
 ## Upgrading to v1.2.6
 
 Insights, slices sent to Enrich or Curate, voice photo answers and voice
