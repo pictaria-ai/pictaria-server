@@ -204,6 +204,8 @@ What was checked with Pictaria Server 1.2.7, on December 25, 2026:
   Enrich, caption writeback, Curate decisions, **Send to Curate**, Insights,
   and ranked, Best of and filter-only Smart Albums, both during a Smart Search
   rebuild and after it.
+- Captions and AI tags that were waiting while Immich was in maintenance mode
+  or stopped. Pictaria Server wrote them after Immich was back.
 - Upgrading the same Pictaria data from 1.2.6 to 1.2.7, restarting, creating a
   backup, and going back to 1.2.6.
 - Not covered: larger libraries, faces and people, voice commands, restoring a

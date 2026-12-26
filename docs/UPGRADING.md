@@ -277,8 +277,9 @@ to know which upgrade caused it.
 
 ## Upgrading to v1.2.7
 
-v1.2.7 makes Smart Albums, Curate and Insights work better with Immich 4. It
-was tested with [Immich 4.0.1](IMMICH-COMPATIBILITY.md#immich-40).
+v1.2.7 makes Smart Albums, Enrich, Curate and Insights work better with
+Immich 4. It was tested with
+[Immich 4.0.1](IMMICH-COMPATIBILITY.md#immich-40).
 
 From **v1.2.6**, **persistent-state contract 15, Enrich schema 12 and settings
 version 7 remain unchanged**. The container still runs Node.js 22.24.0.
@@ -294,6 +295,13 @@ What you may notice:
   caused the drop yourself, for example by lowering **Limit**. Choose
   **Update anyway** if you expect the smaller album. See
   [When an album stays unchanged](ALBUMS.md#when-an-album-stays-unchanged).
+- **Captions and AI tags are no longer dropped by mistake.** If Immich reports
+  a photo as missing only because it is restarting, in maintenance or being
+  upgraded, the photo stays queued. Earlier versions could drop it for good. To
+  check photos again that were skipped as not found, choose **Retry sync** in
+  Enrich for AI tags, or **Write existing captions now** in Settings for
+  captions. If Immich cannot be reached at all, a caption still fails after
+  five tries. **Write existing captions now** queues it again.
 - **Curate leaves `ai/*` tags from elsewhere alone.** In v1.2.0 through
   v1.2.6, a Curate decision could remove Immich `ai/*` tags from a photo sent
   straight to Curate without enrichment. Starting with v1.2.7, Curate syncs
