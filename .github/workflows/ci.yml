@@ -96,6 +96,15 @@ jobs:
           docker run --rm --network none --entrypoint node \
             -e EXPECTED_NODE_VERSION="$(cat .node-version)" pictaria-server:ci \
             -e 'console.log(`Container Node: ${process.versions.node}`); if (process.versions.node !== process.env.EXPECTED_NODE_VERSION) throw new Error(`Unexpected Node version: ${process.versions.node}`)'
+      - name: Verify the image has Alpine's published fixes
+        run: |
+          PACKAGES="$(docker run --rm --user root --entrypoint sh pictaria-server:ci \
+            -c 'apk update > /dev/null && apk version -l "<"')"
+          if grep -q ' < ' <<< "$PACKAGES"; then
+            echo "Alpine has a newer version of these packages:"
+            echo "$PACKAGES"
+            exit 1
+          fi
       - name: Verify nested local files stay out of the image
         run: |
           docker run --rm --entrypoint sh pictaria-server:ci -c '
