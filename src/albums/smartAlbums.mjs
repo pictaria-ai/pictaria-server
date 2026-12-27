@@ -3,11 +3,14 @@ import crypto from 'node:crypto';
 import { sanitizeDiagnostic } from '../diagnostics.mjs';
 import { UpstreamPaginationError } from '../pagination.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
+import { describeOutage, planAfterFailure, waitsForShortTry } from './shortTries.mjs';
 import { albumReadConfig, albumRead, readMetadataAssets, MAX_ALBUM_READ_REQUESTS, SAVED_ALBUM_KEPT } from './metadataSearch.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ADD_BATCH_SIZE = 50;
 const REMOVE_BATCH_SIZE = 50;
+// Below this a few photos are already most of an album.
+const SWAP_CHECK_MIN_PHOTOS = 10;
 const NEVER_SHOW_TAG_VALUE = 'frame/never-show';
 export const DEFAULT_MAX_RESULTS = 50;
 export const MAX_RESULTS_LIMIT = 5000;
@@ -25,6 +28,18 @@ export class SmartAlbumValidationError extends Error {
     this.name = 'SmartAlbumValidationError';
     this.code = 'invalid_smart_album';
     this.status = 400;
+  }
+}
+
+// Immich refused every new photo of an update, so nothing was added or removed.
+export class SmartAlbumPhotosRefusedError extends Error {
+  constructor(count, { keepsOldPhotos }) {
+    super(keepsOldPhotos
+      ? `Immich refused ${count === 1 ? 'the new photo' : `all ${count} new photos`}, so the album keeps its old ones.`
+      : `Immich refused ${count === 1 ? 'the only photo' : `all ${count} photos`}.`);
+    this.name = 'SmartAlbumPhotosRefusedError';
+    this.code = 'photos_refused';
+    this.status = 502;
   }
 }
 
@@ -231,7 +246,10 @@ export async function createSmartAlbumJob({ immich, store, config, enrichRepo = 
   }
 
   try {
-    const addedCount = await addAssetsInBatches(immich, albumId, assetIdsToAdd);
+    const { addedCount, refusedCount } = await addAssetsInBatches(immich, albumId, assetIdsToAdd);
+    if (refusedCount > 0 && refusedCount === assetIdsToAdd.length) {
+      throw new SmartAlbumPhotosRefusedError(refusedCount, { keepsOldPhotos: false });
+    }
     const updated = await store.updateJob(job.id, () => ({
       lastRunAt: now.toISOString(),
       lastSuccessAt: new Date().toISOString(),
@@ -243,14 +261,16 @@ export async function createSmartAlbumJob({ immich, store, config, enrichRepo = 
         truncated: resolved.truncated,
         reconciliationComplete: resolved.reconciliationComplete,
         warnings: resolved.warnings,
+        ...(refusedCount > 0 ? { refusedCount, keptCount: 0 } : {}),
         ...(resolved.bestOf ? { bestOf: resolved.bestOf } : {}),
       },
     }));
     return updated ?? job;
   } catch (error) {
+    const outage = await describeOutage(error, immich);
     await store.updateJob(job.id, () => ({
       lastRunAt: now.toISOString(),
-      lastError: error instanceof Error ? error.message : String(error),
+      ...planAfterFailure({ job, startedAt: now, scheduled: false, outage, error }),
     }));
     throw error;
   }
@@ -269,7 +289,8 @@ export class SmartAlbumRunInProgressError extends Error {
   }
 }
 
-export async function runSmartAlbumJob({ immich, store, config, enrichRepo = null, jobId, updateAnyway = null }) {
+// `scheduled` is for the scheduler: only its runs move on to the next short try.
+export async function runSmartAlbumJob({ immich, store, config, enrichRepo = null, jobId, updateAnyway = null, scheduled = false }) {
   const job = await store.getJob(jobId);
 
   if (!job) {
@@ -286,7 +307,7 @@ export async function runSmartAlbumJob({ immich, store, config, enrichRepo = nul
   }
   activeJobRuns.add(job.id);
   try {
-    return await executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway });
+    return await executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway, scheduled });
   } finally {
     activeJobRuns.delete(job.id);
   }
@@ -300,33 +321,54 @@ function updateConfirmation(job, runAt, existingIds, desiredIds) {
   ]));
 }
 
-function albumUpdateHold({ job, heldAt, existingIds, desiredIds, removalCount, complete, updateAnyway }) {
+// A text search returns a full album of other photos while Immich rebuilds
+// Smart Search, so the size check cannot see it. Count the members that would
+// make room for photos Immich already had at the last successful update. New
+// photos are the normal reason for a big change and do not count. Best of is
+// left out: its photos are confirmed by the library's own tags and captions.
+function countSwappedPhotos({ job, existingIds, newAssets, removalCount }) {
+  if (job.bestOf || existingIds.size < SWAP_CHECK_MIN_PHOTOS) return 0;
+  const lastUpdate = Date.parse(job.lastSuccessAt ?? job.createdAt);
+  // Without a readable upload date, treat the photo as an old one.
+  const olderCount = newAssets.filter((asset) => !(Date.parse(asset.createdAt) > lastUpdate)).length;
+  return Math.min(removalCount, olderCount);
+}
+
+function albumUpdateHold({ job, heldAt, existingIds, desiredIds, newAssets, removalCount, complete, updateAnyway }) {
   const currentCount = existingIds.size;
   const proposedCount = desiredIds.size;
+  const checked = complete && Boolean(String(job.query || '').trim());
   // Compare final sizes. Replacing photos in a full Top N is normal.
-  if (!complete || !String(job.query || '').trim() || proposedCount * 2 >= currentCount) {
+  const tooSmall = checked && proposedCount * 2 < currentCount;
+  const swappedCount = checked ? countSwappedPhotos({ job, existingIds, newAssets, removalCount }) : 0;
+  if (!tooSmall && swappedCount * 2 <= currentCount) {
     if (!updateAnyway) return null;
     // The user confirmed a specific change. Even a recovery needs a fresh Run.
     return {
       heldAt, currentCount, proposedCount, removalCount, confirmation: null,
       message: complete
-        ? `The result changed. The album has ${currentCount} photos and there are now ${proposedCount} matches. Choose Run to update the album.`
+        ? `The result changed. This update would now add ${newAssets.length} photo${newAssets.length === 1 ? '' : 's'} and remove ${removalCount}. Choose Run to update the album.`
         : 'The search is incomplete. Choose Run to check again.',
     };
   }
   if (proposedCount && updateAnyway && updateAnyway === updateConfirmation(job, job.lastHold.heldAt, existingIds, desiredIds)) {
     return null;
   }
+  let message = 'No photos matched. This update would empty the album. Try Run again when Immich search is ready.';
+  if (proposedCount) {
+    message = tooSmall
+      ? `This update would remove ${removalCount} of ${currentCount} photos and leave ${proposedCount}. Immich search results may be incomplete.`
+      : `This update would replace ${swappedCount} of ${currentCount} photos with others that were already in Immich. `
+        + 'Immich may still be rebuilding Smart Search. If so, choose Run when it has finished.';
+  }
   return {
     heldAt, currentCount, proposedCount, removalCount,
     confirmation: proposedCount ? updateConfirmation(job, heldAt, existingIds, desiredIds) : null,
-    message: proposedCount
-      ? `This update would remove ${removalCount} of ${currentCount} photos and leave ${proposedCount}. Immich search results may be incomplete.`
-      : 'No photos matched. This update would empty the album. Try Run again when Immich search is ready.',
+    message,
   };
 }
 
-async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway }) {
+async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway, scheduled }) {
   config = albumReadConfig(config, { savedAlbum: true });
   const jobId = job.id;
   const startedAt = new Date();
@@ -350,7 +392,8 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
     const existingIds = await searchAlbumAssetIds({ immich, config, albumId: job.albumId });
     const matchedIds = resolved.assetIds;
     const desiredIds = new Set(matchedIds);
-    const newIds = matchedIds.filter((assetId) => !existingIds.has(assetId));
+    const newAssets = resolved.assets.filter((asset) => !existingIds.has(asset.id));
+    const newIds = newAssets.map((asset) => asset.id);
     // An incomplete All-results traversal is additive only. It cannot
     // establish that an absent photo no longer belongs in the album.
     const removeIds = resolved.reconciliationComplete
@@ -361,7 +404,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
       : null;
 
     const lastHold = albumUpdateHold({
-      job, heldAt: startedAt.toISOString(), existingIds, desiredIds, removalCount: removeIds.length,
+      job, heldAt: startedAt.toISOString(), existingIds, desiredIds, newAssets, removalCount: removeIds.length,
       complete: resolved.reconciliationComplete, updateAnyway,
     });
     if (lastHold) {
@@ -374,8 +417,12 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
 
     // Even a failed request can have changed membership in Immich.
     writesStarted = newIds.length > 0 || removeIds.length > 0;
-    const addedCount = await addAssetsInBatches(immich, job.albumId, newIds);
-    const removedCount = await removeAssetsInBatches(immich, job.albumId, removeIds);
+    const { addedCount, refusedCount } = await addAssetsInBatches(immich, job.albumId, newIds);
+    if (refusedCount > 0 && refusedCount === newIds.length) {
+      throw new SmartAlbumPhotosRefusedError(refusedCount, { keepsOldPhotos: existingIds.size > 0 });
+    }
+    const keptIds = photosToKeep({ removeIds, refusedCount, excludedAssetIds: resolved.excludedAssetIds });
+    const removedCount = await removeAssetsInBatches(immich, job.albumId, removeIds.filter((assetId) => !keptIds.has(assetId)));
     return store.updateJob(jobId, () => ({
       lastRunAt: startedAt.toISOString(),
       lastSuccessAt: new Date().toISOString(),
@@ -392,19 +439,16 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
         truncated: resolved.truncated,
         reconciliationComplete: resolved.reconciliationComplete,
         warnings: resolved.warnings,
+        ...(refusedCount > 0 ? { refusedCount, keptCount: keptIds.size } : {}),
         ...(resolved.bestOf ? { bestOf: resolved.bestOf } : {}),
       },
     }));
   } catch (error) {
-    const nextRunAt = job.smart && job.enabled && job.intervalDays
-      ? computeNextRunAt(startedAt, job.intervalDays).toISOString()
-      : null;
-
+    const outage = await describeOutage(error, immich);
     await store.updateJob(jobId, () => ({
       lastRunAt: startedAt.toISOString(),
-      nextRunAt,
       ...(writesStarted ? { lastHold: null } : {}),
-      lastError: error instanceof Error ? error.message : String(error),
+      ...planAfterFailure({ job, startedAt, scheduled, outage, error }),
     }));
 
     throw error;
@@ -1261,8 +1305,13 @@ const OTHER_LIMIT_ERROR = /(?: traversal limit| is limited to \d+ (?:entries|cha
 // Derived for the home and Albums pages, never stored, so that both show the
 // same number. A paused album isn't expected to update, so it doesn't count.
 export function describeJobUpdates(job) {
+  const scheduled = jobIsScheduled(job);
+  // Not counted while Pictaria tries again soon by itself. A hold still needs
+  // the person, so an album with both does count.
+  const waitingForImmich = scheduled && waitsForShortTry(job);
   return {
-    notUpdating: jobIsScheduled(job) && Boolean(job.lastError || job.lastHold),
+    notUpdating: scheduled && Boolean(job.lastHold || (job.lastError && !waitingForImmich)),
+    waitingForImmich,
     refusedByLimit: typeof job.lastError === 'string'
       && (job.lastError.endsWith(SAVED_ALBUM_KEPT) || OTHER_LIMIT_ERROR.test(job.lastError)),
   };
@@ -1602,16 +1651,31 @@ function tagMatchesValue(tag, value) {
   return candidates.some((candidate) => String(candidate || '').trim().toLowerCase() === normalizedValue);
 }
 
+// Immich answers per photo. "duplicate" means the album has it already. Any
+// other photo it did not add, or left out of its answer, counts as refused.
 async function addAssetsInBatches(immich, albumId, assetIds) {
   let addedCount = 0;
+  let refusedCount = 0;
 
   for (let index = 0; index < assetIds.length; index += ADD_BATCH_SIZE) {
     const batch = assetIds.slice(index, index + ADD_BATCH_SIZE);
     const result = await immich.addAssetsToAlbum(albumId, batch);
-    addedCount += countBulkSuccesses(result, batch.length);
+    const added = countBulkSuccesses(result, batch.length);
+    const duplicates = Array.isArray(result)
+      ? result.filter((entry) => !entry?.success && entry?.error === 'duplicate').length
+      : 0;
+    addedCount += added;
+    refusedCount += Math.max(0, batch.length - added - duplicates);
   }
 
-  return addedCount;
+  return { addedCount, refusedCount };
+}
+
+// One old photo stays for each refused new one, so the album keeps its size.
+// The membership read is newest first, so these are the newest of the photos
+// that would have gone. A blanket-excluded photo never stays.
+function photosToKeep({ removeIds, refusedCount, excludedAssetIds }) {
+  return new Set(removeIds.filter((assetId) => !excludedAssetIds.has(assetId)).slice(0, refusedCount));
 }
 
 async function removeAssetsInBatches(immich, albumId, assetIds) {

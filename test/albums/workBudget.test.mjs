@@ -196,8 +196,8 @@ test('a scheduled album that is really too large is refused without any Immich r
   await scheduler.tick();
   assert.equal(log.mock.callCount(), 1);
 
-  assert.deepEqual(describeJobUpdates(job), { notUpdating: true, refusedByLimit: true });
-  assert.doesNotMatch(readFileSync(file, 'utf8'), /notUpdating|refusedByLimit/);
+  assert.deepEqual(describeJobUpdates(job), { notUpdating: true, waitingForImmich: false, refusedByLimit: true });
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /notUpdating|waitingForImmich|refusedByLimit/);
 });
 
 test('an album that passes the search count still stops at 500 real requests, before any write', async (t) => {
@@ -209,7 +209,7 @@ test('an album that passes the search count still stops at 500 real requests, be
     + 'Create a new album with fewer people, tags, cities or countries. Photos already in this album stay.';
   await assert.rejects(runSmartAlbumJob({ immich, store, config, jobId: 'rule' }), { message });
   assert.deepEqual(immich.calls, { reads: 500, writes: 0, created: 0 });
-  assert.deepEqual(describeJobUpdates(await store.getJob('rule')), { notUpdating: true, refusedByLimit: true });
+  assert.deepEqual(describeJobUpdates(await store.getJob('rule')), { notUpdating: true, waitingForImmich: false, refusedByLimit: true });
 });
 
 test('the time and photo limits stop an update with their own text and no write', async (t) => {
@@ -281,7 +281,7 @@ test('an album that outgrew the pages of one search is refused by a limit too', 
     message: 'Immich Smart Album membership search exceeded its 2-page traversal limit.',
   });
   assert.equal(immich.calls.writes, writes);
-  assert.deepEqual(describeJobUpdates(await store.getJob('rule')), { notUpdating: true, refusedByLimit: true });
+  assert.deepEqual(describeJobUpdates(await store.getJob('rule')), { notUpdating: true, waitingForImmich: false, refusedByLimit: true });
   const legacy = 'Immich blanket-exclusion search reached its 104-request legacy traversal limit.';
   assert.equal(describeJobUpdates({ lastError: legacy }).refusedByLimit, true);
 });
@@ -306,7 +306,7 @@ test('only scheduled albums count as not updating', () => {
   assert.equal(count({ lastError: 'Immich request failed', enabled: false, scheduleQuarantined: true }), false);
   assert.equal(describeJobUpdates({ ...scheduled, lastError: 'Immich request failed' }).refusedByLimit, false);
   // A damaged value in one rule must not take the whole list down.
-  assert.deepEqual(describeJobUpdates({ ...scheduled, lastError: { message: 'x' } }), { notUpdating: true, refusedByLimit: false });
+  assert.deepEqual(describeJobUpdates({ ...scheduled, lastError: { message: 'x' } }), { notUpdating: true, waitingForImmich: false, refusedByLimit: false });
   // Refused before PIC-558: the next try can succeed, so the page may say so.
   assert.equal(describeJobUpdates({ ...scheduled, lastError: 'Smart Album filters could require 501 upstream requests; the limit is 500.' }).refusedByLimit, false);
 });

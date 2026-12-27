@@ -314,6 +314,18 @@ Immich before 3.1 needs more requests for the same album. The home page and the
 Albums page now show which albums are not updating. See
 [When an album is not updating](ALBUMS.md#when-an-album-is-not-updating).
 
+Smart Album updates also protect the photos in an album better:
+
+- When Immich refuses new photos, old ones stay in their place. If it refuses
+  all of them, nothing is removed.
+- When Immich does not answer, Pictaria tries again after 15 minutes, then after
+  1, 4, and 12 more hours, before it waits for the next normal update.
+- A ranked album of at least 10 photos waits for you when an update would replace
+  more than half of it with photos that were already in Immich. Best of and
+  filter-only albums are not affected. Choose **Update anyway** if you expect
+  the change. See
+  [When an album stays unchanged](ALBUMS.md#when-an-album-stays-unchanged).
+
 **Rollback to v1.2.7 or earlier.** The upgrade to v1.3 migrates persistent
 state. Stop the Server and restore the **complete pre-migration snapshot**
 as described in [Rolling back](#rolling-back). Reducing the group count

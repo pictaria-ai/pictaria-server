@@ -7,10 +7,12 @@ import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 
 import { SmartAlbumStore } from '../../src/albums/store.mjs';
+import { ImmichApiError } from '../../src/immich.mjs';
 import { createAlbumsRoutes } from '../../src/routes/albums.mjs';
 import { cleanupAfter, findChrome, launchChrome, ROOT } from './harness.mjs';
 
-// Albums that are not updating, on the home page and the Albums page (PIC-558).
+// Albums that are not updating, on the home page and the Albums page (PIC-558),
+// and the rows for refused photos, short tries and swapped albums (PIC-553).
 // The pages, rule store and album routes are the real ones. Immich, the other
 // API answers, and every album, person and place are made up here.
 
@@ -50,10 +52,19 @@ async function startFixture(track, rules) {
     });
   }
   const immich = {
-    down: false,
-    async getServerVersion() { if (this.down) throw new Error(TIMED_OUT); return { major: 4, minor: 0, patch: 1 }; },
-    async searchMetadata() { return { assets: { items: [{ id: 'photo', type: 'IMAGE' }], nextPage: null } }; },
-    async addAssetsToAlbum(albumId, ids) { return ids.map((id) => ({ id, success: true })); },
+    failure: null,
+    members: ['photo'],
+    matches: ['photo'],
+    refuses: () => false,
+    page: (ids) => ({ assets: { items: ids.map((id) => ({ id, type: 'IMAGE', createdAt: daysFromNow(-60) })), nextPage: null } }),
+    async getServerVersion() { if (this.failure) throw this.failure; return { major: 4, minor: 0, patch: 1 }; },
+    async searchMetadata(body) { return this.page(body.albumIds ? this.members : this.matches); },
+    async searchSmart() { if (this.failure) throw this.failure; return this.page(this.matches); },
+    async listTags() { return []; },
+    async createAlbum() { return { id: 'new-album' }; },
+    async addAssetsToAlbum(albumId, ids) {
+      return ids.map((id) => (this.refuses(id) ? { id, success: false, error: 'no_permission' } : { id, success: true }));
+    },
     async removeAssetsFromAlbum(albumId, ids) { return ids.map((id) => ({ id, success: true })); },
   };
   const albums = createAlbumsRoutes({
@@ -159,11 +170,11 @@ test('albums that are not updating are named on the Albums page and counted on t
   }
 
   // A failing run of a healthy album shows right away, and a good one clears it.
-  immich.down = true;
+  immich.failure = new Error(TIMED_OUT);
   await run('garden', TIMED_OUT);
   assert.match(await text('#job-garden .job-failed'), /^Not updated since /);
   assert.match(await text('#jobsNotice'), /^4 albums are not updating: /);
-  immich.down = false;
+  immich.failure = null;
   await run('garden', 'Added ');
   await run('failed', 'Added ');
   assert.equal(await text('#job-garden .job-failed'), null);
@@ -176,4 +187,124 @@ test('albums that are not updating are named on the Albums page and counted on t
   await page.navigate(`${base}/albums.html`);
   await page.waitFor('document.querySelectorAll(".job-row").length === 3');
   assert.equal(await page.evaluate('document.querySelector("#jobsNotice").hidden'), true);
+});
+
+test('rows for refused photos, short tries and swapped albums', { timeout: 120_000 }, async (t) => {
+  if (!findChrome()) return t.skip('Chrome required');
+  const track = cleanupAfter(t);
+  const old = (count) => names('old', count);
+  const { base, immich, store } = await startFixture(track, [
+    { id: 'lighthouses', albumName: 'Lighthouses', query: 'lighthouse', filters: { excludeTags: [] }, includeAllResults: false, maxResults: 120 },
+    { id: 'garden', albumName: 'Garden in bloom', filters: { cities: ['Port Alder'], excludeTags: [] } },
+  ]);
+  const browser = track(await launchChrome());
+  const page = await browser.newPage();
+  const text = (selector) => page.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
+  const day = (iso) => page.evaluate(`new Date(${JSON.stringify(iso)}).toLocaleDateString([], { month: 'long', day: 'numeric' })`);
+  const time = (iso) => page.evaluate(`new Date(${JSON.stringify(iso)}).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })`);
+  const openAlbums = async () => {
+    await page.navigate(`${base}/albums.html?case=${Math.random().toString(36).slice(2)}`);
+    await page.waitFor('document.querySelectorAll(".job-row").length === 2 && !document.querySelector("#refreshButton").disabled');
+  };
+  const click = async (selector, toast) => {
+    await page.evaluate(`document.querySelector('#toast').textContent = ''; document.querySelector(${JSON.stringify(selector)}).click()`);
+    await page.waitFor(`document.querySelector('#toast').textContent.startsWith(${JSON.stringify(toast)}) && !document.querySelector('#refreshButton').disabled`);
+  };
+  const run = (id, toast) => click(`#job-${id} .job-controls button`, toast);
+  const fits = async () => {
+    for (const [width, mobile] of [[1280, false], [390, true], [320, true]]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile });
+      assert.deepEqual(await page.evaluate(`({
+        pageScrolls: document.documentElement.scrollWidth > innerWidth,
+        clipped: [...document.querySelectorAll('.job-hold, .job-failed, #jobsNotice')].some((box) => box.scrollWidth > box.clientWidth),
+      })`), { pageScrolls: false, clipped: false }, `${width}px`);
+    }
+  };
+  await openAlbums();
+
+  // One of five new photos refused: updated, so nothing is "not updating".
+  immich.members = old(50);
+  immich.matches = [...names('new', 5), ...old(50).slice(5)];
+  immich.refuses = (id) => id === 'new 3';
+  await run('garden', 'Added 4 new assets. Removed 4 ');
+  let next = await day((await store.getJob('garden')).nextRunAt);
+  assert.equal(await text('#job-garden .job-hold'),
+    `Partly updated. Immich refused 1 of 5 new photos, so 1 older photo stays in its place. Pictaria tries again on ${next}. Choose Run to try sooner.`);
+  assert.equal(await text('#job-garden .job-failed'), null);
+  assert.equal(await page.evaluate('document.querySelector("#jobsNotice").hidden'), true);
+  await fits();
+
+  immich.refuses = (id) => ['new 3', 'new 4'].includes(id);
+  await run('garden', 'Added 3 new assets. Removed 3 ');
+  assert.match(await text('#job-garden .job-hold'), /^Partly updated\. Immich refused 2 of 5 new photos, so 2 older photos stay in their place\. /);
+
+  // All refused.
+  const since = await day((await store.getJob('garden')).lastSuccessAt);
+  immich.refuses = () => true;
+  await run('garden', 'Immich refused all 5 new photos');
+  next = await day((await store.getJob('garden')).nextRunAt);
+  assert.equal(await text('#job-garden .job-failed'),
+    `Not updated since ${since}. Immich refused all 5 new photos, so the album keeps its old ones. Pictaria tries again on ${next}. Choose Run to try sooner.`);
+  assert.equal(await text('#job-garden .job-hold'), null);
+  assert.equal(await text('#jobsNotice'), '1 album is not updating: Garden in bloom.');
+
+  // No answer from Immich: waiting for a short try, and not counted.
+  immich.failure = new ImmichApiError(TIMED_OUT);
+  await run('garden', TIMED_OUT);
+  assert.equal(await text('#job-garden .job-failed'), null);
+  assert.match(await text('#job-garden .job-hold'),
+    /^Waiting for Immich\. Immich did not answer within 60 seconds\. Pictaria tries again (today|tomorrow) at .+\. Choose Run to try sooner\.$/);
+  assert.equal(await page.evaluate('document.querySelector("#jobsNotice").hidden'), true);
+  await page.navigate(base);
+  await page.waitFor('document.getElementById("albumsStatus").textContent !== "—"');
+  assert.deepEqual(await page.evaluate('({ text: albumsStatus.textContent, dot: albumsDot.className })'), { text: '2 albums · 2 scheduled', dot: 'p-dot ok' });
+
+  // The words for the day, and none for a try that is already due.
+  const localTime = (days, hours, minutes) => {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    date.setHours(hours, minutes, 0, 0);
+    return date.getTime();
+  };
+  for (const [nextRunAt, wait, sentence] of [
+    [localTime(0, 23, 59), 15 * 60_000, ' Pictaria tries again today at TIME. Choose Run to try sooner.'],
+    [localTime(1, 4, 45), 12 * 3_600_000, ' Pictaria tries again tomorrow at TIME. Choose Run to try sooner.'],
+    [Date.now() - 60_000, 15 * 60_000, ''],
+  ]) {
+    await store.updateJob('garden', () => ({
+      lastError: 'Immich is in maintenance mode.', lastRunAt: new Date(nextRunAt - wait).toISOString(), nextRunAt: new Date(nextRunAt).toISOString(),
+    }));
+    await openAlbums();
+    assert.equal(await text('#job-garden .job-hold'), `Waiting for Immich. Immich is in maintenance mode.${sentence.replace('TIME', await time(nextRunAt))}`);
+    await fits();
+  }
+
+  // A text search that would swap most of the album, then a changed result.
+  immich.failure = null;
+  immich.refuses = () => false;
+  immich.members = old(120);
+  immich.matches = [...names('other', 119), 'old 120'];
+  await run('lighthouses', 'Album unchanged');
+  assert.equal(await text('#job-lighthouses .job-hold'), 'Album unchanged. This update would replace 119 of 120 photos with others that were already in Immich. '
+    + 'Immich may still be rebuilding Smart Search. If so, choose Run when it has finished.Update anyway');
+  assert.equal(await text('#jobsNotice'), '1 album is not updating: Lighthouses.');
+  await fits();
+  immich.matches = [...names('other', 3), ...old(120).slice(3)];
+  await click('#job-lighthouses .job-hold button', 'Album unchanged');
+  assert.equal(await text('#job-lighthouses .job-hold'),
+    'Album unchanged. The result changed. This update would now add 3 photos and remove 3. Choose Run to update the album.');
+
+  // A new album whose photos are all refused shows without a page refresh.
+  immich.members = [];
+  immich.matches = names('boat', 50);
+  immich.refuses = () => true;
+  await page.evaluate(`
+    document.querySelector('#albumNameInput').value = 'Old harbour';
+    document.querySelector('#queryInput').value = 'harbour';
+  `);
+  await click('#createButton', 'Immich refused all 50 photos.');
+  const created = (await store.listJobs()).find((job) => job.albumName === 'Old harbour');
+  assert.equal(await text(`[id="job-${created.id}"] .job-failed`),
+    `Never updated. Immich refused all 50 photos. Pictaria tries again on ${await day(created.nextRunAt)}. Choose Run to try sooner.`);
+  assert.equal(await page.evaluate('document.querySelectorAll(".job-row").length'), 3);
 });

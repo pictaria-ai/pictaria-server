@@ -81,6 +81,7 @@ export class SmartAlbumScheduler {
           config: this.config,
           enrichRepo: this.enrichRepo,
           jobId: job.id,
+          scheduled: true,
         });
       } catch (error) {
         if (error?.code === 'job_running') {

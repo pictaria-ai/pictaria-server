@@ -192,6 +192,10 @@ for (const count of [59, 60, 100, 120]) {
   test('120 to ' + count + ' compares final sizes, even with replacement photos', async t => {
     const { immich, members, run, writes } = await fixture(t, { maxResults: 120, includeAllResults: false });
     immich.matches = ids(count, 'replacement');
+    // Uploaded since the last update: older replacements get their own check.
+    immich.searchSmart = async () => ({ assets: {
+      items: immich.matches.map(id => ({ id, type: 'IMAGE', createdAt: '2025-01-05T00:00:00.000Z' })), nextPage: null,
+    } });
     const result = await run();
     if (count < 60) {
       assert.deepEqual(writes, []);
@@ -225,7 +229,7 @@ test('a confirmation does not apply a different update even if search has recove
   const held = await run();
   immich.matches = ids(100);
   const changed = await run(held.lastHold.confirmation);
-  assert.match(changed.lastHold.message, /120.*100/);
+  assert.equal(changed.lastHold.message, 'The result changed. This update would now add 0 photos and remove 20. Choose Run to update the album.');
   assert.equal(changed.lastHold.confirmation, null);
   assert.deepEqual(writes, []);
   assert.equal((await run()).lastResult.removedCount, 20);
