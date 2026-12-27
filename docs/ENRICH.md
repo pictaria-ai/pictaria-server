@@ -1200,12 +1200,9 @@ captions now** (next to the setting) queues everything enriched before you
 turned it on. Writes happen in the background from a durable queue — safe to
 restart mid-way, and a Curate decision sync never waits behind them.
 
-Compatibility note: the write uses Immich's `PUT /assets/:id`, which Immich
-v3 marks deprecated in favor of an identical PATCH route. The old route
-still works on every supported Immich version and the replacement is not yet
-published in Immich's API spec, so Pictaria deliberately stays on PUT — the
-switch is tracked and will happen once the replacement is public and the
-supported-version floor allows it.
+Compatibility note: the write uses Immich's `PATCH /assets/{id}` on Immich 3.0
+and newer, and `PUT /assets/{id}` on Immich 2.x. See
+[Immich compatibility](IMMICH-COMPATIBILITY.md#other-compatibility-caveat).
 
 ## Image embeddings
 

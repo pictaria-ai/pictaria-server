@@ -18,6 +18,14 @@ All notable changes to Pictaria Server are documented here. This project follows
   Node 23 and 25 are already end-of-life. This runtime change alone does not
   change Pictaria's persistent-state contracts or database schemas.
 
+### Changed
+
+- Caption writeback now uses `PATCH /assets/{id}` on Immich 3.0 and newer
+  (PIC-495). Immich marks the older `PUT` for removal in Immich 5. Immich 2.x
+  has no `PATCH` and still gets `PUT`, and so does an Immich whose version
+  cannot be read. See
+  [Immich compatibility](docs/IMMICH-COMPATIBILITY.md#other-compatibility-caveat).
+
 ### Development
 
 - Raise the limit in Settings → Location Groups from 50 to 500 (PIC-559).

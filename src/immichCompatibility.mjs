@@ -26,6 +26,11 @@ export function isImmichVersionSupported(version) {
   return Boolean(version && version.major >= MINIMUM_IMMICH_MAJOR);
 }
 
+// PATCH /assets/{id} exists from Immich 3.0. An unknown version does not count.
+export function servesAssetPatch(version) {
+  return Boolean(version && version.major >= 3);
+}
+
 function isNonNegativeInteger(value) {
   return Number.isInteger(value) && value >= 0;
 }

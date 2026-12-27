@@ -109,13 +109,17 @@ export class CaptionWritebackService {
         await this.#sleep(IDLE_POLL_MS);
         continue;
       }
+      // Once per batch, so an Immich upgrade is noticed without a restart, and
+      // before any description is read: asking between that read and the write
+      // would leave more time for a person's edit to be overwritten.
+      const updateMethod = await this.immich.assetUpdateMethod();
       let hadError = false;
       for (const item of batch) {
         if (this._stopRequested || !this.config.enrichEnabled || !this.config.captionWriteback) {
           break;
         }
         try {
-          await this.pushOne(item);
+          await this.pushOne(item, updateMethod);
           this._lastError = null;
         } catch (error) {
           hadError = true;
@@ -136,7 +140,7 @@ export class CaptionWritebackService {
     }
   }
 
-  async pushOne(item) {
+  async pushOne(item, updateMethod) {
     if (!this.config.enrichEnabled || !this.config.captionWriteback) return;
     const caption = typeof item.caption === 'string' ? item.caption.trim() : '';
     if (!caption) {
@@ -160,7 +164,7 @@ export class CaptionWritebackService {
     }
 
     if (!this.config.enrichEnabled || !this.config.captionWriteback) return;
-    await this.immich.updateAsset(item.assetId, { description: caption });
+    await this.immich.updateAsset(item.assetId, { description: caption }, { method: updateMethod });
     this.repo.captionWritebackMark(item.assetId, { status: 'written', writtenDescription: caption });
     this._sessionWritten += 1;
     if (this._sessionWritten % 500 === 0) {

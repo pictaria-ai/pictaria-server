@@ -300,3 +300,103 @@ test('listTags keeps legacy tolerant reads but offers fail-closed Smart Album re
     (error) => error?.code === 'invalid_upstream_pagination' && /invalid response/.test(error.message),
   );
 });
+
+// --- asset updates: PATCH or PUT ---
+
+// answers: "METHOD /path" → { status, body }, or an Error to fail like a lost
+// connection. Records every request.
+function scriptedClient(answers) {
+  const requests = [];
+  const client = new ImmichClient({
+    baseUrl: 'http://immich.test',
+    apiKey: 'test-key',
+    fetchImpl: async (url, { method, headers, body }) => {
+      const { pathname } = new URL(url);
+      requests.push({ method, pathname, headers, body });
+      const answer = answers[`${method} ${pathname}`];
+      if (answer instanceof Error) throw answer;
+      const { status = 200, body: text = '{"id":"photo 1"}' } = answer ?? {
+        status: 404, body: JSON.stringify({ message: `Cannot ${method} ${pathname}` }),
+      };
+      return new Response(text, { status, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  return { client, requests };
+}
+
+const PHOTO = '/api/assets/photo%201';
+const methodsSent = (requests) => requests.map(({ method }) => method);
+
+test('the update method follows the version Immich reports', async () => {
+  // Payload shapes as in Immich's source: 2.7.5 has no prerelease field, and
+  // 4.0 adds featureLevel.
+  for (const [version, method] of [
+    [{ major: 2, minor: 0, patch: 0 }, 'PUT'],
+    [{ major: 2, minor: 7, patch: 5 }, 'PUT'],
+    [{ major: 3, minor: 0, patch: 0, prerelease: null }, 'PATCH'],
+    [{ major: 3, minor: 4, patch: 3, prerelease: null, featureLevel: 0 }, 'PATCH'],
+    [{ major: 4, minor: 0, patch: 1, prerelease: null, featureLevel: 1 }, 'PATCH'],
+    [{ major: 5, minor: 0, patch: 0, prerelease: null, featureLevel: 2 }, 'PATCH'],
+  ]) {
+    const { client, requests } = scriptedClient({ 'GET /api/server/version': { body: JSON.stringify(version) } });
+    assert.equal(await client.assetUpdateMethod(), method, JSON.stringify(version));
+    assert.deepEqual(requests.map((request) => `${request.method} ${request.pathname}`), ['GET /api/server/version']);
+  }
+});
+
+test('an unknown version means PUT and is never an error', async () => {
+  for (const answer of [
+    { body: '{}' },
+    { body: '' },
+    { body: '{"major":"4","minor":0,"patch":1}' },
+    { body: '<html>sign in</html>' },
+    { status: 401, body: '{"message":"no"}' },
+    { status: 404, body: '{"message":"Cannot GET /api/server/version"}' },
+    { status: 502, body: 'bad gateway' },
+    new TypeError('fetch failed'),
+  ]) {
+    const { client } = scriptedClient({ 'GET /api/server/version': answer });
+    assert.equal(await client.assetUpdateMethod(), 'PUT', JSON.stringify(answer));
+  }
+});
+
+test('PATCH and PUT send the same address, headers and body', async () => {
+  for (const method of ['PATCH', 'PUT']) {
+    const { client, requests } = scriptedClient({ [`${method} ${PHOTO}`]: {} });
+    assert.deepEqual(await client.updateAsset('photo 1', { description: 'A lake.' }, { method }), { id: 'photo 1' });
+    assert.deepEqual(requests, [{
+      method,
+      pathname: PHOTO,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'x-api-key': 'test-key' },
+      body: '{"description":"A lake."}',
+    }]);
+  }
+});
+
+test('a PATCH answered with 404 or 405 is sent once more as PUT', async () => {
+  for (const status of [404, 405]) {
+    const { client, requests } = scriptedClient({ [`PATCH ${PHOTO}`]: { status, body: '' }, [`PUT ${PHOTO}`]: {} });
+    assert.deepEqual(await client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PATCH' }), { id: 'photo 1' });
+    assert.deepEqual(methodsSent(requests), ['PATCH', 'PUT']);
+    assert.equal(requests[1].body, requests[0].body);
+  }
+
+  const { client, requests } = scriptedClient({});
+  await assert.rejects(client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PATCH' }),
+    (error) => error.status === 404 && error.request === 'PUT /assets/photo%201');
+  assert.deepEqual(methodsSent(requests), ['PATCH', 'PUT']);
+});
+
+test('no other failure of PATCH leads to a second request, and PUT never turns into PATCH', async () => {
+  for (const answer of [{ status: 400 }, { status: 401 }, { status: 403 }, { status: 500 }, { status: 502 },
+    { body: 'not JSON' }, new TypeError('fetch failed')]) {
+    const { client, requests } = scriptedClient({ [`PATCH ${PHOTO}`]: answer, [`PUT ${PHOTO}`]: {} });
+    await assert.rejects(client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PATCH' }));
+    assert.deepEqual(methodsSent(requests), ['PATCH'], JSON.stringify(answer));
+  }
+  for (const status of [404, 405]) {
+    const { client, requests } = scriptedClient({ [`PUT ${PHOTO}`]: { status }, [`PATCH ${PHOTO}`]: {} });
+    await assert.rejects(client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PUT' }), { status });
+    assert.deepEqual(methodsSent(requests), ['PUT']);
+  }
+});

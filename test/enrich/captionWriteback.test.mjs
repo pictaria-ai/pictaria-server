@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { Repository } from '../../src/enrich/repository.mjs';
 import { CaptionWritebackService } from '../../src/enrich/captionWriteback.mjs';
-import { ImmichApiError } from '../../src/immich.mjs';
+import { ImmichApiError, ImmichClient } from '../../src/immich.mjs';
 
 async function withRepo(work) {
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-capwb-'));
@@ -53,6 +53,9 @@ function fakeImmich({ descriptions = {}, missing = [] } = {}) {
         throw new ImmichApiError('Not found or no asset.read access', 400);
       }
       return { id: assetId, type: 'IMAGE', exifInfo: { description: descriptions[assetId] ?? '' } };
+    },
+    async assetUpdateMethod() {
+      return 'PATCH';
     },
     async updateAsset(assetId, body) {
       updates.push({ assetId, ...body });
@@ -401,4 +404,151 @@ test('disabling Enrich during the description read leaves the caption pending wi
     await worker.pushOne(repo.captionWritebackNext(1)[0]);
     assert.equal(immich.updates.length, 0); assert.equal(worker.status().pending, 1);
   });
+});
+
+// --- PATCH or PUT, through the real client ---
+
+// A small Immich behind fetch. serves: the methods of /assets/{id}; version:
+// the answer of /server/version, or null when it cannot be read. onUpdate may
+// return a Response to answer an update differently.
+function versionedImmich({ version, serves = ['PUT', 'PATCH'], descriptions = {}, onUpdate = () => null }) {
+  const requests = [];
+  const state = { version, serves, descriptions, requests };
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  state.client = new ImmichClient({
+    baseUrl: 'http://immich.test',
+    apiKey: 'test-key',
+    fetchImpl: async (url, { method, body }) => {
+      const path = new URL(url).pathname.replace('/api', '');
+      requests.push(`${method} ${path}`);
+      if (path === '/server/version') return state.version ? json(state.version) : json({ message: 'bad gateway' }, 502);
+      const id = path.replace('/assets/', '');
+      const photo = () => json({ id, type: 'IMAGE', exifInfo: { description: state.descriptions[id] ?? '' } });
+      if (method === 'GET') return photo();
+      if (!state.serves.includes(method)) return json({ message: `Cannot ${method} /api${path}` }, 404);
+      const answer = onUpdate({ method, id, description: JSON.parse(body).description, state });
+      if (answer) return answer;
+      state.descriptions[id] = JSON.parse(body).description;
+      return photo();
+    },
+  });
+  return state;
+}
+
+async function runWorker(repo, client, work) {
+  const worker = service(repo, client);
+  worker.start();
+  try {
+    await work({
+      worker,
+      // Skips the pause after an error.
+      retry: async () => { await until(() => worker._wake); worker.wake(); },
+    });
+  } finally {
+    await worker.stop();
+  }
+}
+
+test('captions are written with PATCH from Immich 3.0 and with PUT on 2.x or an unknown version', async () => {
+  for (const [version, serves, method] of [
+    [{ major: 2, minor: 7, patch: 5 }, ['PUT'], 'PUT'],
+    [{ major: 3, minor: 4, patch: 3, prerelease: null }, ['PUT', 'PATCH'], 'PATCH'],
+    [{ major: 4, minor: 0, patch: 1, prerelease: null }, ['PUT', 'PATCH'], 'PATCH'],
+    [{ major: 5, minor: 0, patch: 0, prerelease: null }, ['PATCH'], 'PATCH'],
+    [null, ['PUT'], 'PUT'],
+    [null, ['PUT', 'PATCH'], 'PUT'],
+  ]) {
+    await withRepo(async (repo) => {
+      for (const id of ['a1', 'a2']) enrich(repo, id, `Caption of ${id}.`);
+      repo.captionWritebackEnqueue(['a1', 'a2']);
+      const immich = versionedImmich({ version, serves });
+      await runWorker(repo, immich.client, async ({ worker }) => {
+        await until(() => repo.captionWritebackCounts().written === 2);
+        assert.equal(worker.status().lastError, null);
+      });
+      // The version is asked once, and never between a photo's read and write.
+      assert.deepEqual(immich.requests, ['GET /server/version',
+        'GET /assets/a1', `${method} /assets/a1`, 'GET /assets/a2', `${method} /assets/a2`]);
+      assert.deepEqual(immich.descriptions, { a1: 'Caption of a1.', a2: 'Caption of a2.' });
+    });
+  }
+});
+
+test('an Immich upgrade changes the method without a restart', async () => {
+  await withRepo(async (repo) => {
+    for (const id of ['a1', 'a2']) enrich(repo, id, `Caption of ${id}.`);
+    const immich = versionedImmich({ version: { major: 2, minor: 7, patch: 5 }, serves: ['PUT'] });
+    await runWorker(repo, immich.client, async ({ worker, retry }) => {
+      worker.enqueue(['a1']);
+      await until(() => repo.captionWritebackCounts().written === 1);
+      immich.version = { major: 5, minor: 0, patch: 0, prerelease: null };
+      immich.serves = ['PATCH'];
+      worker.enqueue(['a2']);
+      await retry();
+      await until(() => repo.captionWritebackCounts().written === 2);
+    });
+    assert.deepEqual(immich.requests.filter((request) => /^(PUT|PATCH) /.test(request)), ['PUT /assets/a1', 'PATCH /assets/a2']);
+  });
+});
+
+test('a PATCH that is refused and its PUT cost one attempt together, up to the usual five', async () => {
+  await withRepo(async (repo) => {
+    enrich(repo, 'a1', 'A lake.');
+    repo.captionWritebackEnqueue(['a1']);
+    const immich = versionedImmich({ version: { major: 4, minor: 0, patch: 1, prerelease: null }, serves: [] });
+    const updates = () => immich.requests.filter((request) => /^(PUT|PATCH) /.test(request)).length;
+    await runWorker(repo, immich.client, async ({ retry }) => {
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        await until(() => row(repo, 'a1').attempts === attempt);
+        assert.equal(updates(), attempt * 2);
+        assert.equal(row(repo, 'a1').status, attempt < 5 ? 'pending' : 'failed');
+        if (attempt < 5) await retry();
+      }
+    });
+    assert.equal(row(repo, 'a1').last_error, 'Cannot PUT /api/assets/a1');
+    // Still there for Write existing captions now.
+    assert.equal(repo.captionWritebackBackfill(), 1);
+  });
+});
+
+test('an unreadable version costs no attempt of its own', async () => {
+  await withRepo(async (repo) => {
+    enrich(repo, 'a1', 'A lake.');
+    repo.captionWritebackEnqueue(['a1']);
+    // An Immich 5 whose version cannot be read at first: PUT is refused once.
+    const immich = versionedImmich({ version: null, serves: ['PATCH'] });
+    await runWorker(repo, immich.client, async ({ retry }) => {
+      await until(() => row(repo, 'a1').attempts === 1);
+      assert.equal(row(repo, 'a1').status, 'pending');
+      immich.version = { major: 5, minor: 0, patch: 0, prerelease: null };
+      await retry();
+      await until(() => row(repo, 'a1').status === 'written');
+    });
+    assert.equal(row(repo, 'a1').attempts, 1);
+    assert.deepEqual(immich.requests.filter((request) => /^(PUT|PATCH) /.test(request)), ['PUT /assets/a1', 'PATCH /assets/a1']);
+  });
+});
+
+test('a PATCH whose answer is lost is not written twice, and a later edit by a person is kept', async () => {
+  for (const [afterwards, status] of [['A lake.', 'written'], ['My own words', 'skipped']]) {
+    await withRepo(async (repo) => {
+      enrich(repo, 'a1', 'A lake.');
+      repo.captionWritebackEnqueue(['a1']);
+      const immich = versionedImmich({
+        version: { major: 4, minor: 0, patch: 1, prerelease: null },
+        onUpdate: ({ id, state }) => {
+          state.descriptions[id] = afterwards;
+          return new Response('bad gateway', { status: 502 });
+        },
+      });
+      await runWorker(repo, immich.client, async ({ retry }) => {
+        await until(() => row(repo, 'a1').attempts === 1);
+        await retry();
+        await until(() => row(repo, 'a1').status !== 'pending');
+      });
+      assert.equal(row(repo, 'a1').status, status);
+      assert.equal(immich.descriptions.a1, afterwards);
+      assert.equal(immich.requests.filter((request) => /^(PUT|PATCH) /.test(request)).length, 1);
+    });
+  }
 });
