@@ -25,7 +25,6 @@ const OTHER_ANSWERS = {
   '/api/insights': {},
   '/api/frame/status': {},
   '/api/frame/stats': { ledgerAvailable: false },
-  '/api/enrich/embeddings': { enabled: false },
 };
 
 export async function startFixture(track, rules) {
