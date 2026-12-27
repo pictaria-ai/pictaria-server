@@ -586,8 +586,9 @@ function renderJob(job) {
 
 function describeJobFailure(job) {
   const reason = /[.!?]$/.test(job.lastError) ? job.lastError : `${job.lastError}.`;
-  // An album refused by a limit would most likely be refused again.
-  if (job.refusedByLimit || !job.notUpdating || !job.nextRunAt) {
+  // An album refused by a limit would most likely be refused again, and an
+  // overdue one is about to run: neither gets a day for the next try.
+  if (job.refusedByLimit || !job.notUpdating || !(new Date(job.nextRunAt) > new Date())) {
     return reason;
   }
   return `${reason} Pictaria tries again on ${formatDay(job.nextRunAt)}. Choose Run to try sooner.`;

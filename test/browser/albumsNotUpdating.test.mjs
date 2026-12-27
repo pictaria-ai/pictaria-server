@@ -142,7 +142,11 @@ test('albums that are not updating are named on the Albums page and counted on t
   assert.match(await text('#job-garden .job-meta'), /Last run: /);
   assert.deepEqual(await home(), { text: '5 albums · 3 not updating', dot: 'p-dot warn' });
 
+  // Due already, for example after downtime: no promise for a day in the past.
+  await store.updateJob('failed', () => ({ nextRunAt: daysFromNow(-1) }));
   await openAlbums();
+  assert.equal(await text('#job-failed .job-failed'), `Not updated since ${await day(snow.lastSuccessAt)}. ${TIMED_OUT}.`);
+
   await page.evaluate('document.querySelectorAll("#jobsNotice a")[2].click()');
   assert.equal(await page.evaluate('document.activeElement.id'), 'job-refused');
 

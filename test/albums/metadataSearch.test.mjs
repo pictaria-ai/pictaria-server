@@ -210,6 +210,28 @@ test('the shared budget bounds work across calls, partitions and retries', async
   assert.ok(immich.calls.length <= 500);
 });
 
+test('the shared limits never turn a legacy read into a partial result', async t => {
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  const filters = { visibility: 'timeline' };
+  const large = mockLibrary(Array.from({ length: 2500 }, (_, i) => makeAsset(i)));
+
+  const requests = albumReadConfig(config);
+  const empty = mockLibrary([]);
+  // One version lookup, then a page and a count each: 495 requests. The 5 that
+  // are left are enough for the large read's first window, not for all of them.
+  for (let i = 0; i < 247; i++) await readMetadataAssets({ immich: empty, config: requests, filters });
+  await assert.rejects(readMetadataAssets({ immich: large, config: requests, filters, allowPartial: true }),
+    /stopped at 500 Immich requests/);
+
+  const time = albumReadConfig(config);
+  const slow = mockLibrary(large.assets);
+  const searchMetadata = slow.searchMetadata;
+  slow.searchMetadata = async body => { clock += 140_000; return searchMetadata(body); };
+  await assert.rejects(readMetadataAssets({ immich: slow, config: time, filters, allowPartial: true }),
+    /stopped after 5 minutes/);
+});
+
 test('partial matching adds verified candidates but preserves existing nonmatching members', async () => {
   const assets = Array.from({ length: 12000 }, (_, i) => makeAsset(i, i * 10, { tagIds: ['include'] }));
   const retained = makeAsset(20000, -10, { tagIds: [] });

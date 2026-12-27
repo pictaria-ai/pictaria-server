@@ -449,8 +449,13 @@ async function resolveAlbumAssets({
   const normalizedFilters = normalizeFilters(filters);
   const normalizedQuery = String(query || '').trim();
   assertBoundedString(normalizedQuery, 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
-  assertSmartAlbumWorkBudget({ config, query: normalizedQuery, filters: normalizedFilters, savedAlbum });
-  const excluded = await searchExcludedAssetIds({ immich, config, filters: normalizedFilters });
+  const budget = { config, query: normalizedQuery, filters: normalizedFilters, savedAlbum };
+  assertSmartAlbumWorkBudget(budget);
+  const exclusions = await resolveExclusionTagIds(immich, normalizedFilters, config);
+  // One saved exclusion becomes two searches when its tag was renamed and
+  // another tag took the old name, so count again with the real tags.
+  assertSmartAlbumWorkBudget({ ...budget, exclusionTags: exclusions.tagIds.length });
+  const excluded = await searchExcludedAssetIds({ immich, config, exclusions });
 
   if (bestOf && normalizedQuery) {
     if (!enrichRepo) {
@@ -995,8 +1000,7 @@ async function searchAlbumAssetIds({ immich, config, albumId }) {
 
 // Deliberately no visibility filter here: blanket-excluded assets should be
 // found and excluded/removed regardless of archive/hidden status.
-async function searchExcludedAssetIds({ immich, config, filters }) {
-  const { tagIds, unresolvedValues } = await resolveExclusionTagIds(immich, filters, config);
+async function searchExcludedAssetIds({ immich, config, exclusions: { tagIds, unresolvedValues } }) {
   const warnings = unresolvedValues.map(
     (value) => `Blanket exclusion tag not found in Immich, so it is not excluding anything: ${value}`,
   );
@@ -1255,7 +1259,8 @@ function jobIsScheduled(job) {
 export function describeJobUpdates(job) {
   return {
     notUpdating: jobIsScheduled(job) && Boolean(job.lastError || job.lastHold),
-    refusedByLimit: Boolean(job.lastError?.endsWith(SAVED_ALBUM_KEPT)),
+    // The limits of a whole update, or of the pages one search can read.
+    refusedByLimit: Boolean(job.lastError?.endsWith(SAVED_ALBUM_KEPT) || job.lastError?.endsWith(' traversal limit.')),
   };
 }
 
@@ -1368,7 +1373,7 @@ function normalizeExcludeTags(excludeTags, excludeTagIds, excludeTagValues) {
 // one request, so a rule above the limit cannot be read to the end. (A rule
 // with a result limit may stop sooner, but is held to the same count.)
 // albumRead bounds the real requests, time and photos while an update runs.
-export function assertSmartAlbumWorkBudget({ config, query = '', filters, savedAlbum = false }) {
+export function assertSmartAlbumWorkBudget({ config, query = '', filters, savedAlbum = false, exclusionTags }) {
   const pages = Number(config?.maxSearchPages);
   if (!Number.isSafeInteger(pages) || pages < 1) {
     throw new SmartAlbumValidationError('Smart Album search page configuration is invalid.');
@@ -1387,7 +1392,7 @@ export function assertSmartAlbumWorkBudget({ config, query = '', filters, savedA
   const exclusions = countExclusionSearches(filters);
   // Preview and create count the album read too, although only an update makes
   // it. An album that can be created can then also be updated.
-  const plannedSearches = searchVariants + exclusions.tags + (exclusions.listsTags ? 1 : 0) + 1;
+  const plannedSearches = searchVariants + (exclusionTags ?? exclusions.tags) + (exclusions.listsTags ? 1 : 0) + 1;
 
   if (!Number.isSafeInteger(plannedSearches) || plannedSearches > MAX_SMART_ALBUM_UPSTREAM_REQUESTS) {
     throw new SmartAlbumValidationError(
@@ -1401,18 +1406,19 @@ export function assertSmartAlbumWorkBudget({ config, query = '', filters, savedA
   return { plannedSearches, searchVariants };
 }
 
-// The page saves one exclusion tag with both its ID and its value.
-// resolveExclusionTagIds turns that into a single search, so count it once.
+// The page saves one exclusion tag with both its ID and its value, and Immich
+// tags are matched without regard to case. resolveExclusionTagIds turns each of
+// those into a single search, so count it once.
 function countExclusionSearches(filters) {
   if (!filters.excludeTagsConfigured) {
     return { tags: 1, listsTags: true };
   }
-  const valuesWithId = new Set(filters.excludeTags
-    .filter((tag) => tag.id)
-    .map((tag) => tag.value || tag.name));
-  const valuesWithoutId = filters.excludeTagValues.filter((value) => !valuesWithId.has(value));
+  const valuesWithoutId = new Set(filters.excludeTagValues.map((value) => value.toLowerCase()));
+  for (const tag of filters.excludeTags) {
+    if (tag.id) valuesWithoutId.delete((tag.value || tag.name).toLowerCase());
+  }
   return {
-    tags: filters.excludeTagIds.length + valuesWithoutId.length,
+    tags: filters.excludeTagIds.length + valuesWithoutId.size,
     listsTags: filters.excludeTagValues.length > 0,
   };
 }

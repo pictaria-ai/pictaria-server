@@ -60,18 +60,27 @@ top:
 - one to read the photos already in the album.
 
 So a rule with one tag, 17 cities, and the default exclusion needs 20. Preview,
-create, and every update use this same count, before any request to Immich. A
+create, and every update use this same count, before the first search. A
 rule above the limit is refused, also when its Result Size has a **Limit**.
 
 How many photos each search returns isn't known in advance, so Pictaria also
-counts while it reads. One preview, create, or update can make 500 requests,
-take 5 minutes, and read 500,000 photos. The 500 requests include every result
-page, the version lookup, and the extra date windows, visibility partitions,
-statistics checks, and retries that Immich before 3.1 needs, so a large rule
-reaches the limit sooner there. The 500,000 photos include photos returned more
-than once. Time is checked before and after each request. An update that
-reaches one of these limits stops before its first change and leaves the album
-as it is.
+counts while it reads. For one preview, create, or update, reading can take up to
+500 requests and 5 minutes, and return up to 500,000 photos. The 500 requests
+include every result page, the version lookup, and the extra date windows,
+visibility partitions, statistics checks, and retries that Immich before 3.1
+needs, so a large rule reaches the limit sooner there. The 500,000 photos include
+photos returned more than once. Time is checked before and after each request.
+
+All reading comes before the first change. If it reaches one of these limits, a
+preview shows an error, create makes no album, and an update leaves the album as
+it is. Adding and removing photos afterwards takes extra requests and time, which
+these limits don't count.
+
+Each search also has its own limit of 25 pages (`ALBUMS_MAX_SEARCH_PAGES`), which
+is 25,000 photos by default. Several searches together can fill an album with
+more than that, but reading it back is one search, so the next update stops with
+"exceeded its 25-page traversal limit". Raise the setting if you want an album
+that large.
 
 ## Three kinds of rule
 
@@ -179,7 +188,7 @@ They leave out paused albums, because nobody expects those to update. A paused
 album still shows its last error in its row.
 
 After most errors Pictaria tries again at the next scheduled update; choose
-**Run** to try sooner. If a rule is too large, trying again rarely helps, and the
+**Run** to try sooner. If a limit was the reason, trying again rarely helps, and the
 filters of a saved rule can't be changed. Create a new album with fewer people,
 tags, cities, or countries. That makes a new Immich album, so select it in
 Pictaria Frame if the old one was shown there. Then delete the old rule. Its

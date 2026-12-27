@@ -1,4 +1,4 @@
-import { UpstreamPaginationError } from '../pagination.mjs';
+import { TraversalLimitError, UpstreamPaginationError } from '../pagination.mjs';
 import { parseImmichVersion } from '../immichCompatibility.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
 import { legacyMetadataWindows, legacyVisibilityFilters, needsLegacyMetadataTraversal } from './legacyMetadataTraversal.mjs';
@@ -31,15 +31,15 @@ const LIMIT_MESSAGES = {
     + 'Use fewer people, tags, cities or countries, or a shorter date range.',
 };
 
-class ReadLimitError extends UpstreamPaginationError {}
-
 export function albumReadConfig(config, { savedAlbum = false } = {}) {
   if (config[CONTEXT]) return config;
   return { ...config, [CONTEXT]: { savedAlbum, requests: 0, items: 0, started: performance.now(), versions: new WeakMap() } };
 }
 
+// Not a TraversalLimitError: that one ends a single search, which may keep what
+// it found. After these, nothing more can be read, so no result is complete.
 function readLimitError(state, limit) {
-  return new ReadLimitError((state.savedAlbum ? SAVED_ALBUM_LIMIT_MESSAGES : LIMIT_MESSAGES)[limit]);
+  return new UpstreamPaginationError((state.savedAlbum ? SAVED_ALBUM_LIMIT_MESSAGES : LIMIT_MESSAGES)[limit]);
 }
 
 function context(config) {
@@ -143,7 +143,7 @@ async function readLegacy({ immich, config, filters, limit, accept, requirePeopl
   const maxRequests = Math.min(MAX_REQUESTS, config.maxSearchPages * 4 + 4);
   let requests = 0;
   async function localRead(fn) {
-    if (requests >= maxRequests) throw new ReadLimitError(`${label} reached its ${maxRequests}-request legacy traversal limit.`);
+    if (requests >= maxRequests) throw new TraversalLimitError(`${label} reached its ${maxRequests}-request legacy traversal limit.`);
     requests++;
     return fn();
   }
@@ -169,7 +169,7 @@ async function readLegacy({ immich, config, filters, limit, accept, requirePeopl
     } catch (error) {
       // Only completed matching windows may be useful for add-only results.
       // Exclusion/membership callers never permit partial traversal.
-      if (attempt === 0 && allowPartial && error instanceof ReadLimitError && assets.length) {
+      if (attempt === 0 && allowPartial && error instanceof TraversalLimitError && assets.length) {
         return { assets, truncated: true, complete: false };
       }
       throw error;

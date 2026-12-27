@@ -32,7 +32,7 @@ const plan = (filters, options) => assertSmartAlbumWorkBudget({ config, filters:
 
 // A made-up library: every matching search returns its own photosPerSearch
 // photos, in pages, and every read and write is counted.
-function fakeImmich({ photosPerSearch = 22, version = { major: 4, minor: 0, patch: 1 }, onRead = () => {} } = {}) {
+function fakeImmich({ photosPerSearch = 22, version = { major: 4, minor: 0, patch: 1 }, tags = [HIDDEN, AUTUMN], onRead = () => {} } = {}) {
   const calls = { reads: 0, writes: 0, created: 0 };
   const members = new Set();
   const read = () => { calls.reads += 1; onRead(); };
@@ -41,12 +41,15 @@ function fakeImmich({ photosPerSearch = 22, version = { major: 4, minor: 0, patc
     calls,
     members,
     async getServerVersion() { read(); return version; },
-    async listTags() { read(); return [HIDDEN, AUTUMN]; },
+    async listTags() { read(); return tags; },
     async searchMetadata(body) {
       read();
-      if (body.albumIds) return { assets: { items: [...members].map((id) => ({ id, type: 'IMAGE' })), nextPage: null } };
-      if (body.tagIds?.[0] === HIDDEN.id) return { assets: { items: [], nextPage: null } };
       const start = (body.page - 1) * body.size;
+      if (body.albumIds) {
+        const items = [...members].slice(start, start + body.size).map((id) => ({ id, type: 'IMAGE' }));
+        return { assets: { items, nextPage: members.size > start + body.size ? String(body.page + 1) : null } };
+      }
+      if (body.tagIds?.[0] === HIDDEN.id) return { assets: { items: [], nextPage: null } };
       const count = Math.max(0, Math.min(body.size, photosPerSearch - start));
       const key = [body.personIds, body.city, body.tagIds].join('/');
       return { assets: {
@@ -96,8 +99,26 @@ test('one exclusion tag saved with an ID and a value counts once', () => {
   assert.equal(plan({ cities: ['A'], excludeTags: [{ ...HIDDEN, id: '' }] }), base + 2);
   assert.equal(plan({ cities: ['A'], excludeTagIds: ['one'] }), base + 1); // no tag list needed
   assert.equal(plan({ cities: ['A'], excludeTags: [HIDDEN, { id: 'two', name: 'private', value: 'private' }, { value: 'work' }] }), base + 4);
+  // Immich tags are matched without regard to case, so these are one search too.
+  assert.equal(plan({ cities: ['A'], excludeTagValues: ['private', 'Private', 'PRIVATE'] }), base + 2);
+  assert.equal(plan({ cities: ['A'], excludeTags: [HIDDEN, { value: 'Frame/Never-Show' }] }), base + 2);
   // The stored form of a rule gives the same count.
   assert.equal(plan(normalizeFilters({ cities: ['A'], excludeTags: [HIDDEN] })), base + 2);
+});
+
+test('an exclusion that turns out to be two tags is counted again before any search', async (t) => {
+  // Both tags were renamed, and other tags took their old names.
+  const saved = [{ id: 'one', name: 'private', value: 'private' }, { id: 'two', name: 'work', value: 'work' }];
+  const tags = [{ id: 'one', value: 'home' }, { id: 'two', value: 'office' }, { id: 'three', value: 'private' }, { id: 'four', value: 'work' }];
+  const filters = {
+    peopleMatchMode: 'any', personIds: names('person', 5), cities: names('City', 9),
+    tagMatchMode: 'any', tagIds: names('tag', 11), excludeTags: saved,
+  };
+  assert.equal(plan(filters), 499);
+  const immich = fakeImmich({ tags });
+  const { store } = await savedAlbum(t, filters);
+  await assert.rejects(runSmartAlbumJob({ immich, store, config, jobId: 'rule' }), /up to 501 searches/);
+  assert.deepEqual(immich.calls, { reads: 1, writes: 0, created: 0 });
 });
 
 test('preview, create and update use the same count', async (t) => {
@@ -230,6 +251,22 @@ test('a limit that stops preview or create partway has its own text and creates 
     }
   }
   assert.equal((await store.listJobs()).length, 1);
+});
+
+test('an album that outgrew the pages of one search is refused by a limit too', async (t) => {
+  const small = { searchPageSize: 10, maxSearchPages: 2 };
+  const immich = fakeImmich({ photosPerSearch: 15 });
+  const { store } = await savedAlbum(t, { cities: ['A', 'B'], excludeTags: [] });
+  await runSmartAlbumJob({ immich, store, config: small, jobId: 'rule' });
+  assert.equal(immich.members.size, 30);
+  const writes = immich.calls.writes;
+  await assert.rejects(runSmartAlbumJob({ immich, store, config: small, jobId: 'rule' }), {
+    message: 'Immich Smart Album membership search exceeded its 2-page traversal limit.',
+  });
+  assert.equal(immich.calls.writes, writes);
+  assert.deepEqual(describeJobUpdates(await store.getJob('rule')), { notUpdating: true, refusedByLimit: true });
+  const legacy = 'Immich blanket-exclusion search reached its 104-request legacy traversal limit.';
+  assert.equal(describeJobUpdates({ lastError: legacy }).refusedByLimit, true);
 });
 
 test('only scheduled albums count as not updating', () => {
