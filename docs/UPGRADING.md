@@ -293,6 +293,9 @@ Server 1.3 moves the Enrich database to schema **23**, Settings to **12**
 and persistent state to **29**. From v1.2.7 these were 12, 7 and 15.
 Before migrating an established installation, the Server verifies a complete
 recovery snapshot, even when automatic backups are off. Allow space for it.
+The [Server ownership lock](BACKUP.md#server-ownership-lock) prevents a
+second Server from starting with the same Enrich database, even on a
+different port.
 
 **Curate and AI.** Your Stacks, gold-star referee, provider, model and keys
 carry over. The upgrade does not select Claude, enable another referee or
@@ -360,9 +363,10 @@ if you go back:
 **Rollback to v1.2.7 or earlier.** v1.2.7 cannot start on upgraded data,
 even with 50 or fewer location groups. Stop the Server and restore the
 **complete pre-migration snapshot** as described in [Rolling back](#rolling-back).
-This restores your settings, location groups and Smart Album rules to their
-state before the upgrade. Any groups or month rules you added since then
-are lost.
+Restoring the snapshot discards all work saved in Pictaria since the
+upgrade, including Curate decisions, Enrich results, settings changes,
+new location groups and new month rules for Smart Albums. Changes already
+written to Immich stay there.
 
 ## Upgrading to v1.2.7
 
