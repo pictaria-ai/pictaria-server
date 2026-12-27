@@ -134,6 +134,7 @@ jobs:
           docker logs pictaria
           exit 1
       - name: Image built from a private checkout starts
+        shell: bash
         run: |
           # Owner-only files and folders, as an account with umask 077 has them.
           PRIVATE_CHECKOUT="$(mktemp -d)"

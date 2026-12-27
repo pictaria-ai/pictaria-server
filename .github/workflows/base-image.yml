@@ -31,16 +31,22 @@ jobs:
           NEWEST="$(curl -fsSL --retry 3 https://nodejs.org/dist/index.json \
             | jq -r --arg line "v${NODE%%.*}." '
                 [.[].version | select(startswith($line)) | ltrimstr("v") | split(".") | map(tonumber)]
-                | max | join(".")')"
+                | (max // []) | join(".")')"
           CURRENT="$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}')"
-          test -n "$PINNED" && test -n "$NEWEST" && test -n "$CURRENT"
+          if ! [[ "$NEWEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CURRENT" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Lookup failed: got Node '$NEWEST' and digest '$CURRENT'. Nothing was compared."
+            exit 1
+          fi
           {
             echo "- Node: pinned $NODE, newest ${NODE%%.*}.x is $NEWEST"
             echo "- $TAG: pinned $PINNED, now $CURRENT"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           STATUS=0
-          if [ "$NEWEST" != "$NODE" ]; then
+          if [ "$(printf '%s\n' "$NODE" "$NEWEST" | sort -V | tail -n 1)" != "$NODE" ]; then
             echo "::error::Node $NEWEST is available. Update .node-version and the Dockerfile."
+            STATUS=1
+          elif [ "$NEWEST" != "$NODE" ]; then
+            echo "::error::Lookup failed: the Node release list ends at $NEWEST, older than our $NODE."
             STATUS=1
           fi
           if [ "$CURRENT" != "$PINNED" ]; then
