@@ -25,6 +25,11 @@ All notable changes to Pictaria Server are documented here. This project follows
   has no `PATCH` and still gets `PUT`, and so does an Immich whose version
   cannot be read. See
   [Immich compatibility](docs/IMMICH-COMPATIBILITY.md#other-compatibility-caveat).
+- Caption writeback pauses without using up any of a caption's five attempts
+  when Immich is unavailable, rejects the API key, denies access or asks
+  Pictaria to slow down (PIC-538).
+- When creating an album without a description, Pictaria leaves the description
+  out of the request to Immich (PIC-496).
 
 ### Development
 

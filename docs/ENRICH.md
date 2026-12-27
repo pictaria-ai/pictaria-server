@@ -1200,6 +1200,15 @@ captions now** (next to the setting) queues everything enriched before you
 turned it on. Writes happen in the background from a durable queue — safe to
 restart mid-way, and a Curate decision sync never waits behind them.
 
+If Immich does not answer, times out or reports a server error, Pictaria
+pauses the batch and tries again automatically. The same applies if Immich
+rejects the API key, denies access or reports too many requests. Each caption
+keeps the attempts it had before the pause.
+
+If Immich refuses an individual caption, that counts as one attempt. After
+five such attempts, Pictaria marks the caption as failed. **Write existing
+captions now** also retries failed captions.
+
 Compatibility note: the write uses Immich's `PATCH /assets/{id}` on Immich 3.0
 and newer, and `PUT /assets/{id}` on Immich 2.x. See
 [Immich compatibility](IMMICH-COMPATIBILITY.md#other-compatibility-caveat).
