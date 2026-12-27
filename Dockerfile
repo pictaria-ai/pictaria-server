@@ -12,6 +12,12 @@ COPY prompts/ prompts/
 COPY taxonomy/ taxonomy/
 COPY bin/ bin/
 
+# COPY keeps the permissions of the checkout. Set them here, so that a private
+# checkout (umask 077) still gives an image the node user can read, and no
+# checkout gives one it can write. A RUN step works with every builder;
+# COPY --chmod with symbolic modes needs a recent one.
+RUN chmod -R a+rX,go-w /app
+
 # All persistent state lives in one mountable volume.
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
