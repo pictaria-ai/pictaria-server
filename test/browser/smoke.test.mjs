@@ -1215,6 +1215,11 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
         answer(Response.json({ added: 1, alreadyListed: 0, incomplete: true }));
         await settle();
         const sent = el('modalCurateBtn').textContent;
+        // Another send already listed all the new photos before this one saved.
+        send('June again');
+        answer(Response.json({ added: 0, alreadyListed: 1, incomplete: true }));
+        await settle();
+        const overlap = [el('modalCurateBtn').textContent, el('modalCurateBtn').disabled];
         send('All photos');
         answer(Response.json({ error: { code: 'slice_read_limit', message: ${JSON.stringify(message)} } }, { status: 502 }));
         await settle();
@@ -1227,16 +1232,17 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
           n.querySelector('button').textContent, n.checkVisibility({ checkOpacity: true }),
         ]);
         notices.querySelector('button').click();
-        return { sent, retry, results, left: notices.childElementCount };
+        return { sent, retry, overlap, results, left: notices.childElementCount };
       } finally {
         window.fetch = realFetch;
       }
     })()`);
     const warning = 'Pictaria couldn’t read the whole slice, so some photos may be missing from Curate.';
     assert.deepEqual(result, {
-      sent: 'Sent ✓', retry: ['Send to Curate', false], left: 2,
+      sent: 'Sent ✓', retry: ['Send to Curate', false], overlap: ['Send to Curate', false], left: 3,
       results: [
         ['All photos', message, 'Dismiss', true],
+        ['June again', message, 'Dismiss', true],
         ['June', `1 photo added to Curate. ${warning}`, 'Dismiss', true],
         ['<b>Mira</b>', `500 photos added to Curate (22,500 already there). ${warning}`, 'Dismiss', true],
       ],

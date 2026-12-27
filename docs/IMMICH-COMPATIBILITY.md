@@ -27,10 +27,11 @@ among:
 - an endpoint response that does not provide the compatible API contract; and
 - a server that cannot be reached.
 
-During maintenance, Immich can still report its version while the API key
-check returns 404. Only then does Pictaria check `/server/config` for
-`maintenanceMode: true`. If confirmed, the authenticated `/api/health`
-response reports `immich: "maintenance"`. Otherwise the missing key endpoint
+During maintenance the API key endpoint is missing. In Immich 2.3 and 2.4
+the version endpoint is missing too. Only a 404 from one of these checks
+prompts Pictaria to ask `/server/config` for `maintenanceMode: true`.
+If confirmed, the authenticated `/api/health` response reports
+`immich: "maintenance"`. Otherwise the missing endpoint
 still counts as an incompatible API. Saving Server settings during maintenance
 works, but the key cannot be verified yet. Once Immich is back, allow up to
 a minute for the cached result to expire and reload the home page.

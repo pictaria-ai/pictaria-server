@@ -1080,19 +1080,7 @@ async function immichStatus() {
         };
         return immichPing;
       }
-    } catch (error) {
-      const incompatible = error instanceof SyntaxError
-        || (error instanceof ImmichApiError && (error.status === 400 || error.status === 404));
-      immichPing = {
-        at: Date.now(),
-        status: incompatible ? 'incompatible_api' : 'unreachable',
-        missing: [],
-        version: null,
-      };
-      return immichPing;
-    }
 
-    try {
       const key = await immichPingClient.requestJson('/api-keys/me');
       if (!Array.isArray(key?.permissions) || !key.permissions.every((permission) => typeof permission === 'string')) {
         immichPing = {
@@ -1112,14 +1100,13 @@ async function immichStatus() {
         version: version.display,
       };
     } catch (error) {
-      // 401/403 mean Immich answered and rejected the key — a very
-      // different problem (and fix) than an unreachable host.
-      const rejected = error instanceof ImmichApiError && (error.status === 401 || error.status === 403);
+      // Only a 401/403 from the key route means Immich rejected the key.
+      const rejected = version && error instanceof ImmichApiError && (error.status === 401 || error.status === 403);
       const incompatible = error instanceof SyntaxError
         || (error instanceof ImmichApiError && (error.status === 400 || error.status === 404));
       let status = rejected ? 'unauthorized' : incompatible ? 'incompatible_api' : 'unreachable';
-      // Immich's maintenance worker still serves version and ping, but
-      // has no key route. A 404 alone could also be an incompatible API.
+      // Immich's maintenance worker has no key route. In 2.3 and 2.4
+      // it also lacks the version route. Neither 404 alone is conclusive.
       if (error instanceof ImmichApiError && error.status === 404) {
         try {
           const settings = await immichPingClient.requestJson('/server/config');
@@ -1132,7 +1119,7 @@ async function immichStatus() {
         at: Date.now(),
         status,
         missing: [],
-        version: version.display,
+        version: version?.display ?? null,
       };
     }
   }

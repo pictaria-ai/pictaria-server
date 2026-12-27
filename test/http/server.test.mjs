@@ -1713,6 +1713,8 @@ test('health validates the Immich version, key, and required permissions', async
   const configPending = Promise.withResolvers();
   const configReplies = new Map([
     ['maintenance', '{"maintenanceMode":true}'],
+    ['maintenance-no-version', '{"maintenanceMode":true}'],
+    ['no-version', '{"maintenanceMode":false}'],
     ['normal', '{"maintenanceMode":false}'],
     ['wrong-type', '{"maintenanceMode":"true"}'],
     ['missing-flag', '{}'],
@@ -1723,6 +1725,16 @@ test('health validates the Immich version, key, and required permissions', async
     const url = new URL(request.url, 'http://localhost');
     const keyName = request.headers['x-api-key'];
     if (url.pathname === '/api/server/version') {
+      if (keyName === 'version-denied') {
+        response.writeHead(401);
+        response.end();
+        return;
+      }
+      if (keyName === 'maintenance-no-version' || keyName === 'no-version') {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
       response.writeHead(200, { 'content-type': 'application/json' });
       if (keyName === 'v1-key') {
         response.end('{"major":1,"minor":132,"patch":3,"prerelease":null}');
@@ -1829,7 +1841,9 @@ test('health validates the Immich version, key, and required permissions', async
     assert.equal(body.immichVersion, null);
   });
 
-  await t.test('only a missing key route prompts a maintenance check', async () => {
+  await t.test('only a missing route prompts a maintenance check', async () => {
+    await patchSettings({ immichApiKey: 'version-denied' });
+    assert.equal((await health()).immich, 'unreachable');
     for (const immichApiKey of ['malformed-permissions-key', 'bad-request']) {
       await patchSettings({ immichApiKey });
       assert.equal((await health()).immich, 'incompatible_api');
@@ -1846,6 +1860,16 @@ test('health validates the Immich version, key, and required permissions', async
       assert.equal(body.immichVersion, '3.1.0');
     }
     assert.deepEqual(configRequests, cases);
+  });
+
+  await t.test('a missing version route needs explicit maintenance confirmation too', async () => {
+    for (const [immichApiKey, status] of [['no-version', 'incompatible_api'], ['maintenance-no-version', 'maintenance']]) {
+      await patchSettings({ immichApiKey });
+      const body = await health();
+      assert.equal(body.immich, status);
+      assert.equal(body.immichVersion, null);
+      assert.deepEqual(body.immichMissingPermissions, []);
+    }
   });
 
   await t.test('maintenance is cached until a fresh check can confirm the connection', async () => {

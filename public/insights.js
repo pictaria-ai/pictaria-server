@@ -2971,12 +2971,16 @@ el('modalCurateBtn').addEventListener('click', async ({ currentTarget: button })
     });
     if (response.status === 401) { showLogin(); return; }
     const body = await response.json().catch(() => null);
+    // A concurrent send can list every candidate between the read and
+    // the write. That incomplete result is a 200 but still added nothing.
+    if (body?.error?.code === 'slice_read_limit' || (body?.incomplete && body.added === 0)) {
+      showCurateNotice(slice, body.error?.message ??
+        'No photos added to Curate. This slice is too large to read in one go. Choose a smaller slice and try again.', true);
+      finishSend(browser, button);
+      return;
+    }
     if (!response.ok) {
-      if (body?.error?.code === 'slice_read_limit') {
-        showCurateNotice(slice, body.error.message, true);
-      } else {
-        sliceToast(browser, body?.error?.message ?? 'Could not send to Curate');
-      }
+      sliceToast(browser, body?.error?.message ?? 'Could not send to Curate');
       finishSend(browser, button);
       return;
     }

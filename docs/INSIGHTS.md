@@ -211,7 +211,7 @@ on the review list yet, until none is left.
 
 If Send to Curate reaches a read limit before it can check the whole slice,
 Pictaria adds any new photos it found and warns that some may be missing.
-If it found none, try a smaller slice. The message names the slice and
+If none were added, try a smaller slice. The message names the slice and
 stays on the Insights page until you choose **Dismiss**, even if you close
 the grid. Other send results still appear briefly. A late result can change
 the Send button only in the grid you sent from.
