@@ -175,7 +175,15 @@ test('a slow send does not put back what it read before a newer change', async (
   }, { pageLimit: 1 });
 });
 
-test('a slice too long to read to its end still adds the new photos found so far', async () => {
+const readLimit = {
+  status: 502,
+  body: { error: {
+    code: 'slice_read_limit',
+    message: 'No photos added to Curate. This slice is too large to read in one go. Choose a smaller slice and try again.',
+  } },
+};
+
+test('the page limit still adds new photos found so far and explains a repeat send with none', async () => {
   // One photo per page, so the 1,000-page limit ends the read before the slice does.
   const library = photos(1002);
   await withRoute(library, async ({ repo, send }) => {
@@ -186,10 +194,42 @@ test('a slice too long to read to its end still adds the new photos found so far
     list(2);
     assert.deepEqual((await send()).body, { total: 1000, added: 2, alreadyListed: 998, truncated: false, incomplete: true });
     assert.equal(listed(repo, library), 1002);
-    // Nobody knows whether more are left, so the answer must not say "capped".
-    // With nothing new before the limit, there is nothing to report but the limit.
-    await assert.rejects(send(), /1000-page traversal limit/);
+    assert.deepEqual(await send(), readLimit);
   }, { pageLimit: 1 });
+});
+
+test('the item limit explains why no photos were added', async () => {
+  await withRoute([], async ({ send, immich }) => {
+    // Videos count toward the scan budget but cannot be added to Curate.
+    let calls = 0;
+    immich.searchMetadata = async ({ page, size }) => {
+      calls++;
+      const items = Array.from({ length: size }, (_, i) => ({ id: `${page}-${i}`, type: 'VIDEO' }));
+      return { assets: { items, nextPage: page + 1 } };
+    };
+    assert.deepEqual(await send(), readLimit);
+    assert.equal(calls, 251);
+  });
+});
+
+test('the time limit explains why no photos were added', async (t) => {
+  await withRoute(photos(1), async ({ send, immich }) => {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const search = immich.searchMetadata;
+    immich.searchMetadata = (query) => {
+      now += 120_000;
+      return search(query);
+    };
+    assert.deepEqual(await send(), readLimit);
+  });
+});
+
+test('a broken search page is not a read limit', async () => {
+  await withRoute([], async ({ send, immich }) => {
+    immich.searchMetadata = async () => ({ assets: { items: [], nextPage: 1 } });
+    await assert.rejects(send(), /non-progressing next page/);
+  });
 });
 
 test('a slice that matches no photo is still refused', async () => {

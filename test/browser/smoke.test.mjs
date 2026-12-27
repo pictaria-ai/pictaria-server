@@ -1044,7 +1044,8 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
       window.fetch = (input, init) => {
         const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-        if (url.pathname === '/api/insights/photos' || url.pathname.startsWith('/api/insights/person/')) {
+        if (url.pathname === '/api/insights/photos' || url.pathname.startsWith('/api/insights/person/')
+          || url.pathname === '/api/insights/place') {
           return new Promise((resolve) => pending.push(resolve));
         }
         return realFetch(input, init);
@@ -1061,18 +1062,32 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
         const closedSlice = node.textContent;
         closeModal();
 
-        void openPersonCard('not-in-the-snapshot');
+        // A known person would normally fall back to their photos on error.
+        state.snapshot.people = [{ id: 'mira', name: 'Mira' }];
+        const person = openPersonCard('mira');
         closePersonCard();
         toast('Person card is closed');
         fail(pending[2]);
-        await settle();
-        const closedPerson = node.textContent;
+        await person;
+        const closedPerson = [node.textContent, el('photoModal').hidden];
+
+        const place = openPlaceCard('Park');
+        closePlaceCard();
+        fail(pending[3]);
+        await place;
+        const closedPlace = el('photoModal').hidden;
 
         // The one on screen still reports its failure.
         openSlice({ title: 'Third', filters: { country: 'C' } });
-        fail(pending[3]);
+        fail(pending[4]);
         await settle();
-        return { closedSlice, closedPerson, openSlice: node.textContent };
+        const openSliceText = node.textContent;
+        closeModal();
+
+        const active = openPersonCard('mira');
+        fail(pending[5]);
+        await active;
+        return { closedSlice, closedPerson, closedPlace, openSliceText, fallback: state.browser?.slice.title };
       } finally {
         closeModal();
         window.fetch = realFetch;
@@ -1080,8 +1095,10 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     })()`);
     assert.deepEqual(result, {
       closedSlice: 'Second slice was sent',
-      closedPerson: 'Person card is closed',
-      openSlice: 'Could not load photos: Too late.',
+      closedPerson: ['Person card is closed', true],
+      closedPlace: true,
+      openSliceText: 'Could not load photos: Too late.',
+      fallback: 'Mira',
     });
   });
 
@@ -1126,8 +1143,32 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
         };
         send('All photos', 'modalCurateBtn');
         texts.capped = await answer(3, json({ added: 1000, alreadyListed: 1000, truncated: true, incomplete: false }));
-        send('All photos', 'modalCurateBtn');
-        texts.incomplete = await answer(4, json({ added: 2, alreadyListed: 0, truncated: false, incomplete: true }));
+        texts.notices = el('curateNotices').childElementCount;
+
+        const first = { title: 'First', filters: { country: 'A' } };
+        state.enrichEnabled = true;
+        openSlice(first);
+        el('modalCurateBtn').click();
+        el('modalEnrichBtn').click();
+        closeModal();
+        openSlice({ title: 'Second', filters: { country: 'B' } });
+        await answer(4, json({ added: 1 }));
+        texts.curate = [el('modalCurateBtn').textContent, el('modalCurateBtn').disabled];
+        openSlice(first); // the same tile reuses its slice object
+        await answer(5, json({ duplicate: false }));
+        texts.enrich = [el('modalEnrichBtn').textContent, el('modalEnrichBtn').disabled];
+
+        el('modalCurateBtn').click();
+        el('modalEnrichBtn').click();
+        openSlice(first);
+        el('modalCurateBtn').click();
+        el('modalEnrichBtn').click();
+        await answer(6, refusal());
+        await answer(7, refusal());
+        texts.pending = [el('modalCurateBtn').disabled, el('modalEnrichBtn').disabled];
+        await answer(8, json({ added: 1 }));
+        await answer(9, json({ duplicate: false }));
+        texts.finished = [el('modalCurateBtn').textContent, el('modalEnrichBtn').textContent];
         return texts;
       } finally {
         closeModal();
@@ -1139,7 +1180,66 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       lateCurate: 'Videos: No photos matched this slice.',
       lateEnrich: 'Videos: No photos matched this slice.',
       capped: '1,000 photos added to Curate (1,000 already there; capped at 1,000 — send again for the rest)',
-      incomplete: '2 photos added to Curate (the slice could not be read to its end, so some photos may be missing)',
+      notices: 0,
+      curate: ['Send to Curate', false],
+      enrich: ['Send to Enrich', false],
+      pending: [true, true],
+      finished: ['Sent ✓', 'Queued ✓'],
+    });
+  });
+
+  await t.test('Insights keeps each incomplete Curate result by name until Dismiss', async () => {
+    await page.navigate(`${server.base}/insights.html`);
+    await page.waitFor('document.querySelector("#heroTiles .tile") && !document.querySelector(".gate-backdrop")');
+    const message = 'No photos added to Curate. This slice is too large to read in one go. Choose a smaller slice and try again.';
+    const result = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      let answer;
+      window.fetch = (input, init) => {
+        if (input === '/api/review/send') return new Promise(resolve => { answer = resolve; });
+        if (input === '/api/insights/photos') return Promise.resolve(Response.json({ items: [], nextPage: null }));
+        return realFetch(input, init);
+      };
+      const send = (title) => {
+        openSlice({ title, filters: { country: title } });
+        el('modalCurateBtn').click();
+      };
+      const notices = el('curateNotices');
+      const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+      try {
+        send('<b>Mira</b>');
+        closeModal();
+        answer(Response.json({ added: 500, alreadyListed: 22500, incomplete: true }));
+        await settle();
+        send('June');
+        answer(Response.json({ added: 1, alreadyListed: 0, incomplete: true }));
+        await settle();
+        const sent = el('modalCurateBtn').textContent;
+        send('All photos');
+        answer(Response.json({ error: { code: 'slice_read_limit', message: ${JSON.stringify(message)} } }, { status: 502 }));
+        await settle();
+        const retry = [el('modalCurateBtn').textContent, el('modalCurateBtn').disabled];
+        closeModal();
+        toast('Another notification');
+        await new Promise(resolve => setTimeout(resolve, 2800));
+        const results = [...notices.children].map(n => [
+          n.querySelector('strong').textContent, n.querySelector('span').textContent,
+          n.querySelector('button').textContent, n.checkVisibility({ checkOpacity: true }),
+        ]);
+        notices.querySelector('button').click();
+        return { sent, retry, results, left: notices.childElementCount };
+      } finally {
+        window.fetch = realFetch;
+      }
+    })()`);
+    const warning = 'Pictaria couldn’t read the whole slice, so some photos may be missing from Curate.';
+    assert.deepEqual(result, {
+      sent: 'Sent ✓', retry: ['Send to Curate', false], left: 2,
+      results: [
+        ['All photos', message, 'Dismiss', true],
+        ['June', `1 photo added to Curate. ${warning}`, 'Dismiss', true],
+        ['<b>Mira</b>', `500 photos added to Curate (22,500 already there). ${warning}`, 'Dismiss', true],
+      ],
     });
   });
 
@@ -1937,6 +2037,38 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     await page.evaluate('document.querySelector(".job-controls button").click()');
     await page.waitFor('document.querySelector("#toast").textContent === "Removal interrupted"');
     assert.doesNotMatch(await page.evaluate('document.querySelector(".job-row").textContent'), /Album unchanged/);
+  });
+
+  await t.test('Settings explains maintenance after saving and clears it on the next check', async () => {
+    await page.navigate(`${server.base}/settings.html#sec-server`);
+    await page.waitFor('document.querySelector("#fields-server .field") && !document.querySelector(".gate-backdrop")');
+    const notes = await page.evaluate(`(async () => {
+      const realFetch = window.fetch;
+      const settings = await (await realFetch('/api/settings', { headers: headers() })).json();
+      let immich;
+      window.fetch = (input, init) => {
+        if (input === '/api/settings' && init?.method === 'PATCH') return Promise.resolve(Response.json(settings));
+        if (input === '/api/health') return Promise.resolve(Response.json({ immich }));
+        return realFetch(input, init);
+      };
+      try {
+        const notes = [];
+        for (immich of ['maintenance', 'incompatible_api', 'incompatible_version', 'connected']) {
+          await saveSection('server');
+          const note = el('note-server');
+          notes.push([note.textContent, note.classList.contains('warn')]);
+        }
+        return notes;
+      } finally {
+        window.fetch = realFetch;
+      }
+    })()`);
+    assert.deepEqual(notes, [
+      ['Saved. Immich is in maintenance mode. Check the connection on the home page when Immich is back.', true],
+      ['Saved, but Immich does not provide the API Pictaria Server requires. Check the URL and Immich version.', false],
+      ['Saved, but Immich is unsupported — Pictaria Server requires Immich 2.0 or newer.', false],
+      ['Saved — Immich connected ✓', false],
+    ]);
   });
 
   await t.test('Settings: AI Providers groups reusable connections without changing persistence', async () => {

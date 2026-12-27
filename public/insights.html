@@ -326,6 +326,22 @@
     .photo-grid .ph .cov.cur { right: 4px; top: 4px; }
     .grid-more { display: flex; justify-content: center; padding: 16px 0 4px; }
 
+    /* Ordinary toasts and persistent send results can arrive together. */
+    .notices {
+      position: fixed; z-index: 60; bottom: 22px; left: 50%; transform: translateX(-50%);
+      width: min(560px, 90vw); display: grid; gap: 8px; pointer-events: none;
+    }
+    .notices .p-toast { position: static; transform: none; max-width: 100%; overflow-wrap: anywhere; }
+    #toast { justify-self: center; }
+    #toast:not(.visible), #curateNotices:empty { display: none; }
+    #curateNotices { max-height: 50vh; overflow-y: auto; pointer-events: auto; }
+    .curate-notice { display: flex; gap: 12px; align-items: center; pointer-events: auto; }
+    .curate-notice + .curate-notice { margin-top: 8px; }
+    .curate-notice strong { display: block; margin-bottom: 3px; color: var(--p-gold); }
+    .curate-notice.error strong { color: var(--p-ink); }
+    .curate-notice button { margin-left: auto; flex: none; height: 28px; padding: 0 9px; }
+    @media (max-width: 530px) { .curate-notice { flex-wrap: wrap; gap: 8px; } }
+
     /* Lightbox */
     .lightbox {
       position: fixed; inset: 0; background: rgba(0, 0, 0, 0.88); z-index: 50;
@@ -605,7 +621,16 @@
     </div>
   </div>
 
-  <div id="toast" class="p-toast"></div>
+  <div class="notices">
+    <div id="toast" class="p-toast"></div>
+    <div id="curateNotices" aria-live="polite"></div>
+  </div>
+  <template id="curateNotice">
+    <div class="p-toast visible curate-notice">
+      <div><strong></strong><span></span></div>
+      <button type="button" class="p-btn accent">Dismiss</button>
+    </div>
+  </template>
   <script src="/insights.js"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@ import { describeResponseFields } from '../enrich/schema.mjs';
 import { reviewConfig } from '../enrich/reviewBuckets.mjs';
 import { loadPrompts } from '../enrich/runner.mjs';
 import { normalizeSliceFilters, resolveSliceAssetIds } from './insights.mjs';
+import { TraversalLimitError } from '../pagination.mjs';
 import { AssetBatchError, validateAssetBatch } from '../enrich/assetBatch.mjs';
 import {
   ENRICH_QUEUE_DEFAULT_PAGE_SIZE,
@@ -452,7 +453,17 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
           failureLimited: new Set(),
         };
       };
-      const resolved = await resolveSliceAssetIds({ immich, rawFilters: body.filters, filterNeedsWork, keepPartial: true });
+      let resolved;
+      try {
+        resolved = await resolveSliceAssetIds({ immich, rawFilters: body.filters, filterNeedsWork, keepPartial: true });
+      } catch (error) {
+        // With any new photos, the resolver returns an incomplete batch
+        // instead. Only this send ran out of time, pages or items empty-handed.
+        if (!(error instanceof TraversalLimitError)) throw error;
+        sendError(response, error.status, 'slice_read_limit',
+          'No photos added to Curate. This slice is too large to read in one go. Choose a smaller slice and try again.');
+        return true;
+      }
       if (!resolved || resolved.scannedImages === 0) {
         sendError(response, 400, 'empty_slice', 'No photos matched this slice.');
         return true;

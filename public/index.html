@@ -292,6 +292,7 @@
           ? health.immichMissingPermissions : [];
         const immich = {
           connected: ['ok', `Immich connected${connectedVersion}`],
+          maintenance: ['warn', 'Immich is in maintenance mode. Pictaria will reconnect when Immich is back.'],
           unreachable: ['bad', 'Immich unreachable'],
           unauthorized: ['bad', 'Immich rejected the API key'],
           missing_permissions: ['warn', missing.length

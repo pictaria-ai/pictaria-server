@@ -620,7 +620,7 @@ async function routeRequest(request, response) {
       minAppProtocol: MIN_APP_PROTOCOL,
       capabilities: SERVER_CAPABILITIES,
       immichConfigured: missingImmichSettings(config).length === 0,
-      // status: connected | unreachable | unauthorized | missing_permissions
+      // status: connected | maintenance | unreachable | unauthorized | missing_permissions
       // | incompatible_version | incompatible_api | not_configured. The list names the permissions a
       // missing_permissions key lacks, so the UI can say which boxes to tick.
       immich: immich.status,
@@ -1057,6 +1057,7 @@ async function immichStatus() {
     return { ...emptyImmichStatus(), status: 'not_configured' };
   }
   if (Date.now() - immichPing.at > IMMICH_PING_TTL_MS) {
+    const previous = immichPing;
     let version;
     try {
       const response = await immichPingClient.requestJson('/server/version');
@@ -1116,9 +1117,20 @@ async function immichStatus() {
       const rejected = error instanceof ImmichApiError && (error.status === 401 || error.status === 403);
       const incompatible = error instanceof SyntaxError
         || (error instanceof ImmichApiError && (error.status === 400 || error.status === 404));
+      let status = rejected ? 'unauthorized' : incompatible ? 'incompatible_api' : 'unreachable';
+      // Immich's maintenance worker still serves version and ping, but
+      // has no key route. A 404 alone could also be an incompatible API.
+      if (error instanceof ImmichApiError && error.status === 404) {
+        try {
+          const settings = await immichPingClient.requestJson('/server/config');
+          if (settings?.maintenanceMode === true) status = 'maintenance';
+        } catch { /* no positive confirmation, keep the original diagnosis */ }
+        // Settings can reset this cache while the extra request is in flight.
+        if (immichPing !== previous) return immichStatus();
+      }
       immichPing = {
         at: Date.now(),
-        status: rejected ? 'unauthorized' : incompatible ? 'incompatible_api' : 'unreachable',
+        status,
         missing: [],
         version: version.display,
       };
