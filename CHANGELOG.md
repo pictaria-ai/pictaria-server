@@ -31,6 +31,14 @@ All notable changes to Pictaria Server are documented here. This project follows
 - Home and Settings explain when Immich is in maintenance mode (PIC-540).
 - Late Insights replies no longer mark a different grid as sent or open photos after a card closes (PIC-543).
 - Insights keeps incomplete Send to Curate results visible until dismissed and suggests a smaller slice if nothing was added (PIC-547).
+- Insights opens month and trip grids next to a busy day with fewer searches on Immich 4.x (PIC-544).
+
+- The container image installs the security fixes Alpine has published since the
+  pinned Node image was built (PIC-551). Building from source now also needs
+  Alpine's package server.
+
+- An image built from source starts whatever the file permissions of the checkout,
+  including one made with umask 077 (PIC-560).
 
 - Raise the limit in Settings → Location Groups from 50 to 500 (PIC-559).
   Older Servers refuse settings with more than 50 groups. See the
