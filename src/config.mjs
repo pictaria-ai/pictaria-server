@@ -1,9 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STACK_REFEREE_SCOPES } from './curate/ai-policy.mjs';
 import { HISTORY_LIMITS } from './enrich/historyRetention.mjs';
-import { DEFAULT_EMBEDDING_MODEL, normalizeEmbeddingModel, validEmbeddingModel } from './embeddings/models.mjs';
 
 import { ANTHROPIC_DEFAULT_MODEL } from './enrich/anthropicContract.mjs';
 
@@ -96,19 +94,10 @@ export function loadConfig(env = process.env) {
     // On by default: Curate collapses same-moment photos into stacked cards.
     curateBurstGrouping:
       env.CURATE_BURST_GROUPING === undefined ? true : parseBoolean(env.CURATE_BURST_GROUPING),
-    // On by default: Curate Preview stacks also use Pictaria image embeddings,
-    // when Image embeddings is on and the model has calibrated thresholds.
-    curateEmbeddingStacks:
-      env.CURATE_EMBEDDING_STACKS === undefined ? true : parseBoolean(env.CURATE_EMBEDDING_STACKS),
     // Group referee (gold star): off by default — it sends grouped photos to
     // the chosen model whenever enrichment is idle. Provider/model empty =
     // the enrichment defaults; a smaller vision model works well here.
     curateRefereeEnabled: parseBoolean(env.CURATE_REFEREE_ENABLED),
-    // Independent preview preferences. Runtime availability is server-owned;
-    // these values cannot enable a worker that has not been connected yet.
-    curateStackRefereeEnabled: parseBoolean(env.CURATE_STACK_REFEREE_ENABLED),
-    curateStackRefereeScope: parseStackRefereeScope(env.CURATE_STACK_REFEREE_SCOPE),
-    curateKeeperRefereeEnabled: parseBoolean(env.CURATE_KEEPER_REFEREE_ENABLED),
     curateRefereeProvider: env.CURATE_REFEREE_PROVIDER || '',
     curateRefereeModel: env.CURATE_REFEREE_MODEL || '',
     // Aggregate byte ceiling per referee group (all sources count). The
@@ -121,15 +110,6 @@ export function loadConfig(env = process.env) {
     // descriptions or updates our own earlier writes after a final read; the
     // Immich API cannot make that read and update atomic.
     captionWriteback: parseBoolean(env.CAPTION_WRITEBACK),
-    // Optional Pictaria-owned image embeddings. Off by default: when on, each
-    // photo Enrich analyzes also sends its Immich preview to this Immich
-    // machine-learning service, which is unauthenticated (keep it on a
-    // trusted network). See docs/ENRICH.md#image-embeddings.
-    enrichEmbeddings: {
-      enabled: parseBoolean(env.ENRICH_EMBEDDINGS_ENABLED),
-      url: normalizeHttpUrl(env.IMMICH_ML_URL || ''),
-      model: parseEmbeddingModel(env.ENRICH_EMBEDDINGS_MODEL),
-    },
     defaultProvider: env.DEFAULT_PROVIDER || 'cloud_openai',
     imageSource: env.IMAGE_SOURCE || 'preview',
     // Optional operator-authored context copied into each run summary. This
@@ -473,22 +453,4 @@ function parseBoolean(value) {
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
-}
-
-function parseEmbeddingModel(value) {
-  const model = normalizeEmbeddingModel(value);
-  if (validEmbeddingModel(model)) return model;
-  // An optional feature must not prevent startup; do not echo the value.
-  console.warn(`[Pictaria] Invalid ENRICH_EMBEDDINGS_MODEL; using ${DEFAULT_EMBEDDING_MODEL}.`);
-  return DEFAULT_EMBEDDING_MODEL;
-}
-
-function parseStackRefereeScope(value) {
-  const scope = String(value ?? '').trim().toLowerCase();
-  if (!scope) return 'uncertain';
-  if (STACK_REFEREE_SCOPES.includes(scope)) return scope;
-  // This optional preference must not prevent startup. Do not echo arbitrary
-  // environment contents into logs; the conservative fallback never enables AI.
-  console.warn('[Pictaria] Invalid CURATE_STACK_REFEREE_SCOPE; using uncertain (expected uncertain or all).');
-  return 'uncertain';
 }

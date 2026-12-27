@@ -1,9 +1,4 @@
-import { AI_LIMIT_SCHEMA } from '../curate/ai-limits.mjs';
-import { AI_INPUT_SCHEMA } from '../curate/ai-inputs.mjs';
-import { AI_ATTEMPT_SCHEMA } from '../curate/ai-attempts.mjs';
-import { RANK_SCHEMA, RANK_MEMBER_SCHEMA } from '../curate/rank-store.mjs';
-import { CURATE_SCHEMA, CORRECTION_ACTION_SCHEMA, installCurateTriggers } from '../curate/schema.mjs';
-import { CurateRepository } from '../curate/repository.mjs';
+import { AI_LIMIT_SCHEMA, ProviderLimits } from '../ai/providerLimits.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,8 +15,7 @@ import { PHOTO_NOT_SHOWN } from './missingPhoto.mjs';
 import { DISCOVERY_SCHEMA } from './discovery.mjs';
 import { matchingRun, workEligibility } from './eligibility.mjs';
 import { SYNC_ACTION_RULES } from './reviewActions.mjs';
-import { DecisionRepository, DECISION_SCHEMA } from '../curate/decisions.mjs';
-import { EmbeddingStore, EMBEDDING_SCHEMA } from '../embeddings/store.mjs';
+import { DecisionRepository, DECISION_SCHEMA } from './decisions.mjs';
 import { canonicalJson, MAX_RUN_CONFIGURATION_BYTES } from './runConfiguration.mjs';
 
 const MAX_NORMALIZED_OUTPUT_BYTES = 64 * 1024;
@@ -522,21 +516,33 @@ const ENRICH_MIGRATIONS = [
   },
   { version: 11, up(db) { db.exec(DISCOVERY_SCHEMA); } },
   { version: 12, up(db) { db.exec(AI_TAG_SYNC_SCHEMA); } },
-  { version: 13, up(db) {
-    db.exec(CURATE_SCHEMA);
-    db.exec('INSERT OR IGNORE INTO curate_dirty(asset_id) SELECT asset_id FROM review_list');
-  } },
-  { version: 14, up(db) { db.exec(DECISION_SCHEMA); } },
-  { version: 15, up(db) { db.exec(CORRECTION_ACTION_SCHEMA); } },
-  { version: 16, up(db) { db.exec(RANK_SCHEMA); } },
-  // Finished incomplete outcomes share the rank store. Retire draft retry state.
-  { version: 17, up(db) { db.exec('DROP TABLE IF EXISTS curate_rank_retries'); } },
-  { version: 18, up(db) { db.exec(RANK_MEMBER_SCHEMA); } },
-  { version: 19, up(db) { db.exec(AI_ATTEMPT_SCHEMA); } },
-  { version: 20, up(db) { db.exec(AI_LIMIT_SCHEMA); } },
-  { version: 21, up(db) { db.exec(AI_INPUT_SCHEMA); } },
-  // Optional Pictaria-owned image embeddings (PIC-381). Additive; no backfill.
-  { version: 22, up(db) { db.exec(EMBEDDING_SCHEMA); } },
+  // Versions 13–22 were development builds. A released v12 database can
+  // jump straight to the shared decision and provider state. For development
+  // installs keep existing rows, but detach all writers to preview data.
+  {
+    version: 23,
+    up(db) {
+      for (const table of ['assets', 'latest_success', 'asset_tags', 'review_list', 'manual_overrides', 'curate_observations']) {
+        for (const event of ['insert', 'update', 'delete']) {
+          db.exec(`DROP TRIGGER IF EXISTS curate_${table}_${event}`);
+        }
+      }
+      for (const name of ['observation', 'metadata', 'lease', 'snapshot', 'advice', 'separation_action', 'rank_member']) {
+        db.exec(`DROP TRIGGER IF EXISTS curate_${name}_cleanup`);
+      }
+      for (const column of ['file_created_at', 'checksum', 'duplicate_id']) {
+        db.exec(`DROP INDEX IF EXISTS idx_curate_source_${column}`);
+      }
+      db.exec(DECISION_SCHEMA + AI_LIMIT_SCHEMA);
+      if (tableExists(db, 'curate_observations')) {
+        db.exec(`INSERT OR IGNORE INTO decision_availability(asset_id,offline,trashed)
+          SELECT asset_id, json_extract(json,'$.isOffline'), json_extract(json,'$.isTrashed')
+          FROM curate_observations JOIN review_list USING(asset_id)
+          WHERE json_type(json,'$.isOffline') IN ('true','false')
+             OR json_type(json,'$.isTrashed') IN ('true','false')`);
+      }
+    },
+  },
 ];
 
 // The review projection of a normalized output: exactly the fields the
@@ -621,9 +627,8 @@ export class Repository {
     this.db = new DatabaseSync(this.databasePath);
     this.timings = new EnrichTimingStore(this.db);
     this.aiTagSync = new AiTagSyncStore(this.db);
-    this.curate = new CurateRepository(this);
+    this.aiLimits = new ProviderLimits(this);
     this.decisions = new DecisionRepository(this);
-    this.embeddings = new EmbeddingStore(this.db);
     this.historyRetention = historyRetention();
     this.db.exec('PRAGMA journal_mode = WAL');
     // Decisions, tags, and captions are personal data: keep the DB (and its
@@ -637,7 +642,7 @@ export class Repository {
   }
 
   initSchema() {
-    const schemaSql = readFileSync(SCHEMA_PATH, 'utf8') + TIMING_SCHEMA + DISCOVERY_SCHEMA + AI_TAG_SYNC_SCHEMA + CURATE_SCHEMA + DECISION_SCHEMA + EMBEDDING_SCHEMA;
+    const schemaSql = readFileSync(SCHEMA_PATH, 'utf8') + TIMING_SCHEMA + DISCOVERY_SCHEMA + AI_TAG_SYNC_SCHEMA + DECISION_SCHEMA + AI_LIMIT_SCHEMA;
     const result = migrateDatabase(this.db, {
       schema: schemaSql,
       migrations: ENRICH_MIGRATIONS,
@@ -663,10 +668,6 @@ export class Repository {
         for (const row of rows) { after = row.storage_id; yield syncJobFromRow(row); }
       }
     }.bind(this));
-    installCurateTriggers(this.db);
-    for (const [column, expression] of [['file_created_at','julianday(file_created_at)'], ['checksum','checksum'], ['duplicate_id','duplicate_id']]) {
-      if (tableHasColumns(this.db,'assets',[column])) this.db.exec(`CREATE INDEX IF NOT EXISTS idx_curate_source_${column} ON assets(${expression})`);
-    }
     return result;
   }
 
@@ -737,7 +738,10 @@ export class Repository {
   }
 
   upsertAsset(asset) {
-    const observe = this.curate.shouldObserve(asset);
+    // Discovery also sees unlisted photos. Only review members need a
+    // second write and a transaction to keep both updates atomic.
+    const observe = (typeof asset.isOffline === 'boolean' || typeof asset.isTrashed === 'boolean') &&
+      this.db.prepare('SELECT 1 FROM review_list WHERE asset_id=?').get(asset.id);
     const write = () => {
       this.#reviewStateChanged();
       const now = utcNow();
@@ -783,11 +787,8 @@ export class Repository {
           Number(Object.hasOwn(asset, 'thumbhash')),
           Number(Object.hasOwn(asset, 'duplicateId')),
         );
-      if (observe) this.curate.observe(asset);
+      if (observe) this.decisions.observeAvailability(asset);
     };
-    // Most discovery rows have no extra Curate evidence. The source write and
-    // dirty trigger are already atomic; only a second evidence write needs a
-    // wrapping transaction. Existing caller transactions remain reentrant.
     return observe ? this.transaction(write) : write();
   }
 

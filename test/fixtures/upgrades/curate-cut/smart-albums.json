@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "jobs": [
+    {
+      "id": "fixture-album-job",
+      "albumId": "fixture-immich-album",
+      "albumName": "Synthetic favorites",
+      "query": "red barn",
+      "filters": {
+        "people": [],
+        "personIds": [],
+        "peopleMatchMode": "all",
+        "peopleOnly": false,
+        "tags": [],
+        "tagIds": [],
+        "tagMatchMode": "all",
+        "excludeTags": [],
+        "excludeTagIds": [],
+        "excludeTagValues": [],
+        "excludeTagsConfigured": true,
+        "city": null,
+        "cities": [],
+        "state": null,
+        "country": null,
+        "countries": [],
+        "make": null,
+        "model": null,
+        "takenAfter": null,
+        "takenBefore": null
+      },
+      "smart": true,
+      "bestOf": true,
+      "enabled": false,
+      "intervalDays": 7,
+      "includeAllResults": false,
+      "maxResults": 50,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-02T00:00:00Z",
+      "lastRunAt": "2024-01-02T00:00:00Z",
+      "lastSuccessAt": "2024-01-02T00:00:00Z",
+      "nextRunAt": "2024-01-09T00:00:00Z",
+      "lastError": null,
+      "lastResult": {
+        "count": 1
+      },
+      "scheduleQuarantined": true,
+      "scheduleConfirmation": null
+    }
+  ]
+}

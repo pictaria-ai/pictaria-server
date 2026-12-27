@@ -6,7 +6,7 @@ import { awaitDrain } from '../lifecycle.mjs';
 import { MAX_STACK_MEMBERS } from './reviewService.mjs';
 import { fetchImage, PROVIDER_RETRY_AFTER_CAP_MS } from './runner.mjs';
 import { buildRefereeRequest, normalizePicks } from './referee-contract.mjs';
-import { createCurateAiProvider } from '../curate/ai-config.mjs';
+import { createCurateAiProvider } from '../ai/refereeProvider.mjs';
 import { enrichmentProviderConfiguration, ProviderRequestError } from './providers.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 

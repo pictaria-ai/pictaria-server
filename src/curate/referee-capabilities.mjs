@@ -1,5 +1,5 @@
 import { enrichmentProviderConfiguration } from '../enrich/providers.mjs';
-import { createCurateAiProvider } from './ai-config.mjs';
+import { createCurateAiProvider } from '../ai/refereeProvider.mjs';
 
 // Request policy for Pictaria's existing multi-image transports, not a model
 // quality allowlist. The chosen model must support vision and multiple images.

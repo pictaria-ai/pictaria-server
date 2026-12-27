@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
-import { timeGroups } from '../../public/curate/stacking-model.js';
+import { timeGroups } from './stacking-model.js';
 import { CurateRepository } from './repository.mjs';
 import { labPeopleEvidence, labRecognizedIds } from './lab-evidence.mjs';
 

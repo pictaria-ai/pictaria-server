@@ -13,21 +13,13 @@ import { ImmichApiError, ImmichClient } from './immich.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from './diagnostics.mjs';
 import { isImmichVersionSupported, parseImmichVersion } from './immichCompatibility.mjs';
 import { Repository } from './enrich/repository.mjs';
-import { CurateService } from './curate/service.mjs';
-import { createCurateRoutes } from './routes/curate.mjs';
 import { ReviewService } from './enrich/reviewService.mjs';
 import { backfillAssetVisuals } from './enrich/visualBackfill.mjs';
 import { TagWriteCoordinator } from './enrich/tagWriteCoordinator.mjs';
 import { AiTagSyncService } from './enrich/aiTagSync.mjs';
 import { CaptionWritebackService } from './enrich/captionWriteback.mjs';
 import { RefereeService } from './enrich/refereeService.mjs';
-import { StackRefereeWorker } from './curate/stack-referee-worker.mjs';
-import { refereeCapability } from './curate/referee-capabilities.mjs';
 import { AiRequestScheduler } from './ai/scheduler.mjs';
-import { CurateAiExecution } from './curate/ai-execution.mjs';
-import { CurateAiLifecycle } from './curate/ai-lifecycle.mjs';
-import { createCurateAiProvider } from './curate/ai-config.mjs';
-import { CURATE_AI_AVAILABILITY } from './curate/ai-policy.mjs';
 import { EnrichJobRunner } from './enrich/jobRunner.mjs';
 import { EnrichScheduler } from './enrich/scheduler.mjs';
 import { EnrichmentProfiles, ProfileError } from './enrich/profiles.mjs';
@@ -48,10 +40,6 @@ import { PersistentStateGuard } from './persistentState.mjs';
 import { PERSISTENT_STATE_VERSION, preparePersistentStateUpgrade } from './upgradeSafety.mjs';
 import { createBackupRoutes } from './routes/backup.mjs';
 import { createEnrichRoutes } from './routes/enrich.mjs';
-import { createEmbeddingRoutes } from './routes/embeddings.mjs';
-import { EmbeddingService } from './embeddings/service.mjs';
-import { EmbeddingBackfill } from './embeddings/backfill.mjs';
-import { LabEmbeddings } from './curate/lab-embeddings.mjs';
 import { createInsightsRoutes } from './routes/insights.mjs';
 import { createSettingsRoutes } from './routes/settings.mjs';
 import { createSupportRoutes } from './routes/support.mjs';
@@ -163,7 +151,6 @@ settingsStore.onApplied = () => {
   aiScheduler.refresh();
   captionWriteback.wake();
   aiTagSync.wake();
-  curate.settingsChanged();
   // First-time setup: the moment Immich becomes reachable, populate
   // Insights instead of waiting for the hourly staleness check. A no-op
   // whenever the snapshot is fresh or Immich is still unconfigured.
@@ -197,7 +184,11 @@ const repo = new Repository(config.databasePath);
 repo.initSchema();
 // Reconcile only at process startup, never when another reader opens the DB.
 repo.timings.interrupt();
-repo.curate.aiLimits.recoverInterrupted(repo.curate.aiAttempts);
+repo.aiLimits.recoverInterrupted();
+lifecycle.setInterval(() => {
+  try { repo.aiLimits.prune(); }
+  catch { console.warn('[Pictaria] AI connection cleanup failed. Will retry on the next pass.'); }
+}, 60_000);
 repo.setHistoryRetention({ runs: config.enrichHistoryRuns, logs: config.enrichHistoryLogs });
 const profiles = new EnrichmentProfiles({ repo, config });
 profiles.initialize();
@@ -211,25 +202,12 @@ const immich = new ImmichClient({
 });
 const tagWrites = new TagWriteCoordinator();
 const review = new ReviewService({ repo, immich, taxonomy, config, tagWrites, log: (message) => console.log(`[Pictaria] ${message}`) });
-const curate = new CurateService({ repo, config, immich, review, candidateOptions: { enabled: true } });
 const captionWriteback = new CaptionWritebackService({ repo, immich, config, log: (message) => console.log(`[Pictaria] ${message}`) });
 const aiTagSync = new AiTagSyncService({ repo, immich, review, tagWrites, config, log: message => console.log(`[Pictaria] ${message}`) });
 const aiScheduler = new AiRequestScheduler();
-const aiConnections = new AiConnections({ limits: repo.curate.aiLimits, scheduler: aiScheduler,
+const aiConnections = new AiConnections({ limits: repo.aiLimits, scheduler: aiScheduler,
   getConfig: () => config, stopped: () => lifecycle.stopped });
-// One shared executor for both forthcoming roles. Availability remains false;
-// role adapters and the durable recovery/retention lifecycle precede activation.
-curate.ai = new CurateAiExecution({ attempts: repo.curate.aiAttempts, limits: repo.curate.aiLimits,
-  getConfig: () => config, availability: CURATE_AI_AVAILABILITY,
-  stopped: () => lifecycle.stopped, scheduler: aiScheduler });
-curate.aiLifecycle = new CurateAiLifecycle({ curate, execution: curate.ai,
-  resolveProvider: () => createCurateAiProvider(config), availability: CURATE_AI_AVAILABILITY });
-curate.stackReferee = new StackRefereeWorker(curate, { capability: refereeCapability });
-const embeddings = new EmbeddingService({ repo, config });
-const embeddingBackfill = new EmbeddingBackfill({ service: embeddings, immich,
-  immichReady: () => missingImmichSettings(config).length === 0, log: (message) => console.log(`[Pictaria] ${message}`) });
-curate.lab.embeddings = new LabEmbeddings(curate.lab, embeddings);
-const enrichRunner = new EnrichJobRunner({ repo, immich, taxonomy, config, profiles, aiScheduler, aiConnections, embeddings, onTagsQueued: () => aiTagSync.wake() });
+const enrichRunner = new EnrichJobRunner({ repo, immich, taxonomy, config, profiles, aiScheduler, aiConnections, onTagsQueued: () => aiTagSync.wake() });
 const enrichScheduler = new EnrichScheduler({ runner: enrichRunner, repo, config });
 const referee = new RefereeService({ repo, immich, review, enrichRunner, config, aiScheduler, aiConnections, log: (message) => console.log(`[Pictaria] ${message}`) });
 const albumStore = new SmartAlbumStore(config.albums.dataFile, { installationSecret });
@@ -256,7 +234,6 @@ review.startSyncWorker();
 captionWriteback.start();
 aiTagSync.start();
 referee.start();
-curate.start();
 // Near-dup grouping needs thumbhashes; fill rows that predate the columns
 // once Immich is reachable. No-op after the first complete pass. The pass
 // checks shouldStop between pages and its promise is drained at shutdown.
@@ -332,7 +309,6 @@ lifecycle.setTimeout(scheduleBackupTick, 60000);
 // budget its drain deserves. Budgets run in parallel and must all fit under
 // the 5s force-exit guard in shutdown(). stop(timeoutMs) resolves within its
 // budget; false means "gave up waiting" and gets warned by name.
-lifecycle.register('curate-groups', 3000, () => curate.close());
 lifecycle.register('review-sync', 3000, (timeoutMs) => review.stopSyncWorker(timeoutMs));
 lifecycle.register('ai-tag-sync', 3000, timeoutMs => aiTagSync.stop(timeoutMs));
 lifecycle.register('caption-writeback', 3000, (timeoutMs) => captionWriteback.stop(timeoutMs));
@@ -350,12 +326,9 @@ lifecycle.register('album-scheduler', 3000, (timeoutMs) => albumScheduler.stop(t
 // next tick sweeps the partial and retries.
 lifecycle.register('backup', 3000, (timeoutMs) => awaitDrain(backupDrain, timeoutMs));
 lifecycle.register('thumbhash-backfill', 3000, (timeoutMs) => awaitDrain(thumbhashBackfill, timeoutMs));
-lifecycle.register('embedding-backfill', 3000, () => embeddingBackfill.close());
 
 const features = [
-  createCurateRoutes({ curate, review, enrichRunner }),
   createActivityRoutes({ activityHistory }),
-  createEmbeddingRoutes({ embeddings, backfill: embeddingBackfill }),
   createEnrichRoutes({ review, aiTagSync, enrichRunner, taxonomy, profiles, repo, requireImmich, config, immich, captionWriteback, referee, activityLog }),
   createAlbumsRoutes({ immich, store: albumStore, config, requireImmich, enrichRepo: repo }),
   createWakeWordRoutes({ store: wakeWordModels }),

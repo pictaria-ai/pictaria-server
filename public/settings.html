@@ -103,15 +103,6 @@
     .caption-wb-status { padding: 0 0 9px; }
     .caption-wb-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
     .caption-wb-actions .p-btn { flex-shrink: 0; }
-    .embeddings-sets { margin-top: 10px; max-width: 100%; overflow-x: auto; }
-    .embeddings-sets table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
-    .embeddings-sets caption { text-align: left; color: var(--p-muted); padding-bottom: 6px; }
-    .embeddings-sets th, .embeddings-sets td { border-bottom: 1px solid var(--p-line); padding: 6px 8px; text-align: left; white-space: nowrap; }
-    .embeddings-sets td.num, .embeddings-sets th.num { text-align: right; }
-    .embeddings-sets td:first-child { white-space: normal; overflow-wrap: anywhere; }
-    .embeddings-backfill-actions { flex-wrap: wrap; }
-    .embeddings-backfill-actions .save-note { flex: 1 1 14em; }
-    @media (max-width: 520px) { .embeddings-sets .optional { display: none; } }
     /* Show/hide toggle inside API-key fields. The wrapper must
        share the input's 340px cap — positioned against a full-width
        wrapper, the eye would float far right of the field on desktop. */
@@ -347,22 +338,6 @@
             <button id="captionWbNow" class="p-btn accent" type="button" hidden>Write existing captions now</button>
             <span id="captionWbNote" class="save-note" aria-live="polite"></span>
           </div>
-        </div>
-        <div id="embeddingsTools" class="caption-wb-status" hidden>
-          <div class="caption-wb-actions">
-            <button id="embeddingsTest" class="p-btn" type="button">Test connection</button>
-            <span id="embeddingsTestNote" class="save-note" role="status" aria-live="polite"></span>
-          </div>
-          <div id="embeddingsCoverage" class="setting-desc" role="status" aria-live="polite"></div>
-          <div id="embeddingsBackfill" hidden>
-            <div class="caption-wb-actions embeddings-backfill-actions">
-              <button id="embeddingsBackfillStart" class="p-btn" type="button" disabled>Embed enriched photos</button>
-              <button id="embeddingsBackfillStop" class="p-btn" type="button" hidden>Stop</button>
-              <span id="embeddingsBackfillNote" class="save-note" role="status" aria-live="polite"></span>
-            </div>
-            <p class="setting-desc">Embeds the enriched photos that don’t have an embedding yet: each preview goes to the machine-learning service, one at a time, about 0.1–0.3 s each. Enrich runs go first. Photos you enrich later get embeddings as part of Enrich.</p>
-          </div>
-          <div id="embeddingsSets" class="embeddings-sets" hidden></div>
         </div>
         <div class="save-row">
           <button id="save-enrich" class="p-btn primary">Save Enrich settings</button>
@@ -843,11 +818,6 @@
         { key: 'captionWriteback', type: 'switch', desc: 'Copies each photo’s AI caption into its Immich description, making photos searchable in Immich by what’s in them. Pictaria fills an empty description or updates its own earlier text and checks immediately before writing; Immich cannot make that check and update atomic, so a narrow concurrent human-edit race remains. Runs in the background; new enrichments follow automatically.', docs: 'https://github.com/pictaria-ai/pictaria-server/blob/main/docs/ENRICH.md#writing-captions-to-immich-descriptions' },
         { key: 'imageSource', type: 'select', labels: { preview: 'Preview (recommended)', thumbnail: 'Thumbnail (fastest, least detail)', original: 'Original (largest upload)' }, desc: 'The image size sent to the model for analysis.' },
         { key: 'inferenceHostLabel', type: 'text', placeholder: 'e.g. M4 Mac mini · LM Studio', desc: 'Optional label copied into each new run’s history, useful when comparing the same model on different machines. You supply and maintain this text; Pictaria does not inspect the model host.' },
-        { group: 'Image embeddings', groupDesc: 'Optional. While photos are enriched, Pictaria also asks your Immich machine-learning service for an image embedding of each photo’s preview and keeps it in its own database, where future Curate features can compare photos. Photos enriched before you turn this on are not processed automatically.' },
-        { key: 'embeddingsEnabled', type: 'switch', desc: 'Adds an embedding step to every Enrich run: manual, queued and daily. It runs beside the vision model, never fails a photo and never re-runs enrichment. Off by default.', docs: 'https://github.com/pictaria-ai/pictaria-server/blob/main/docs/ENRICH.md#image-embeddings' },
-        { key: 'embeddingsUrl', type: 'text', placeholder: 'http://immich_machine_learning:3003', desc: 'Immich’s machine-learning container, as reachable from the Pictaria server itself (not only from your browser). On the same machine as Immich, connect Pictaria to Immich’s Docker network and use the container’s name. Otherwise publish its port 3003 only on a network you trust: it has no password. Only photo previews and a synthetic test image are sent.', docs: 'https://github.com/pictaria-ai/pictaria-server/blob/main/docs/ENRICH.md#connecting-to-the-machine-learning-service' },
-        { key: 'embeddingsModel', type: 'text', placeholder: 'ViT-B-32__openai', desc: 'An Immich CLIP model name. The default is Immich’s own smart-search model, so usually nothing extra is downloaded. Alternatives such as ViT-B-16-SigLIP__webli are downloaded by the machine-learning service on first use (about 0.8–1.7 GB) and use extra memory while loaded. Changing the model starts a new set of embeddings; earlier ones are kept but never mixed.' },
-        { groupEnd: true },
         { group: 'Run history', groupDesc: 'Keep older runs available in Enrich and Performance. Lowering a limit permanently removes older records; increasing it cannot restore deleted history. Enrichment results and Curate decisions are preserved.' },
         { key: 'historyRuns', type: 'number', min: 100, max: 1000, width: 140, desc: 'Keep 100–1,000 run summaries, including saved settings and overall results. Default: 100. Photo and request details have separate limits and may expire sooner.' },
         { key: 'historyLogs', type: 'number', min: 0, max: 100, width: 140, desc: 'Keep diagnostic logs for the newest 0–100 runs. Default: 100. Older summaries remain available without their logs. Each log is capped at 256 KiB.' },
@@ -858,15 +828,9 @@
       ],
       curate: [
         { key: 'burstGrouping', type: 'switch', desc: 'Groups similar photos using capture time and available photo information, so you can compare them together. Turn off to review photos individually.' },
-        { key: 'embeddingStacks', type: 'switch', desc: 'Also compares photos taken close together using the image embeddings from Settings → Enrich → Image embeddings: very similar photos are stacked and clearly different ones are kept apart, without waiting for Immich searches. Photos without an embedding are grouped as before. On by default; turn off to group exactly as before.', docs: 'https://github.com/pictaria-ai/pictaria-server/blob/main/docs/CURATE-ALGORITHM.md#candidate-4-image-embeddings' },
-        { division: 'Curate Preview AI', divisionDesc: 'Optional help with grouping and choosing photos. These controls become available as each referee is connected to the preview.' },
-        { key: 'stackRefereeEnabled', type: 'switch', desc: 'Checks whether photos belong together and splits different subjects into separate stacks. Uses the shared Curate model below; choose a vision model that can compare multiple images. Runs across eligible pending stacks, even with Curate closed.' },
-        { key: 'stackRefereeScope', type: 'select', labels: { uncertain: 'Uncertain stacks (recommended)', all: 'All stacks' }, desc: 'Uncertain stacks: check compositions that remain unresolved after similarity checks finish. All stacks: also check supported compositions; uses more AI calls. Applies to pending stacks without a current AI check.' },
-        { key: 'keeperRefereeEnabled', type: 'switch', desc: 'Suggests the best photos within each stack. You can accept or change the suggestions, including choosing more than one photo.' },
-        { division: 'Shared AI model', divisionDesc: 'Used by Stack Referee, the current-page referee and the upcoming Photo Referee. Configure connections under AI Providers. Stack Referee does not require Enrich to be on.' },
+        { group: 'AI referee', groupDesc: 'Choose a model that can compare several photos. Configure its connection under AI Providers.' },
         { key: 'refereeProvider', type: 'select', labels: { '': 'Follow Enrich provider', local_lmstudio: 'LM Studio (local)', local_ollama: 'Ollama (local)', openai_compatible: 'OpenAI-compatible', cloud_ollama: 'Ollama (cloud)', cloud_openai: 'OpenAI (cloud)', openrouter: 'OpenRouter (cloud)', venice: 'Venice (cloud)', cloud_anthropic: 'Claude (Anthropic)' }, desc: 'Follow Enrich provider uses the provider currently selected on the Enrich page; a change there applies when the next check starts. Choose a specific provider here to keep Curate independent.' },
-        { key: 'refereeModel', type: 'text', placeholder: 'empty = the provider’s usual model', desc: 'Optional. Leave blank to use the chosen provider’s configured model. If the referee follows Enrich, this override must also be valid for every provider you select there; clear it or choose a fixed referee provider when switching providers. A smaller vision model works well here, but it must accept multiple images.', docs: 'https://github.com/pictaria-ai/pictaria-server/blob/main/docs/CURATE-STACK-REFEREE.md#request-and-response-boundary' },
-        { group: 'Current Curate page', groupDesc: 'Applies only to the existing Curate page, not Curate Preview.' },
+        { key: 'refereeModel', type: 'text', placeholder: 'empty = the provider’s usual model', desc: 'Optional. Leave blank to use the chosen provider’s configured model. If the referee follows Enrich, this override must also be valid for every provider you select there; clear it or choose a fixed referee provider when switching providers. A smaller vision model works well here, but it must accept multiple images.', docs: 'https://github.com/pictaria-ai/pictaria-server/blob/main/docs/CURATE-AI.md' },
         { key: 'refereeEnabled', type: 'switch', desc: 'Recommends a keeper and shows a gold star. Requires Stacks and Enrich to be on; waits for the current Enrich run to finish.' },
         { groupEnd: true },
       ],
@@ -926,7 +890,6 @@
     // last server-rendered value, and comes clean again if the edit is
     // reverted. Secrets render blank, so any typed text counts as a change.
     const cleanState = {};
-    let curateSettings = {};
     const cleanVoice = {};
 
     function updateVoiceDirty() {
@@ -1186,10 +1149,6 @@
           if (section === 'enrich' && row.key === 'captionWriteback') {
             target.append(el('captionWbStatus'));
           }
-          if (section === 'enrich' && row.key === 'embeddingsModel') {
-            target.append(el('embeddingsTools'));
-            el('embeddingsTools').hidden = false;
-          }
         }
         if (!box.querySelector('.field')) {
           // Server process predates this section — fields will appear after
@@ -1208,7 +1167,6 @@
     }
 
     function render(settings) {
-      curateSettings = settings.curate ?? {};
       buildForms(settings);
       for (const [section, rows] of Object.entries(SPEC)) {
         for (const row of rows) {
@@ -1266,7 +1224,6 @@
       renderSubs(settings);
       void loadBackupStatus();
       void loadCaptionWbStatus();
-      void loadEmbeddingsStatus();
       void loadRefereeStatus();
       void loadServerVersion();
       void loadAiConnections();
@@ -1394,19 +1351,12 @@
 
     function syncCurateDependents() {
       const stacks = el('f2-curate-burstGrouping')?.checked;
-      for (const key of ['stackRefereeEnabled', 'stackRefereeScope', 'keeperRefereeEnabled', 'refereeProvider', 'refereeModel', 'refereeEnabled']) {
+      for (const key of ['refereeProvider', 'refereeModel', 'refereeEnabled']) {
         const input = el(`f2-curate-${key}`);
         if (!input) continue;
         const field = input.closest('.field');
-        const meta = curateSettings[key];
-        const unavailable = meta?.available === false;
-        const legacyPaused = key === 'refereeEnabled' && !el('f2-enrich-enabled')?.checked;
-        const scope = key === 'stackRefereeScope';
-        field.hidden = scope && !el('f2-curate-stackRefereeEnabled')?.checked;
-        // A saved on preference may be switched off, then restored while still
-        // editing. Once saved off, an unavailable worker cannot be enabled.
-        input.disabled = !stacks || legacyPaused || (unavailable && meta.value !== true)
-          || (scope && curateSettings.stackRefereeEnabled?.available !== true);
+        const enrichPaused = key === 'refereeEnabled' && !el('f2-enrich-enabled')?.checked;
+        input.disabled = !stacks || enrichPaused;
         field.classList.toggle('curate-disabled', input.disabled);
         let note = field.querySelector('.curate-state-note');
         if (!note) {
@@ -1415,39 +1365,9 @@
           field.append(note);
         }
         note.textContent = !stacks ? 'Paused while Stacks is off. Your choices are preserved.'
-          : unavailable ? meta.availabilityNotice
-          : legacyPaused ? 'Paused while Enrich is off.' : '';
+          : enrichPaused ? 'Paused while Enrich is off.' : '';
         note.hidden = !note.textContent;
       }
-      const embeddingInput = el('f2-curate-embeddingStacks');
-      if (embeddingInput) {
-        const field = embeddingInput.closest('.field');
-        embeddingInput.disabled = !stacks;
-        field.classList.toggle('curate-disabled', !stacks);
-        let note = field.querySelector('.curate-state-note');
-        if (!note) {
-          note = document.createElement('p'); note.className = 'setting-desc curate-state-note';
-          note.id = 'curate-state-embeddingStacks'; embeddingInput.setAttribute('aria-describedby', note.id);
-          field.append(note);
-        }
-        note.textContent = !stacks ? 'Paused while Stacks is off. Your choice is preserved.'
-          : embeddingInput.checked ? curateSettings.embeddingStacks?.embeddingStatus?.notice ?? '' : '';
-        note.hidden = !note.textContent;
-      }
-      const input = el('f2-curate-stackRefereeEnabled');
-      if (!input) return;
-      let modelNote = el('curate-stack-model');
-      if (!modelNote) {
-        modelNote = document.createElement('p'); modelNote.id = 'curate-stack-model';
-        modelNote.className = 'setting-desc'; input.closest('.field').append(modelNote);
-      }
-      const support = curateSettings.stackRefereeEnabled?.modelStatus;
-      const changed = ['refereeProvider', 'refereeModel'].some(key =>
-        (el(`f2-curate-${key}`)?.value ?? '') !== (curateSettings[key]?.value ?? ''));
-      const modelCopy = support?.state === 'configured'
-        ? `Saved Curate model: ${ENRICH_PROVIDER_NAMES[support.provider] ?? support.provider} · ${support.model}. Checks up to ${support.maxImages} photos per stack; larger stacks stay available for manual review.`
-        : 'Configure a Curate AI provider and multi-image vision model below. No Stack Referee checks can run with the current configuration.';
-      modelNote.textContent = [modelCopy, changed ? 'Save to apply your model changes.' : ''].filter(Boolean).join(' ');
     }
 
     function syncEnrichDependents() {
@@ -1465,200 +1385,6 @@
       }
       el('captionWbNow').disabled = paused;
     }
-
-    // --- image embeddings (Settings → Enrich) ---
-
-    // While a backfill runs, or right after Start or Stop, a failed status
-    // check (a restart, a dropped connection) is retried with backoff and
-    // said so, rather than leaving the panel on its last state. Sign-in
-    // problems and a server without the endpoint are not retried.
-    let embeddingsPoll = null, embeddingsRetryMs = 0, embeddingsWatching = false;
-
-    async function loadEmbeddingsStatus({ watch = false } = {}) {
-      let status;
-      try {
-        const response = await fetch('/api/enrich/embeddings', { headers: headers() });
-        if (response.status === 401) { clearTimeout(embeddingsPoll); embeddingsWatching = false; showLogin(); return; }
-        if (response.status === 404) return; // server predates image embeddings
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        status = await response.json();
-      } catch {
-        if (watch || embeddingsWatching) retryEmbeddingsStatus();
-        return;
-      }
-      embeddingsRetryMs = 0;
-      const { coverage, model, enriched } = status;
-      const parts = [];
-      if (enriched) {
-        parts.push(`${model}: ${enriched.current.toLocaleString()} of ${enriched.total.toLocaleString()} enriched photo${enriched.total === 1 ? '' : 's'} have embeddings.`);
-      } else if (coverage.vectors) {
-        parts.push(`${coverage.current.toLocaleString()} photo${coverage.current === 1 ? '' : 's'} have current embeddings from ${model}.`);
-      } else {
-        parts.push(`No embeddings stored for ${model} yet.`);
-      }
-      if (!status.sets && coverage.otherVectors) parts.push(`${coverage.otherVectors.toLocaleString()} from other models or service versions are kept but not used.`);
-      if (status.lastRun) {
-        const run = status.lastRun;
-        parts.push(`Last run: ${run.embedded} new, ${run.current} already current, ${run.busy + run.waiting + run.paused} skipped, ${run.late ?? 0} too slow, ${run.failed} failed.`);
-        if (run.reason) parts.push(`It stopped early — ${run.reason}.`);
-      }
-      el('embeddingsCoverage').textContent = parts.join(' ');
-      renderEmbeddingsBackfill(status);
-      renderEmbeddingSets(status);
-    }
-
-    function retryEmbeddingsStatus() {
-      embeddingsWatching = true;
-      embeddingsRetryMs = Math.min(30000, embeddingsRetryMs * 2 || 2000);
-      const note = el('embeddingsBackfillNote');
-      note.classList.remove('ok');
-      note.classList.add('bad');
-      note.textContent = `Could not get progress from Pictaria Server. Trying again in ${embeddingsRetryMs / 1000} s…`;
-      clearTimeout(embeddingsPoll);
-      embeddingsPoll = setTimeout(() => { void loadEmbeddingsStatus(); }, embeddingsRetryMs);
-    }
-
-    const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-
-    function backfillSummary(job) {
-      const parts = [`${job.embedded.toLocaleString()} embedded`];
-      if (job.current) parts.push(`${job.current.toLocaleString()} already current`);
-      if (job.failed) parts.push(`${job.failed.toLocaleString()} skipped`);
-      return parts.join(' · ');
-    }
-
-    function backfillEta(job) {
-      if (!job.total || !job.done || !job.elapsedMs) return '';
-      const minutes = Math.round((job.total - job.done) * job.elapsedMs / job.done / 60000);
-      return minutes < 1 ? ' · under a minute left' : ` · about ${plural(minutes, 'minute')} left`;
-    }
-
-    // Settings → Enrich → Image embeddings → embed enriched photos (PIC-391).
-    function renderEmbeddingsBackfill(status) {
-      const box = el('embeddingsBackfill');
-      clearTimeout(embeddingsPoll);
-      embeddingsWatching = Boolean(status.backfill?.running);
-      if (!status.backfill) { box.hidden = true; return; } // server predates the backfill
-      box.hidden = false;
-      const job = status.backfill, missing = status.enriched?.missing ?? 0;
-      const start = el('embeddingsBackfillStart'), stop = el('embeddingsBackfillStop'), note = el('embeddingsBackfillNote');
-      // With every enriched photo covered the coverage line says so; no button.
-      start.hidden = job.running || !missing;
-      stop.hidden = !job.running;
-      stop.disabled = false;
-      start.textContent = `Embed ${plural(missing, 'enriched photo')}`;
-      start.disabled = job.running || !status.enabled || !status.configured;
-      note.classList.remove('bad', 'ok');
-      if (job.running) {
-        note.textContent = job.state === 'waiting'
-          ? `Waiting for the Enrich run to finish · ${job.done.toLocaleString()}${job.total ? ` of ${job.total.toLocaleString()}` : ''} done so far`
-          : job.total === null ? 'Checking the machine-learning service…'
-          : `Embedding enriched photos: ${job.done.toLocaleString()} of ${job.total.toLocaleString()}${backfillEta(job)}`;
-        embeddingsPoll = setTimeout(() => { void loadEmbeddingsStatus(); }, 2000);
-      } else if (job.state === 'finished') {
-        note.classList.add('ok');
-        note.textContent = `${backfillSummary(job)} · finished ${new Date(job.finishedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
-      } else if (job.state === 'stopped' || job.state === 'failed') {
-        const byYou = job.reason === 'you stopped it';
-        if (!byYou) note.classList.add('bad');
-        note.textContent = byYou ? `Stopped. ${backfillSummary(job)}.` : `Stopped: ${job.reason}. ${backfillSummary(job)}.`;
-      } else {
-        note.textContent = !status.enabled ? 'Turn on Image embeddings and save to embed enriched photos.'
-          : !status.configured ? 'Set the machine-learning URL and save to embed enriched photos.' : '';
-      }
-    }
-
-    // Every stored set, so a model switch or an Immich update is visible (PIC-390).
-    function renderEmbeddingSets(status) {
-      const box = el('embeddingsSets');
-      const sets = status.sets ?? [];
-      box.hidden = !sets.length;
-      if (!sets.length) { box.replaceChildren(); return; }
-      const table = document.createElement('table');
-      const caption = document.createElement('caption');
-      caption.textContent = 'Stored embedding sets';
-      const head = document.createElement('tr');
-      for (const [label, cls] of [['Model', ''], ['Dimensions', 'num optional'], ['Photos', 'num'], ['Out of date', 'num'], ['Created', 'optional'], ['Status', '']]) {
-        const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; if (cls) th.className = cls; head.append(th);
-      }
-      const thead = document.createElement('thead'); thead.append(head);
-      const tbody = document.createElement('tbody');
-      for (const set of sets) {
-        const row = document.createElement('tr');
-        const cells = [
-          [set.latestForModel ? set.model : `${set.model} (earlier version)`, ''],
-          [String(set.dims), 'num optional'],
-          [set.current.toLocaleString(), 'num'],
-          [(set.vectors - set.current).toLocaleString(), 'num'],
-          [new Date(set.createdAt).toLocaleDateString(), 'optional'],
-          [set.inUse ? 'In use' : 'Kept, not used', ''],
-        ];
-        for (const [text, cls] of cells) { const td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; row.append(td); }
-        tbody.append(row);
-      }
-      table.append(caption, thead, tbody);
-      box.replaceChildren(table);
-    }
-
-    async function postBackfill(path, pending) {
-      const note = el('embeddingsBackfillNote');
-      note.classList.remove('bad', 'ok');
-      note.textContent = pending;
-      try {
-        const response = await fetch(`/api/enrich/embeddings/${path}`, { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: '{}' });
-        if (response.status === 401) { showLogin(); return; }
-        const body = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(body?.error?.message ?? 'Could not reach Pictaria Server.');
-      } catch (error) {
-        note.classList.add('bad');
-        note.textContent = error.message;
-        el('embeddingsBackfillStart').disabled = false;
-        el('embeddingsBackfillStop').disabled = false;
-        return;
-      }
-      await loadEmbeddingsStatus({ watch: true });
-    }
-
-    el('embeddingsBackfillStart').addEventListener('click', () => {
-      el('embeddingsBackfillStart').disabled = true;
-      void postBackfill('backfill', 'Starting…');
-    });
-    el('embeddingsBackfillStop').addEventListener('click', () => {
-      el('embeddingsBackfillStop').disabled = true;
-      void postBackfill('backfill/stop', 'Stopping…');
-    });
-
-    el('embeddingsTest').addEventListener('click', async () => {
-      const button = el('embeddingsTest');
-      const note = el('embeddingsTestNote');
-      button.disabled = true;
-      note.classList.remove('bad', 'ok');
-      note.textContent = 'Testing… A model’s first use can take several minutes while the service downloads it.';
-      try {
-        const response = await fetch('/api/enrich/embeddings/test', {
-          method: 'POST',
-          headers: headers({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ url: el('f2-enrich-embeddingsUrl').value, model: el('f2-enrich-embeddingsModel').value }),
-        });
-        if (response.status === 401) { showLogin(); return; }
-        const body = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(body?.error?.message ?? 'The connection test failed.');
-        const took = body.elapsedMs < 1000 ? `${body.elapsedMs} ms` : `${(body.elapsedMs / 1000).toFixed(1)} s`;
-        const unsaved = ['embeddingsUrl', 'embeddingsModel'].some((key) =>
-          fieldValue({ type: 'text' }, el(`f2-enrich-${key}`)) !== cleanState.enrich?.[key]);
-        note.classList.add('ok');
-        note.textContent = `Connected in ${took}.` + ({
-          reused: ' Matches your stored embeddings.',
-          'new-set': ' The service’s output has changed, so the next Enrich run starts a new set.',
-          'first-set': '',
-        }[body.vectors] ?? '') + (unsaved ? ' Save to use these settings.' : '');
-      } catch (error) {
-        note.classList.add('bad');
-        note.textContent = error.message;
-      } finally {
-        button.disabled = false;
-      }
-    });
 
     async function loadCaptionWbStatus() {
       let status;
@@ -1771,10 +1497,8 @@
       if (settings.curate?.burstGrouping) {
         el('sub-curate').textContent = [
           settings.curate.burstGrouping.value ? 'photo stacks' : 'flat queue',
-          settings.curate.stackRefereeEnabled?.active ? 'Stack Referee on' : null,
-          settings.curate.keeperRefereeEnabled?.active ? 'Photo Referee on' : null,
           settings.curate.burstGrouping.value && settings.enrich?.enabled?.value
-            && settings.curate.refereeEnabled?.value ? 'current-page referee on' : null,
+            && settings.curate.refereeEnabled?.value ? 'AI referee on' : null,
         ].filter(Boolean).join(' · ');
       }
       if (settings.insights?.refreshIntervalHours) {

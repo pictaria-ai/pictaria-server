@@ -7,8 +7,6 @@ import { AnthropicProvider, createProvider, enrichmentProviderConfiguration, Pro
 import { anthropicJsonSchema, validateAnthropicOutput } from '../../src/enrich/anthropicContract.mjs';
 import { enrichmentJsonSchema } from '../../src/enrich/schema.mjs';
 import { refereeJsonSchema } from '../../src/enrich/referee-contract.mjs';
-import { createStackRefereeRequest, stackRefereeSupport } from '../../src/curate/stack-referee-contract.mjs';
-import { refereeCapability } from '../../src/curate/referee-capabilities.mjs';
 import { loadV1Taxonomy, sampleOutput } from './helpers.mjs';
 
 const image = { data: Buffer.from('synthetic photo'), mimeType: 'image/webp' };
@@ -59,7 +57,7 @@ test('thinking is model-specific by exact ID; unfamiliar and date-suffixed IDs o
   }
 });
 
-test('Curate keepers and stack partitions send ordered multiple images and enforce their original schemas', async () => {
+test('Claude sends ordered images for the Curate referee and enforces its schema', async () => {
   const photos = [1, 2].map(photo => ({ photo, rank: photo, subject_group: 1, keep: photo === 1, eyes_closed: 'no', note: '' }));
   const { provider, calls } = fixture(envelope({ same_subject: true, photos }));
   await provider.analyzeImages([image, { ...image, data: Buffer.from('second') }], { ...prompts, jsonSchema: refereeJsonSchema(2) });
@@ -67,14 +65,6 @@ test('Curate keepers and stack partitions send ordered multiple images and enfor
   assert.equal(calls[0].body.messages[0].content[1].source.data, Buffer.from('second').toString('base64'));
   assert.equal(calls[0].body.output_config.format.schema.properties.photos.minItems, undefined);
   assert.throws(() => validateAnthropicOutput({ same_subject: true, photos: photos.slice(0, 1) }, refereeJsonSchema(2)));
-  const stack = fixture(envelope({ groups: [{ ids: ['p1', 'p2'], reason: 'Same view.' }] }));
-  const capability = refereeCapability(stack.provider);
-  assert.equal(capability.maxImages, 10);
-  assert.equal(stackRefereeSupport(stack.provider, capability, 11).state, 'unsupported-size');
-  const request = createStackRefereeRequest({ provider: stack.provider, capability, inputKey: 'a'.repeat(64),
-    images: ['asset-a', 'asset-b'].map(assetId => ({ ...image, assetId })) });
-  assert.deepEqual(request.validate(await request.submit()).result.groups[0].ids, ['asset-a', 'asset-b']);
-  assert.equal(stack.calls[0].body.output_config.format.schema.properties.groups.maxItems, undefined);
 });
 
 test('all shipped schemas project without mutation and retain local limits and exact enum spelling', async () => {

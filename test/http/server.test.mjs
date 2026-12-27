@@ -467,40 +467,6 @@ test('HTTP surface with a password set', async (t) => {
     assert.doesNotMatch(JSON.stringify(events), /PRIVATE VOICE TRANSCRIPT|private-setting-value/);
   });
 
-  await t.test('image-embedding routes require authentication, validate drafts and never echo them', async () => {
-    const headers = { 'Content-Type': 'application/json', 'X-App-Password': 'test-secret' };
-    const url = `${server.base}/api/enrich/embeddings`;
-    assert.equal((await fetch(url)).status, 401);
-    assert.equal((await fetch(`${url}/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
-    const status = await (await fetch(`${url}?check=1`, { headers })).json();
-    assert.deepEqual({ enabled: status.enabled, model: status.model, connection: status.connection },
-      { enabled: false, model: 'ViT-B-32__openai', connection: { state: 'off' } });
-    assert.deepEqual(status.coverage, { space: null, vectors: 0, current: 0, otherVectors: 0 });
-    const post = (body, extra = {}) => fetch(`${url}/test`, { method: 'POST', headers: { ...headers, ...extra }, body });
-    for (const body of [JSON.stringify({ url: 1 }), JSON.stringify({ extra: 'x' }), '[]']) {
-      assert.equal((await post(body)).status, 400, body);
-    }
-    assert.equal((await post('{}', { 'Content-Type': 'text/plain' })).status, 415);
-    const invalidModel = await post(JSON.stringify({ model: 'not a model' }));
-    assert.equal(invalidModel.status, 400);
-    assert.equal((await invalidModel.json()).error.code, 'ml_invalid_model');
-    const unreachable = await post(JSON.stringify({ url: 'http://127.0.0.1:9/private-draft-path' }));
-    assert.equal(unreachable.status, 502);
-    const body = await unreachable.json();
-    assert.equal(body.error.code, 'ml_unreachable');
-    assert.doesNotMatch(JSON.stringify(body), /private-draft-path/);
-    // Embedding enriched photos: status, start and stop.
-    assert.deepEqual({ enriched: status.enriched, sets: status.sets, backfill: status.backfill },
-      { enriched: { total: 0, current: 0, missing: 0 }, sets: [], backfill: { state: 'idle', running: false } });
-    assert.equal((await fetch(`${url}/backfill`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
-    const refused = await fetch(`${url}/backfill`, { method: 'POST', headers, body: '{}' });
-    assert.equal(refused.status, 409);
-    assert.equal((await refused.json()).error.code, 'ml_off', 'the Image embeddings switch is off');
-    const stop = await fetch(`${url}/backfill/stop`, { method: 'POST', headers, body: '{}' });
-    assert.equal(stop.status, 200);
-    assert.deepEqual((await stop.json()).backfill, { state: 'idle', running: false });
-  });
-
   await t.test('unified Activity API and bounded downloads require authentication', async () => {
     const unauthenticated = await fetch(`${server.base}/api/activity`);
     assert.equal(unauthenticated.status, 401);
@@ -1921,4 +1887,130 @@ test('session tokens survive a sequential installation restart and are invalidat
   await server.stop(); server = null;
   server = await bootServer({ password: 'different-secret', dataDir: dir });
   assert.equal((await fetch(`${server.base}/api/enrich/status`, { headers: { Cookie: token } })).status, 401);
+});
+
+test('retired Curate work stays unreachable through idle boot, Enrich and restart with old switches on', { timeout: 45000 }, async t => {
+  const { createServer } = await import('node:http');
+  const { readFileSync } = await import('node:fs');
+  const { setTimeout: wait } = await import('node:timers/promises');
+  const { sampleOutput } = await import('../enrich/helpers.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'curate-cut-'));
+  const ids = ['00000000-0000-0000-0000-000000000081', '00000000-0000-0000-0000-000000000082'];
+  const calls = [], unexpected = [], downloads = [];
+  const fake = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://fake.invalid');
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const json = value => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+    // Saving any setting nudges the existing Insights sweep, which pages
+    // the people directory. Do not permit any per-photo recognition fetch.
+    if (req.url === '/api/people?page=1&size=500&withHidden=false') return json({ people: [], total: 0, hasNextPage: false });
+    if (pathname === '/api/search/metadata') return json({ assets: { items: [], nextPage: null, total: 0, count: 0 } });
+    if (pathname === '/api/tags') {
+      // Pause ordinary tag sync at its first lookup, before any remote write.
+      res.writeHead(503); return res.end();
+    }
+    const id = pathname.split('/')[3];
+    if (ids.includes(id) && pathname === '/api/assets/' + id) {
+      return json({ id, type: 'IMAGE', fileCreatedAt: '2026-01-01T10:00:00Z', originalPath: id + '.jpg', tags: [] });
+    }
+    if (ids.includes(id) && pathname === '/api/assets/' + id + '/thumbnail') {
+      downloads.push(id);
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'));
+    }
+    if (pathname === '/v1/chat/completions') {
+      calls.push(JSON.parse(raw).model);
+      return json({ choices: [{ message: { content: JSON.stringify(sampleOutput()) } }] });
+    }
+    unexpected.push([req.method, pathname]);
+    res.writeHead(404); res.end();
+  });
+  let server;
+  t.after(async () => {
+    await server?.stop();
+    await new Promise(resolve => fake.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${fake.address().port}`;
+  const seed = name => readFileSync(join(ROOT, 'test/fixtures/upgrades/curate-cut', name), 'utf8');
+  const dbPath = join(dir, 'enrichment.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec(seed('enrichment-v28.sql'));
+  // No earlier sync jobs in this scenario. Keep the old grouping backlog.
+  db.exec('DELETE FROM pending_sync_jobs');
+  const dirty = db.prepare('SELECT * FROM curate_dirty ORDER BY asset_id').all();
+  assert.ok(dirty.length);
+  db.close();
+  const saved = JSON.parse(seed('settings-v28.json'));
+  saved.server = {};
+  saved.credentialBindings = {};
+  saved.backup.enabled = false;
+  saved.enrich.lmStudioBaseUrl = origin + '/v1';
+  saved.enrich.embeddingsUrl = origin + '/ml';
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify(saved));
+  const start = () => bootServer({ password: 'synthetic', dataDir: dir, parentEnv: { PATH: process.env.PATH },
+    env: { IMMICH_BASE_URL: origin, IMMICH_API_KEY: 'synthetic', LMSTUDIO_BASE_URL: origin + '/v1', LMSTUDIO_API_KEY: 'synthetic',
+      CURATE_BURST_GROUPING: 'true', CURATE_STACK_REFEREE_ENABLED: 'true', CURATE_STACK_REFEREE_SCOPE: 'all',
+      CURATE_KEEPER_REFEREE_ENABLED: 'true', CURATE_EMBEDDING_STACKS: 'true', ENRICH_EMBEDDINGS_ENABLED: 'true',
+      ENRICH_EMBEDDINGS_MODEL: 'ViT-B-32__openai', IMMICH_ML_URL: origin + '/ml' } });
+  const request = (path, method = 'GET', body) => fetch(server.base + path, {
+    method, headers: { 'X-App-Password': 'synthetic', 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+  const assertIdle = async () => {
+    // The former worker ran immediately and once a second, even with no page.
+    await wait(2200);
+    assert.deepEqual(unexpected, []);
+    const check = new DatabaseSync(dbPath, { readOnly: true });
+    try { assert.deepEqual(check.prepare('SELECT * FROM curate_dirty ORDER BY asset_id').all(), dirty); }
+    finally { check.close(); }
+  };
+  server = await start();
+  await assertIdle();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(downloads, []);
+  const run = await request('/api/enrich/run', 'POST', { assetIds: ids, sendToCurate: true });
+  assert.equal(run.status, 202, await run.text());
+  let status;
+  for (let i = 0; i < 100; i++) {
+    status = await (await request('/api/enrich/status')).json();
+    if (!status.running) break;
+    await wait(100);
+  }
+  assert.equal(status.counters?.succeeded, 2, status.error);
+  assert.equal((await request('/api/settings', 'PATCH', { curate: { refereeModel: 'stored-referee' } })).status, 200);
+  await assertIdle();
+  await server.stop();
+  server = null;
+  server = await start();
+  await assertIdle();
+  assert.deepEqual(calls, ['fixture-vision-model', 'fixture-vision-model']);
+  assert.deepEqual(downloads.sort(), ids);
+  const settings = await (await request('/api/settings')).json();
+  assert.deepEqual(Object.keys(settings.curate).sort(), ['burstGrouping', 'refereeEnabled', 'refereeModel', 'refereeProvider']);
+  assert.equal(settings.curate.refereeEnabled.value, false);
+  assert.equal(settings.curate.refereeModel.value, 'stored-referee');
+  assert.ok(!Object.keys(settings.enrich).some(k => k.startsWith('embeddings')));
+  assert.equal((await request('/api/settings', 'PATCH', { curate: { burstGrouping: false, keeperRefereeEnabled: null } })).status, 400);
+  assert.equal((await (await request('/api/settings')).json()).curate.burstGrouping.value, true);
+  assert.equal((await request('/curate.html')).status, 200);
+  for (const path of ['/curate-preview.html', '/curate-stacking-lab.html', '/curate/stacking-model.js', '/curate/stacking-lab.js']) {
+    assert.equal((await request(path)).status, 404, path);
+    assert.equal((await fetch(server.base + path)).status, 404, path);
+  }
+  for (const [method, paths] of Object.entries({
+    GET: ['lab/groups', 'lab/comparison', 'groups', 'operations/status', 'separations'],
+    POST: ['lab/views', 'lab/ranks/plan', 'lab/ranks/run', 'lab/embeddings/plan', 'lab/embeddings/run',
+      'lab/ranking', 'lab/recognition', 'groups/status', 'groups', 'selection', 'comparisons', 'comparisons/photos',
+      'operations', 'operations/retry', 'metadata/refresh', 'separations', 'separations/reset'],
+    DELETE: ['leases'],
+  })) {
+    for (const path of paths) assert.equal((await request('/api/review/curate/' + path, method)).status, 404, path);
+  }
+  for (const path of ['', '?check=1', '/test', '/backfill', '/backfill/stop']) {
+    assert.equal((await request('/api/enrich/embeddings' + path, path.startsWith('/') ? 'POST' : 'GET')).status, 404, path);
+  }
+  assert.deepEqual(unexpected, []);
 });

@@ -264,7 +264,6 @@ Pictaria.
 
 ## Curate development preview
 
-The optional [Curate Preview](docs/CURATE-PREVIEW.md) exercises the upcoming human
-comparison flow. Its [versioned stacking algorithm](docs/CURATE-ALGORITHM.md) records
-the candidate rules, rationale, limits and change history while we evaluate v1.3.
-The released Curate workflow remains at `/curate.html`.
+Use [Curate](docs/ENRICH.md#review-data-model-curate) at `/curate.html` to
+review photos and Stacks. [Keep best and Undo](docs/CURATE-DECISIONS.md)
+work together with decisions made in Pictaria Frame.
