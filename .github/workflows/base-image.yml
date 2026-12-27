@@ -29,8 +29,8 @@ jobs:
             exit 1
           }
           NEWEST="$(curl -fsSL --retry 3 https://nodejs.org/dist/index.json \
-            | jq -r --arg line "v${NODE%%.*}." '
-                [.[].version | select(startswith($line)) | ltrimstr("v") | split(".") | map(tonumber)]
+            | jq -r --arg major "${NODE%%.*}" '
+                [.[].version | select(test("^v\($major)\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v") | split(".") | map(tonumber)]
                 | (max // []) | join(".")')"
           CURRENT="$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}')"
           if ! [[ "$NEWEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CURRENT" =~ ^sha256:[0-9a-f]{64}$ ]]; then
