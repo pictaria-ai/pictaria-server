@@ -1,17 +1,22 @@
 # Immich compatibility
 
-Pictaria Frame and Pictaria Server v1 require **Immich 2.0 or newer**.
-Pictaria v1 has been tested with **Immich 2.7.5** and **Immich 3.1.0**.
-Other Immich versions may work but are not explicitly validated; consult the
-Pictaria release notes before upgrading Immich.
+Pictaria Server 1.3 is built and tested for **Immich 4 and newer**. The newest
+Immich release that Pictaria Server has been tested with is **Immich 4.0.1**.
+[Immich 4.0](#immich-40) lists what was checked.
 
-Pictaria Server 1.2.7 was also tested with **Immich 4.0.1**.
-[Immich 4.0](#immich-40) lists what that covered.
+Pictaria Server 1.3 still connects to Immich 2 and 3, but it is no longer
+tested on them, so some features may not work there. Earlier Pictaria releases
+were tested with Immich 2.7.5 and 3.1.0.
 
-This is a supported-version floor, not an exact allowlist. Pictaria does not
-block a newer Immich release merely because it has not been tested yet. Stable
-upstream releases are the target; Immich prereleases, forks, and custom builds
-are best effort.
+Pictaria Frame requires **Immich 2.0 or newer**. Pictaria Frame v1 has been
+tested with **Immich 2.7.5** and **Immich 3.1.0**. Other Immich versions may
+work but are not explicitly validated; consult the Pictaria release notes
+before upgrading Immich. This is a supported-version floor, not an exact
+allowlist.
+
+Pictaria does not block a newer Immich release merely because it has not been
+tested yet. Stable upstream releases are the target; Immich prereleases, forks,
+and custom builds are best effort.
 
 ## What Pictaria checks
 
@@ -178,8 +183,8 @@ permission. Source-checked on December 26, 2026:
 Pictaria asks Immich for its version before each caption. An Immich upgrade
 needs no restart of Pictaria Server.
 
-- If Immich does not give a readable version, Pictaria uses `PUT`, which every
-  supported version up to 4.x serves.
+- If Immich does not give a readable version, Pictaria uses `PUT`, which
+  Immich 2, 3 and 4 all serve.
 - If `PATCH` is answered with 404 or 405, Pictaria reads the description again
   and then sends the caption once with `PUT`. This can happen behind a reverse
   proxy that does not pass `PATCH` on.
@@ -189,7 +194,7 @@ Pictaria Server 1.2.7 and earlier always use `PUT`.
 
 This affects only the optional caption-writeback path, which is off by default.
 Location-metadata writeback uses a separate, non-deprecated endpoint.
-Neither tested Immich generation exposes an ETag, version precondition, or
+Neither Immich 2.7.5 nor 3.1.0 exposes an ETag, version precondition, or
 expected-description field for this asset update. Pictaria therefore reads the
 description at the final safe decision point before writing, but cannot make
 that read and the upstream update atomic.
@@ -219,9 +224,8 @@ and the [upgrade checklist](#before-upgrading-immich).
 
 Pictaria Server works with Immich 4.0.0, with the change to ranked and Best of
 Smart Albums described below. Pictaria Server 1.2.7 was also tested with Immich
-4.0.1. Neither is yet in the list for Pictaria v1 at the top of this guide,
-because the full [release-validation checklist](#release-validation-checklist),
-which includes Pictaria Frame, has not been run on them.
+4.0.1. The full [release-validation checklist](#release-validation-checklist),
+which includes Pictaria Frame, has not been run on either.
 
 What was checked with Pictaria Server 1.2.7, on December 25, 2026:
 
@@ -277,7 +281,7 @@ the [extension versions Immich 4.0.1 accepts](https://github.com/immich-app/immi
 for VectorChord or pgvector. With an incompatible extension or only
 `pgvecto.rs`, Immich can restart repeatedly and Pictaria reports
 **Immich unreachable**.
-[Check the database before upgrading](#before-upgrading-immich).
+[Check the database before upgrading](#one-time-steps-for-immich-4).
 
 On December 25, 2026, separate checks upgraded small libraries of generated
 photos from Immich 2.7.5 and 3.4.3 to 4.0.1 in place. Photo IDs, albums, tags
@@ -317,11 +321,42 @@ of a Best of album. Keep these rules paused until the whole library is searchabl
 
 ## Before upgrading Immich
 
+Moving from Immich 2 or 3 to Immich 4? Follow the
+[one-time steps for Immich 4](#one-time-steps-for-immich-4). They include the
+database checks. For any other Immich upgrade, use this short checklist.
+
+### Checklist for any Immich upgrade
+
+1. Read [Immich's release notes](https://github.com/immich-app/immich/releases)
+   and the [Pictaria release notes](../CHANGELOG.md). If Immich's notes ask for
+   a database change, follow Immich's instructions for it.
+2. [Back up Immich's database and photo files](https://docs.immich.app/administration/backup-and-restore/).
+   Confirm that [Pictaria Server's backup](BACKUP.md) completed too.
+3. If you will change Immich's search model or run **Smart Search → All**, pause
+   your ranked and Best of albums first. Resume them when the whole library is
+   searchable again. See [Rebuilding Smart Search](#rebuilding-smart-search).
+4. Upgrade Immich using its documented process. Do not upgrade Pictaria Server
+   on the same day. **Immich unreachable** is expected while Immich is down.
+5. Allow up to a minute for Pictaria Server's home page to show **Immich
+   connected**, the expected version and no missing permissions.
+6. Reload content on Pictaria Frame and confirm that photos display.
+7. Check a read such as Insights and, if used, a write such as Favorite or a
+   Smart Album run.
+8. If anything fails, record the Immich and Pictaria versions before changing
+   anything else. Use the products' documented recovery procedures.
+
+### One-time steps for Immich 4
+
+You need these steps once, when you move from Immich 2 or 3 to Immich 4. Later
+Immich 4 updates do not need them unless Immich's release notes say so. If you
+stay on Postgres 14 for now, come back for the Postgres 19 steps when you change
+it.
+
 Read the Pictaria release notes and [Immich's v4 migration guide](https://immich.app/blog/v4-migration).
 The database steps below cover Immich's default Docker Compose installation.
 For an external database, see [Immich's standalone Postgres instructions](https://docs.immich.app/administration/postgres-standalone/).
 
-### Prepare
+#### Prepare
 
 1. [Back up Immich's database and photo files](https://docs.immich.app/administration/backup-and-restore/).
    Confirm that [Pictaria Server's backup](BACKUP.md) completed too.
@@ -366,7 +401,7 @@ route, the image you use to start Immich 4.0.1 must provide VectorChord
 0.4 or later, below 2. If the migration left you on 0.3, switch images
 as described in the table.
 
-### Upgrade
+#### Upgrade
 
 1. Stop Immich and Postgres. Select Immich 4.0.1 or a later patch and the
    database image you identified above.
@@ -381,7 +416,7 @@ as described in the table.
    image caused repeated restarts, restart the Immich server container after
    correcting the image to avoid Docker's retry delay.
 
-### Check before resuming
+#### Check before resuming
 
 1. Allow up to a minute for Pictaria Server's home page to show **Immich
    connected**, the expected version and no missing permissions. In Immich,
@@ -417,4 +452,6 @@ verify:
 - restart persistence for settings, Smart Albums, and custom wake phrases; and
 - backup creation after the upgrade.
 
-Only add a version to the explicitly tested list after this checklist passes.
+Only add a version to Pictaria Frame's tested versions after this checklist
+passes. For Pictaria Server, name the newest Immich release it was tested with,
+and list what was checked and what was not.

@@ -25,8 +25,8 @@ The collector has four phases, visible in `/api/insights/status`:
 4. **tags** — per-tag counts via `/api/search/statistics` with `tagIds`.
    Pictaria's enrichment taxonomy tags live under the `ai/` prefix.
 
-All calls are read-only against Immich. Pictaria v1 has been verified against
-Immich v2.7.5 and v3.1.0; see [Immich compatibility](IMMICH-COMPATIBILITY.md).
+All calls are read-only against Immich. See
+[Immich compatibility](IMMICH-COMPATIBILITY.md) for the tested Immich versions.
 Every server-side traversal also has an aggregate safety budget: the asset
 sweep uses its configured page and page-size ceilings with a two-hour elapsed
 limit; people collection stops at 100 pages, 50,000 entries, or 60 seconds;
