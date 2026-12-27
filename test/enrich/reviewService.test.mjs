@@ -225,7 +225,20 @@ test('decisions record locally, queue durably, and the worker pushes to Immich',
   });
 });
 
-test('a Curate decision reconciles AI tags only on photos with a successful local enrichment', async () => {
+function restoreAfterRemoval(immich, tag, times) {
+  const remove = immich.untagAssets.bind(immich);
+  immich.untagAssets = async request => {
+    const result = await remove(request);
+    if (request.tagId !== `tag-${tag}`) return result;
+    if (times > 0) {
+      times--;
+      for (const id of request.assetIds) immich.assetTags.get(id).add(tag);
+    }
+    return request.assetIds.map(id => ({ id, success: true }));
+  };
+}
+
+test('Curate removes a returning AI tag only on photos with a successful local enrichment', async () => {
   await withService(async ({ repo, immich, service }) => {
     const plain = syncAssetId(0);
     const enriched = syncAssetId(1);
@@ -237,6 +250,7 @@ test('a Curate decision reconciles AI tags only on photos with a successful loca
 
     const assetIds = [plain, enriched];
     for (const id of assetIds) immich.assetTags.set(id, new Set([tag, 'holiday', 'frame/never-show']));
+    restoreAfterRemoval(immich, tag, 1);
     service.applyDecision({ action: 'approve', assetIds });
     await service.pushDecisionToImmich(repo.nextSyncJob());
 
@@ -244,8 +258,67 @@ test('a Curate decision reconciles AI tags only on photos with a successful loca
     assert.deepEqual(immich.assetTags.get(enriched), new Set(['holiday', 'frame/eligible']));
     assert.deepEqual(immich.calls.filter(([kind, id]) => kind === 'untag' && id === `tag-${tag}`), [
       ['untag', `tag-${tag}`, [enriched]],
+      ['untag', `tag-${tag}`, [enriched]],
     ]);
   });
+});
+
+test('Curate retries the decision if an old AI tag returns after repair', async t => {
+  await withService(async ({ repo, immich, service }) => {
+    seedAsset(repo, DECISION_ID);
+    const old = 'ai/scene/old';
+    immich.assetTags.set(DECISION_ID, new Set([old]));
+    restoreAfterRemoval(immich, old, 2);
+    const push = t.mock.method(service, 'pushDecisionToImmich');
+    const { receipt } = service.applyDecision({ action: 'approve', assetIds: [DECISION_ID] });
+    service.startSyncWorker();
+    try {
+      await waitForWorker(() => repo.nextSyncJob()?.attempts === 1 || !repo.pendingSyncJobCount());
+      await assert.rejects(push.mock.calls[0].result, {
+        code: 'immich_tag_inconsistent', assetIds: [DECISION_ID],
+      });
+      assert.equal(repo.decisions.status(receipt.operationId).sync, 'pending');
+      assert.ok(repo.decisions.pendingFor(DECISION_ID).length > 0);
+      service.wakeSyncWorker();
+      await waitForWorker(() => !repo.pendingSyncJobCount());
+    } finally { await service.stopSyncWorker(); }
+    assert.equal(push.mock.callCount(), 2);
+    assert.equal(repo.decisions.status(receipt.operationId).sync, 'synced');
+    assert.deepEqual(immich.assetTags.get(DECISION_ID), new Set(['frame/eligible', 'ai/quality/frame-worthy']));
+  });
+});
+
+test('Curate on a never-enriched photo sends only the usual decision requests', async () => {
+  await withService(async ({ repo, immich, service }) => {
+    repo.upsertAsset({ id: DECISION_ID });
+    repo.reviewListAdd([DECISION_ID], 'send');
+    immich.assetTags.set(DECISION_ID, new Set(['ai/scene/old']));
+    service.applyDecision({ action: 'approve', assetIds: [DECISION_ID] });
+    await service.pushDecisionToImmich(repo.nextSyncJob());
+    assert.deepEqual(immich.calls, [
+      ['getAsset', DECISION_ID], ['listTags'], ['listTags'],
+      ['untag', 'tag-frame/never-show', [DECISION_ID]],
+      ['untag', 'tag-frame/reviewed', [DECISION_ID]],
+      ['tag', ['tag-frame/eligible'], [DECISION_ID]], ['getAsset', DECISION_ID],
+    ]);
+  });
+});
+
+test('Frame sends only the decision requests even on an enriched photo with stale AI tags', async () => {
+  for (const action of ['frame_favorite', 'frame_hide']) {
+    await withService(async ({ repo, immich, service }) => {
+      seedAsset(repo, DECISION_ID);
+      immich.assetTags.set(DECISION_ID, new Set(['ai/scene/old']));
+      await service.frameDecision(DECISION_ID, action);
+      await service.pushDecisionToImmich(repo.nextSyncJob());
+      const writes = [
+        ['getAsset', DECISION_ID], ['listTags'], ['listTags'],
+        ...(action === 'frame_hide' ? [['untag', 'tag-frame/eligible', [DECISION_ID]]] : []),
+        ['tag', [action === 'frame_hide' ? 'tag-frame/never-show' : 'tag-frame/favorite'], [DECISION_ID]],
+      ];
+      assert.deepEqual(immich.calls, [...writes, ['listTags'], ...writes, ['getAsset', DECISION_ID]], action);
+    });
+  }
 });
 
 test('a failed enrichment and leftover local tags do not authorize AI writes or repairs', async () => {
