@@ -419,6 +419,7 @@ function versionedImmich({ version, serves = ['PUT', 'PATCH'], descriptions = {}
       const path = new URL(url).pathname.replace('/api', '');
       requests.push(`${method} ${path}`);
       if (path === '/server/version') return state.version ? json(state.version) : json({ message: 'bad gateway' }, 502);
+      if (path === '/search/metadata') return json({ assets: { items: [{ id: 'another-photo' }] } });
       const id = path.replace('/assets/', '');
       const photo = () => json({ id, type: 'IMAGE', exifInfo: { description: state.descriptions[id] ?? '' } });
       if (method === 'GET') return photo();
@@ -605,15 +606,16 @@ const IMMICH_4 = { major: 4, minor: 0, patch: 1, prerelease: null };
 const refused = () => new Response('{"message":"Method Not Allowed"}', { status: 405 });
 const updatesOf = (immich) => immich.requests.filter((request) => /^(PUT|PATCH) /.test(request));
 
-// One client and two servers. switchToB() does what saving a new address and
-// key in Settings does.
+// One client and two servers. switchToA() and switchToB() do what saving a new
+// address and key in Settings does.
 function twoServers(a, b) {
   const client = new ImmichClient({
     baseUrl: 'http://a.test',
     apiKey: 'key-a',
     fetchImpl: (url, options) => (new URL(url).hostname === 'a.test' ? a : b).fetch(url, options),
   });
-  return { client, switchToB: () => { client.baseUrl = 'http://b.test'; client.apiKey = 'key-b'; } };
+  const use = (name) => () => { client.baseUrl = `http://${name}.test`; client.apiKey = `key-${name}`; };
+  return { client, switchToA: use('a'), switchToB: use('b') };
 }
 
 test('a PATCH refused after Settings moved to another Immich writes nothing there unread', async () => {
@@ -714,5 +716,102 @@ test('a person\'s edit made while a PATCH is being refused is kept', async () =>
     });
     assert.equal(immich.descriptions.a1, 'My own words');
     assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], ['skipped', 0]);
+  });
+});
+
+// Lets a test answer the photo reads that follow a refused PATCH.
+function onReadsAfterRefusal(immich, answer) {
+  const { fetch } = immich;
+  let reads = 0;
+  immich.fetch = async (url, options) => {
+    const isRepeat = options.method === 'GET' && /\/assets\/a1$/.test(String(url)) && updatesOf(immich).length > 0;
+    const response = await fetch(url, options);
+    return isRepeat ? await answer(reads += 1) ?? response : response;
+  };
+}
+
+test('moving to another Immich and back while the photo is read again cannot mix their answers', async () => {
+  for (const onB of ['', 'A lake.']) {
+    await withRepo(async (repo) => {
+      enrich(repo, 'a1', 'A lake.');
+      repo.captionWritebackEnqueue(['a1']);
+      let servers;
+      const a = versionedImmich({
+        version: IMMICH_4,
+        onUpdate: ({ method, state }) => {
+          if (method !== 'PATCH') return null;
+          state.descriptions.a1 = 'My own words';
+          return refused();
+        },
+      });
+      const b = versionedImmich({ version: IMMICH_4, descriptions: { a1: onB } });
+      servers = twoServers(a, b);
+      // The first repeated read fails for a moment. The one that follows the
+      // check of the photo list ends with the first address restored.
+      onReadsAfterRefusal(a, (read) => {
+        if (read === 1) { servers.switchToB(); return new Response('', { status: 404 }); }
+        servers.switchToA();
+        return null;
+      });
+      const answerB = b.fetch;
+      b.fetch = async (url, options) => {
+        const response = await answerB(url, options);
+        if (String(url).endsWith('/assets/a1')) servers.switchToA();
+        return response;
+      };
+      await runWorker(repo, servers.client, async () => {
+        await until(() => row(repo, 'a1').status !== 'pending');
+      });
+      assert.deepEqual([row(repo, 'a1').status, a.descriptions.a1], ['skipped', 'My own words']);
+      assert.deepEqual([updatesOf(a), b.requests], [['PATCH /assets/a1'], []]);
+    });
+  }
+});
+
+test('a failed repeated read costs no attempt once the key changed or writing was paused or stopped', async () => {
+  for (const [status, change, outcome] of [
+    [401, (worker) => { worker.immich.apiKey = 'new-key'; }, 'written'],
+    [405, (worker) => { worker.config.enrichEnabled = false; }, 'pending'],
+    [405, (worker) => { worker.config.captionWriteback = false; }, 'pending'],
+    [405, (worker) => { worker.stopped = worker.stop(); }, 'pending'],
+  ]) {
+    await withRepo(async (repo) => {
+      enrich(repo, 'a1', 'A lake.');
+      repo.captionWritebackEnqueue(['a1']);
+      for (let i = 0; i < 4; i += 1) repo.captionWritebackFailure('a1', 'an earlier failure');
+      let refusals = 0;
+      const immich = versionedImmich({
+        version: IMMICH_4,
+        onUpdate: ({ method }) => (method === 'PATCH' && (refusals += 1) === 1 ? refused() : null),
+      });
+      const worker = service(repo, immich.client);
+      immich.client.fetchImpl = (url, options) => immich.fetch(url, options);
+      onReadsAfterRefusal(immich, (read) => {
+        if (read > 1) return null;
+        change(worker);
+        return new Response('', { status });
+      });
+      worker.start();
+      try {
+        if (outcome === 'written') await until(() => row(repo, 'a1').status !== 'pending');
+        else await until(() => refusals === 1 && (worker._wake || !worker._running));
+        assert.equal(await (worker.stopped ?? true), true, 'stop does not wait out the pause after an error');
+        assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], [outcome, 4]);
+      } finally { await worker.stop(); }
+    });
+  }
+});
+
+test('a repeated read that fails while writing goes on costs one attempt, as any failure', async () => {
+  await withRepo(async (repo) => {
+    enrich(repo, 'a1', 'A lake.');
+    repo.captionWritebackEnqueue(['a1']);
+    const immich = versionedImmich({ version: IMMICH_4, onUpdate: refused });
+    immich.client.fetchImpl = (url, options) => immich.fetch(url, options);
+    onReadsAfterRefusal(immich, () => new Response('', { status: 500 }));
+    await runWorker(repo, immich.client, async () => {
+      await until(() => row(repo, 'a1').attempts > 0);
+    });
+    assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], ['pending', 1]);
   });
 });
