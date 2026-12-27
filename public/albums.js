@@ -5,6 +5,14 @@ const DEFAULT_EXCLUSION_TAG = {
   name: 'frame/never-show',
   value: 'frame/never-show',
 };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// Only the months are saved: a season is the other one in the southern half of the world.
+const SEASONS = [
+  { months: [12, 1, 2], name: 'Winter (south: summer)' },
+  { months: [3, 4, 5], name: 'Spring (south: fall)' },
+  { months: [6, 7, 8], name: 'Summer (south: winter)' },
+  { months: [9, 10, 11], name: 'Fall (south: spring)' },
+];
 
 const state = {
   authRequired: false,
@@ -13,6 +21,7 @@ const state = {
   loading: false,
   peopleSearchTimer: null,
   selectedExcludeTags: [DEFAULT_EXCLUSION_TAG],
+  selectedMonths: new Set(),
   selectedPeople: [],
   selectedTags: [],
   tagSearchTimer: null,
@@ -63,6 +72,9 @@ const elements = {
   tagResults: document.querySelector('#tagResults'),
   takenAfterInput: document.querySelector('#takenAfterInput'),
   takenBeforeInput: document.querySelector('#takenBeforeInput'),
+  monthGrid: document.querySelector('#monthGrid'),
+  monthNote: document.querySelector('#monthNote'),
+  seasonRow: document.querySelector('#seasonRow'),
   toast: document.querySelector('#toast'),
 };
 
@@ -115,6 +127,7 @@ elements.queryInput.addEventListener('input', () => {
   updatePeopleOptionState();
   updateTagOptionState();
   updateBestOfState();
+  updateMonthState();
   updateRuleSummary();
 });
 elements.bestOfInput.addEventListener('change', () => {
@@ -170,6 +183,7 @@ function restoreCreatePanelState() {
 }
 
 async function init() {
+  buildMonthField();
   renderSelectedExcludeTags();
   updateMaxResultsState();
   updatePeopleOptionState();
@@ -1061,7 +1075,18 @@ function readFilters() {
     model: elements.modelInput.value,
     takenAfter: elements.takenAfterInput.value,
     takenBefore: elements.takenBeforeInput.value,
+    ...chosenMonths(),
   };
+}
+
+// No field for the whole year, with or without all twelve ticked. The months
+// are off with a text search, and come back when it is cleared.
+function chosenMonths() {
+  const { size } = state.selectedMonths;
+  if (elements.queryInput.value.trim() || size === 0 || size === MONTHS.length) {
+    return {};
+  }
+  return { months: [...state.selectedMonths].sort((a, b) => a - b) };
 }
 
 function hasFilters() {
@@ -1077,7 +1102,8 @@ function hasFilters() {
     filters.make.trim() ||
     filters.model.trim() ||
     filters.takenAfter ||
-    filters.takenBefore,
+    filters.takenBefore ||
+    filters.months,
   );
 }
 
@@ -1108,6 +1134,73 @@ function updateBestOfState() {
   if (!hasTextSearch) {
     elements.bestOfInput.checked = false;
   }
+}
+
+function buildMonthField() {
+  elements.monthGrid.append(...MONTHS.map((name, index) => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = String(index + 1);
+    input.addEventListener('change', () => selectMonths([index + 1], input.checked));
+    const text = document.createElement('span');
+    text.textContent = name;
+    label.append(input, text);
+    return label;
+  }));
+  elements.seasonRow.append(...SEASONS.map(({ months, name }) => {
+    const season = button(formatMonths([...months].sort((a, b) => a - b)), () => {
+      // A second click on a season takes its months away again.
+      selectMonths(months, !months.every((month) => state.selectedMonths.has(month)));
+    });
+    const detail = document.createElement('small');
+    detail.textContent = name;
+    season.append(detail);
+    return season;
+  }));
+  updateMonthState();
+}
+
+function selectMonths(months, selected) {
+  for (const month of months) {
+    if (selected) state.selectedMonths.add(month);
+    else state.selectedMonths.delete(month);
+  }
+  updateMonthState();
+  updateRuleSummary();
+}
+
+function updateMonthState() {
+  const hasTextSearch = Boolean(elements.queryInput.value.trim());
+  for (const input of elements.monthGrid.querySelectorAll('input')) {
+    input.disabled = hasTextSearch;
+    input.checked = !hasTextSearch && state.selectedMonths.has(Number(input.value));
+  }
+  for (const [index, season] of [...elements.seasonRow.children].entries()) {
+    season.disabled = hasTextSearch || state.loading;
+    season.setAttribute('aria-pressed', !hasTextSearch && SEASONS[index].months.every((month) => state.selectedMonths.has(month)));
+  }
+  elements.monthNote.textContent = hasTextSearch
+    ? 'Months work only without a text search. Clear Immich Text Search to choose months.'
+    : 'Only photos taken in these months, in any year. Choose none for the whole year.';
+}
+
+// "Dec", "Dec–Feb" or "Jan, Mar–Dec".
+function formatMonths(months) {
+  if (!Array.isArray(months) || !months.length || !months.every((month) => Number.isInteger(month) && MONTHS[month - 1])) {
+    return 'months unreadable';
+  }
+  const runs = [];
+  for (const month of months) {
+    if (runs.at(-1)?.at(-1) === month - 1) runs.at(-1).push(month);
+    else runs.push([month]);
+  }
+  // Join a season across the year end, but not most of a year.
+  const [first, last] = [runs[0], runs.at(-1)];
+  if (runs.length > 1 && first[0] === 1 && last.at(-1) === 12 && first.length + last.length <= 6) {
+    last.push(...runs.shift());
+  }
+  return runs.map((run) => MONTHS[run[0] - 1] + (run.length > 1 ? `–${MONTHS[run.at(-1) - 1]}` : '')).join(', ');
 }
 
 function updatePeopleOptionState() {
@@ -1221,6 +1314,8 @@ function clearFilters() {
   elements.modelInput.value = '';
   elements.takenAfterInput.value = '';
   elements.takenBeforeInput.value = '';
+  state.selectedMonths.clear();
+  updateMonthState();
   updatePeopleOptionState();
   updateTagOptionState();
   updateRuleSummary();
@@ -1275,6 +1370,7 @@ function describeJobQuery(job) {
     ['Country', filters.countries?.length > 1 ? filters.countries.join(' OR ') : filters.country],
     ['From', formatFilterDate(filters.takenAfter)],
     ['To', formatFilterDate(filters.takenBefore)],
+    ['Every year', filters.months !== undefined && formatMonths(filters.months)],
   ]) {
     if (value) {
       filterParts.push(`${label}: ${value}`);
@@ -1346,6 +1442,7 @@ function describeRuleParts(filters, query) {
     ['Camera Model', filters.model.trim()],
     ['From', filters.takenAfter],
     ['To', filters.takenBefore],
+    ['Every year', filters.months && formatMonths(filters.months)],
   ]) {
     if (value) {
       parts.push(`${label}: ${value}`);
@@ -1450,6 +1547,8 @@ function setBusy(value) {
   for (const buttonElement of document.querySelectorAll('button')) {
     buttonElement.disabled = value;
   }
+  // The season buttons stay off next to a text search.
+  updateMonthState();
 }
 
 function showToast(message, isError = false) {
