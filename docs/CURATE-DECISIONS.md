@@ -30,15 +30,19 @@ operation IDs for another 30 days.
 
 Frame and Curate share the same writer. A pending job names work to check.
 The latest local intent for each owned tag determines what to send. A
-delayed write or verification must respect newer decisions. Frame can
-return after mutation while verification continues. Automatic AI-tag
-sync has its own queue and uses the same write coordination.
+delayed write or verification must respect newer decisions. If two Frame
+actions overlap on one photo, each writes only the tag changes that still
+apply. Frame can return after mutation while verification continues.
+Automatic AI-tag sync has its own queue and uses the same write coordination.
 
 If a photo returns from the trash or comes back online, try the action again.
 When a saved offline or trash flag would block a Curate decision, Undo,
 Favorite or Never show, the Server asks Immich about just the flagged photos.
 It checks up to 10 photos per action, with five seconds for the whole check.
-Above 10 it refuses the action without a lookup. Try smaller selections.
+Above 10 it refuses the action without a lookup. For bulk review, try
+smaller selections. Undo always covers the entire original selection.
+If more than 10 of its photos are flagged, the count must drop to 10 or
+fewer before the Undo expires.
 
 Immich must identify each photo and explicitly report that it is both online
 and out of the trash. A missing photo, an error or an incomplete response

@@ -513,7 +513,7 @@ export class ReviewService {
     return this.tagWrites ? this.tagWrites.run(work, { priority:2 }) : work();
   }
 
-  async #writeDecisionToImmich(job) {
+  async #writeDecisionToImmich(job, { inlineFrame = false } = {}) {
     if (job.assetIds.length > SYNC_ASSET_BATCH_SIZE) {
       throw new Error(`Review sync work exceeded the ${SYNC_ASSET_BATCH_SIZE}-asset worker slice.`);
     }
@@ -543,7 +543,7 @@ export class ReviewService {
       batch.localTagsByAsset = includeAi ? this.repo.loadAiTagsForSync(batch.assetIds) : {};
       const aiSignature = JSON.stringify(batch.localTagsByAsset);
       batch.assertCurrent = ({ beforeRead = false } = {}) => {
-        if (batch.assetIds.some((id, i) => this.repo.decisions.humanId(id) !== humanIds[i]) ||
+        if ((!inlineFrame && batch.assetIds.some((id, i) => this.repo.decisions.humanId(id) !== humanIds[i])) ||
           (includeAi && JSON.stringify(this.repo.loadAiTagsForSync(batch.assetIds)) !== aiSignature)) {
           const error = new Error('Decision or AI tags changed while synchronization was settling.');
           error.code = 'decision_sync_changed';
@@ -568,11 +568,17 @@ export class ReviewService {
       const tagIds = { ...existingTagIds };
       if (batch.add.length) Object.assign(tagIds, await ensureImmichTagIds(this.immich, batch.add));
       batch.assertCurrent();
-      for (const tag of batch.remove) if (existingTagIds[tag]) {
+      // Two Frame taps can agree on a tag or change independent tags. For
+      // the inline, single-photo write, skip only superseded changes. The
+      // worker still checks the full revision before repair and settlement.
+      const stillWanted = (tag, present) => !inlineFrame ||
+        this.repo.decisions.intent(batch.assetIds[0], tag)?.present === present;
+      for (const tag of batch.remove) if (existingTagIds[tag] && stillWanted(tag, 0)) {
         await this.immich.untagAssets({ tagId: existingTagIds[tag], assetIds: batch.assetIds });
         batch.assertCurrent();
       }
-      if (batch.add.length) await this.immich.tagAssetsBulk({ assetIds: batch.assetIds, tagIds: batch.add.map(t=>tagIds[t]) });
+      const additions = batch.add.filter(tag => stillWanted(tag, 1));
+      if (additions.length) await this.immich.tagAssetsBulk({ assetIds: batch.assetIds, tagIds: additions.map(tag => tagIds[tag]) });
       // Frame commands own only their decision patch. Curate also syncs
       // AI tags for photos with a successful local enrichment.
       if (includeAi) await this.syncAiTagsForAssets(batch.assetIds, tagIds, {
@@ -634,7 +640,7 @@ export class ReviewService {
       // sleep. Keep durable intent pending until the worker verifies it. Do not
       // wake that worker ahead of this inline attempt for the same photo.
       const push = async () => {
-        await this.#writeDecisionToImmich({ id:jobId, assetIds:[assetId], action });
+        await this.#writeDecisionToImmich({ id:jobId, assetIds:[assetId], action }, { inlineFrame: true });
         const tags = await this.immich.listTags();
         const primary = tags.find(t => tagValue(t) === rule.add[0]);
         const eligible = tags.find(t => tagValue(t) === 'frame/eligible') ?? null;

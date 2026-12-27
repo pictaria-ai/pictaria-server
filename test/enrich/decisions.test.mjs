@@ -141,6 +141,82 @@ test('consecutive Frame HTTP actions do not wait on the default 1500 ms worker s
   t.diagnostic(`Consecutive Frame HTTP actions: ${timings.map(n=>n.toFixed(1)).join(', ')} ms`);
  });
 });
+test('overlapping Frame actions on one photo succeed without recording a sync failure', async t => {
+  const { createVoiceRoutes } = await import('../../src/routes/voice.mjs');
+  for (const [first, second, phase, pendingApproval] of [
+    ['favorite', 'favorite', 'getAsset'],
+    ['favorite', 'never-show', 'listTags'],
+    ['never-show', 'favorite', 'untagAssets'],
+    ['never-show', 'never-show', 'untagAssets'],
+    ['favorite', 'never-show', 'getAsset', true],
+  ]) await t.test(`${first} then ${second} during ${phase}`, async () => fixture(async f => {
+    const assetId = IDS[0];
+    f.seed([assetId]);
+    if (pendingApproval) f.accept('approve', assetId);
+    const events = [];
+    const route = createVoiceRoutes({
+      immich: f.immich, review: f.review, config: { voice: {}, ambient: {} }, requireImmich: () => true,
+      activityLog: {
+        assetFavorited: event => events.push({ action: 'favorite', ...event }),
+        assetHidden: event => events.push({ action: 'never-show', ...event }),
+      },
+    });
+    const post = async action => {
+      const result = {};
+      const response = {
+        writeHead(status) { result.status = status; },
+        end(body) { result.body = JSON.parse(body); },
+      };
+      await route({ method: 'POST' }, response, new URL('http://local/api/assets/' + assetId + '/' + action));
+      return result;
+    };
+    // The second action saves locally while the first owns the tag writer.
+    // Do not await the second writer inside the first one's Immich call.
+    const original = f.immich[phase].bind(f.immich);
+    let next;
+    f.immich[phase] = (...args) => {
+      next ??= post(second);
+      return original(...args);
+    };
+    const one = await post(first);
+    assert.ok(next);
+    const two = await next;
+    assert.deepEqual([one.status, two.status], [200, 200]);
+    assert.deepEqual(events, [{ action: first, assetId }, { action: second, assetId }]);
+    for (const [action, { body }] of [[first, one], [second, two]]) {
+      assert.equal(body.assetId, assetId);
+      assert.equal((body.tag ?? body.addedTag).value, 'frame/' + action);
+    }
+    assert.equal(f.repo.pendingSyncJobCount(), pendingApproval ? 3 : 2);
+    assert.equal(f.repo.db.prepare('SELECT COUNT(*) n FROM pending_sync_jobs WHERE attempts OR last_error IS NOT NULL').get().n, 0);
+    assert.equal(f.immich.calls.some(([kind,, tags]) => kind === 'add' && tags.includes('frame/eligible')), false);
+    assert.equal(f.immich.calls.some(([kind,, tags]) => kind === 'remove' && tags.includes('frame/never-show')), false);
+    const expected = new Set(['frame/' + first, 'frame/' + second]);
+    assert.deepEqual(f.immich.assets.get(assetId), expected);
+    await f.drain();
+    assert.deepEqual(f.immich.assets.get(assetId), expected);
+    assert.equal(f.repo.decisions.pendingFor(assetId).length, 0);
+  }));
+});
+
+test('Frame still stops before mutation if the photo becomes unavailable during tag lookup', async () => {
+  await fixture(async f => {
+    const assetId = IDS[0];
+    f.seed([assetId]);
+    const list = f.immich.listTags.bind(f.immich);
+    f.immich.listTags = async () => {
+      f.repo.upsertAsset({ id: assetId, isOffline: true });
+      return list();
+    };
+    await assert.rejects(f.review.frameDecision(assetId, 'frame_hide'), {
+      code: 'decision_asset_unavailable', savedLocally: true,
+    });
+    assert.deepEqual(f.immich.calls, []);
+    assert.equal(f.repo.nextSyncJob().attempts, 1);
+    assert.throws(() => f.repo.decisions.assertAvailable([assetId]), unavailable);
+  });
+});
+
 test('newer Frame Hide during settle, verification reads or repair settle prevents stale approval repair',async()=>{
  for(const phase of ['settle','read','repair-settle'])await fixture(async f=>{
   f.seed([IDS[0]]);const receipt=f.review.applyDecision({action:'approve',assetIds:[IDS[0]]}).receipt;
@@ -528,6 +604,26 @@ test('missing members, invalid selections and over-limit requests never start an
     assert.equal(f.repo.decisions.unavailableMembers(ids).length, ids.length);
     await f.review.applyUserDecision({ action: 'approve', assetIds: ids.slice(1) });
     assert.deepEqual(reads, ids.slice(1));
+  });
+});
+
+test('over-limit Undo stays atomic and can be retried after an ordinary refresh reduces the flag count', async () => {
+  await fixture(async f => {
+    const ids = Array.from({ length: MAX_STACK_MEMBERS + 1 }, (_, i) => id(i + 1));
+    f.seed(ids);
+    const { receipt } = await f.review.applyUserDecision({ action: 'approve', assetIds: ids });
+    for (const id of ids) f.repo.upsertAsset({ id, isOffline: true });
+    const reads = [];
+    f.immich.getAsset = async id => { reads.push(id); return back(id); };
+    const payload = undoPayload(receipt);
+    await assert.rejects(f.review.applyUndo(payload), unavailable);
+    assert.deepEqual(reads, []);
+    assert.equal(f.repo.decisions.unavailableMembers(ids).length, ids.length);
+    ids.forEach(id => assert.deepEqual(local(f, id), ['frame/eligible']));
+    f.repo.upsertAsset({ id: ids[0], isOffline: false });
+    await f.review.applyUndo(payload);
+    assert.deepEqual(reads, ids.slice(1));
+    ids.forEach(id => assert.deepEqual(local(f, id), []));
   });
 });
 

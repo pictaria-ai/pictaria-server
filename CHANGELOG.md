@@ -91,7 +91,8 @@ All notable changes to Pictaria Server are documented here. This project follows
   retries respect newer choices, and failed Frame writes remain recoverable.
   Frame replies after the remote mutation while verification/repair continues in
   the background. Decision verification releases the shared write lane during its
-  settle delays, so consecutive Frame actions can proceed; stale verification
+  settle delays, so consecutive Frame actions can proceed. Overlapping Frame
+  actions on one photo apply the latest choice for each tag. Stale verification
   cannot repair over newer human decisions or AI tags. Unavailable photos become
   individually retryable failed jobs, allowing healthy photos from the same
   decision to finish synchronizing. If a saved trash or offline flag would
