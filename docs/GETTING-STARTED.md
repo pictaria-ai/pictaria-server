@@ -71,7 +71,7 @@ else waits on them.
   never means re-creating the key — with a 14-box key, an enabled
   write-back fails as 403s in the log until you add the permission.
   Granting **All** works too, if you'd rather not pick boxes. The permission
-  checklist was verified against Immich v2.7.5 and v3.1.0; if a
+  checklist was verified against Immich v2.7.5, v3.1.0 and v4.0.1; if a
   future Immich renames a permission, the symptom is a clean 403 in the
   log naming the endpoint. (Pictaria Frame asks for its own key during
   device setup — its frame guide lists the shorter, strictly read-only

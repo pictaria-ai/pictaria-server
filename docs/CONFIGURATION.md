@@ -50,7 +50,7 @@ deliberately testing another published tag.
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `IMMICH_BASE_URL` | — | Server-reachable Immich address over HTTP or HTTPS, e.g. `http://immich.local:2283` or `https://photos.example.com`. It must be the final URL; redirects are rejected. A trailing `/api` is stripped, and a scheme-less address defaults to HTTP. Can also be set on first run from Settings → Server. When Immich lives on another machine, a Tailscale IP or MagicDNS name works anywhere an address does — encrypted end-to-end, no port exposed to the LAN. **UI** |
-| `IMMICH_API_KEY` | — | An Immich API key for your account (Immich → Account Settings → API Keys). Full access is not required: the least-privilege checklist — 15 recommended, 14 strict minimum with the opt-in write-backs left off — is in the **Connect Immich** step of [GETTING-STARTED](GETTING-STARTED.md), verified against Immich v2.7.5 and v3.1.0. Granting **All** also works. See [Immich compatibility](IMMICH-COMPATIBILITY.md). **UI** |
+| `IMMICH_API_KEY` | — | An Immich API key for your account (Immich → Account Settings → API Keys). Full access is not required: the least-privilege checklist — 15 recommended, 14 strict minimum with the opt-in write-backs left off — is in the **Connect Immich** step of [GETTING-STARTED](GETTING-STARTED.md), verified against Immich v2.7.5, v3.1.0 and v4.0.1. Granting **All** also works. See [Immich compatibility](IMMICH-COMPATIBILITY.md). **UI** |
 
 ### Immich HTTP, HTTPS, and private CAs
 
