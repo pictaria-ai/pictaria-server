@@ -32,6 +32,10 @@ All notable changes to Pictaria Server are documented here. This project follows
 - Late Insights replies no longer mark a different grid as sent or open photos after a card closes (PIC-543).
 - Insights keeps incomplete Send to Curate results visible until dismissed and suggests a smaller slice if nothing was added (PIC-547).
 
+- The container image installs the security fixes Alpine has published since the
+  pinned Node image was built (PIC-551). Building from source now also needs
+  Alpine's package server.
+
 - An image built from source starts whatever the file permissions of the checkout,
   including one made with umask 077 (PIC-560).
 

@@ -95,8 +95,14 @@ test -z "$(git status --porcelain)" || {
 PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
-docker compose up -d --build
+docker compose build --no-cache
+docker compose up -d
 ```
+
+From v1.3 on, the build installs Alpine's current security fixes, so it needs
+access to Alpine's package server (`dl-cdn.alpinelinux.org`). `--no-cache`
+matters: without it, Docker can reuse the packages from an earlier build on
+the same machine.
 
 The guard stops before fetching or switching when the checkout has local
 changes. A release tag installs reviewed release code; pulling `main` would

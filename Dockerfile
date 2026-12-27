@@ -2,6 +2,10 @@
 # No runtime npm dependencies: the image is Node + the source tree.
 FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0
 
+# The pinned image keeps the Alpine packages of the day it was built. Take the
+# security fixes Alpine has published since then for the same Alpine release.
+RUN apk upgrade --no-cache
+
 WORKDIR /app
 
 COPY package.json ./

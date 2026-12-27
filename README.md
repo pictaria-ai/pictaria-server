@@ -114,6 +114,9 @@ chmod 600 .env
 docker compose up -d --build
 ```
 
+The build also downloads Alpine's current security fixes. When you build again
+later, run `docker compose build --no-cache` first to get the newer ones.
+
 For every later production update, follow [Upgrading](docs/UPGRADING.md) and
 select the release you intend to run.
 
