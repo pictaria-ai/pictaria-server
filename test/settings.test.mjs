@@ -1110,6 +1110,27 @@ test('settings patches reject inherited and prototype-special keys without chang
   });
 });
 
+test('location groups: 500 persist and a 501st is rejected without changing them', () => {
+  withStore((store, config, dir) => {
+    const groups = Array.from({ length: 500 }, (_, i) => ({
+      name: `Ashmere ${i + 1}`,
+      cities: [`Fablewick ${i + 1}`],
+    }));
+    store.update({ insights: { locationGroups: groups } });
+    assert.deepEqual(config.insights.locationGroups, groups);
+
+    const extra = { name: 'Mistvale', cities: ['Cloudgrove'] };
+    assert.throws(
+      () => store.update({ insights: { locationGroups: [...groups, extra] } }),
+      { name: 'SettingsError', message: 'Too many location groups (max 500).' },
+    );
+    assert.deepEqual(config.insights.locationGroups, groups);
+    const restored = makeConfig();
+    new SettingsStore({ filePath: join(dir, 'settings.json'), config: restored, env: {} }).load();
+    assert.deepEqual(restored.insights.locationGroups, groups);
+  });
+});
+
 test('location groups: validated, normalized, persisted, clearable', () => {
   withStore((store, config, dir) => {
     store.update({

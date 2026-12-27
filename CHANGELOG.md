@@ -20,6 +20,10 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Development
 
+- Raise the limit in Settings → Location Groups from 50 to 500 (PIC-559).
+  Older Servers refuse settings with more than 50 groups. See the
+  [v1.3 rollback instructions](docs/UPGRADING.md#upgrading-to-v13-unreleased).
+
 - Add Claude (Anthropic) for Enrich, Curate referees and voice answers (PIC-448).
   Configure a workspace-scoped Claude Console API key with API billing under
   Settings → AI Providers. Claude defaults to Haiku 5.5; the model remains
