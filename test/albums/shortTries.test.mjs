@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
+import { MAX_ALBUM_READ_REQUESTS, albumRead, albumReadConfig } from '../../src/albums/metadataSearch.mjs';
 import { SmartAlbumScheduler } from '../../src/albums/scheduler.mjs';
 import { createSmartAlbumJob, describeJobUpdates, runSmartAlbumJob } from '../../src/albums/smartAlbums.mjs';
 import { describeOutage } from '../../src/albums/shortTries.mjs';
@@ -245,6 +246,91 @@ test('a changed interval or a pause ends the short tries, and the next failure s
     t.mock.timers.reset();
     t.mock.restoreAll();
   }
+});
+
+test('a change saved while an update runs counts, whatever that update then does', async (t) => {
+  const { state, immich, app, job, at, tick, gap, patch } = await fixture(t, { intervalDays: 1 });
+  state.fail = timeOut;
+  await tick();
+  at(START + WAITS[0]);
+  // The interval changes during the first short try. The old row of waits ends:
+  // this failure is the first one of the new interval.
+  state.fail = async () => { state.fail = failWith(503); await patch({ intervalDays: 7 }); return answer(503, {}); };
+  await tick();
+  assert.equal((await job()).intervalDays, 7);
+  assert.equal(await gap(), WAITS[0]);
+  for (const wait of WAITS) {
+    assert.equal(await gap(), wait);
+    at(Date.parse((await job()).nextRunAt));
+    await tick();
+  }
+  assert.equal((await job()).nextRunAt, new Date(START + WAITS[0] + 7 * DAY).toISOString());
+
+  // Paused during an update: no next run, and Enable plans a normal one.
+  state.fail = async () => { await patch({ enabled: false }); return answer(503, {}); };
+  at(START + WAITS[0] + 7 * DAY);
+  await tick();
+  assert.equal((await job()).nextRunAt, null);
+  assert.equal((await job()).enabled, false);
+  await patch({ enabled: true });
+  assert.equal(await gap(), 7 * DAY);
+
+  // The same during the first fill of a new album.
+  state.fail = null;
+  await app.store.deleteJob('rule');
+  const { fetchImpl } = immich;
+  immich.fetchImpl = async (url, init) => {
+    if (!new URL(url).pathname.endsWith('/assets')) return fetchImpl(url, init);
+    const [created] = await app.store.listJobs();
+    await app.store.updateJob(created.id, () => ({ enabled: false, nextRunAt: null }));
+    return answer(503, {});
+  };
+  await assert.rejects(createSmartAlbumJob({ immich, store: app.store, config: albumsConfig, input: {
+    query: '', albumName: 'Old harbour', filters: { cities: ['Port Alder'], excludeTags: [] },
+    smart: true, intervalDays: 1, includeAllResults: true,
+  } }));
+  const [paused] = await app.store.listJobs();
+  assert.deepEqual([paused.enabled, paused.nextRunAt], [false, null]);
+});
+
+test('the scheduler leaves an album alone that a Run already took care of', async (t) => {
+  const { state, app, job, at, tick, gap, run } = await fixture(t);
+  await app.store.addJob({ ...await job(), id: 'first', albumName: 'Old harbour', nextRunAt: new Date(START - 1).toISOString() });
+  // Listed first, so its update runs while "rule" waits for its turn.
+  await app.store.deleteJob('rule');
+  await app.store.addJob({ ...(await app.store.getJob('first')), id: 'rule', albumName: 'Lighthouses' });
+  let manual = null;
+  state.fail = () => {
+    state.fail = timeOut;
+    manual = run().catch(() => {}).then(() => at(START + 30_000));
+    return manual.then(() => answer(503, {}));
+  };
+  await tick();
+  assert.equal((await job()).lastRunAt, new Date(START).toISOString());
+  assert.equal(await gap(), WAITS[0], 'the first wait is not used up');
+});
+
+test('a late last try does not move the next normal update', async (t) => {
+  const { state, job, at, tick } = await fixture(t, { intervalDays: 1 });
+  state.fail = timeOut;
+  for (const wait of WAITS) {
+    await tick();
+    at(Date.parse((await job()).nextRunAt) + (wait === WAITS[3] ? 2 * HOUR : 0));
+  }
+  await tick();
+  assert.equal((await job()).nextRunAt, new Date(START + DAY).toISOString());
+  assert.deepEqual(describeJobUpdates(await job()), notUpdating);
+});
+
+test('asking about maintenance mode stays inside the limits of an update', async () => {
+  const config = albumReadConfig(albumsConfig);
+  let asked = 0;
+  const immich = { async requestJson() { asked += 1; return { maintenanceMode: true }; } };
+  const notFound = new ImmichApiError('Not found', 404);
+  assert.equal(await describeOutage(notFound, immich, config), 'Immich is in maintenance mode.');
+  for (let read = 1; read < MAX_ALBUM_READ_REQUESTS; read += 1) await albumRead(config, async () => null);
+  assert.equal(await describeOutage(notFound, immich, config), 'Immich does not answer searches right now.');
+  assert.equal(asked, 1);
 });
 
 test('other changes to a waiting rule keep the planned try', async (t) => {

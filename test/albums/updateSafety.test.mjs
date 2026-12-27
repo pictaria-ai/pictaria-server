@@ -68,7 +68,7 @@ async function fixture(t, { members = ids(50), ...rule } = {}) {
   };
   t.mock.method(console, 'warn', () => {});
   const run = (updateAnyway) => runSmartAlbumJob({ immich, store, enrichRepo, config, jobId: 'rule', updateAnyway });
-  return { immich, album, removals, store, file, run };
+  return { immich, album, removals, enrichRepo, store, file, run };
 }
 
 const refuse = (...values) => (id) => (values.includes(id) ? 'no_permission' : null);
@@ -149,6 +149,34 @@ test('a blanket-excluded photo still leaves in a partly refused update', async (
   assert.equal(album.has('old0'), false);
   assert.deepEqual([album.has('old1'), album.has('old2')], [true, true]);
   assert.equal(job.lastResult.keptCount, 2);
+});
+
+test('a photo marked never-show in Pictaria does not stay, even before Immich knows', async (t) => {
+  for (const bestOf of [true, false]) {
+    const { immich, album, enrichRepo, run } = await fixture(t, { bestOf });
+    immich.matches = [...ids(2, 'new'), ...ids(50).slice(2)];
+    immich.uploaded = () => after;
+    immich.refuse = refuse('new1');
+    enrichRepo.loadAssetTagsFor = (values, { prefix }) => (
+      prefix === 'frame/' && values.includes('old0') ? { old0: ['frame/never-show'] } : {});
+    const job = await run();
+    assert.equal(album.has('old0'), false);
+    assert.equal(album.has('old1'), true);
+    assert.equal(job.lastResult.keptCount, 1);
+  }
+});
+
+test('the newest old photo stays on Immich before 3.1, whatever its visibility', async (t) => {
+  const { immich, album, run } = await fixture(t, { members: ['timeline2021', 'archived2026'], query: '', filters: { city: 'Port Alder', excludeTags: [] }, includeAllResults: true });
+  const taken = (id) => `${/\d{4}$/.exec(id)?.[0] ?? 2025}-06-01T12:00:00.000Z`;
+  const select = ({ albumIds, visibility, takenAfter = '', takenBefore = '9' }) => (albumIds ? [...album] : ['new0', 'new1'])
+    .filter((id) => (id.startsWith('archived') ? 'archive' : 'timeline') === visibility && taken(id) >= takenAfter && taken(id) <= takenBefore);
+  immich.getServerVersion = async () => ({ major: 2, minor: 7, patch: 5 });
+  immich.searchMetadata = async (body) => ({ assets: { items: select(body).map((id) => ({ id, type: 'IMAGE', fileCreatedAt: taken(id) })), nextPage: null } });
+  immich.searchStatistics = async (body) => ({ total: select(body).length });
+  immich.refuse = refuse('new1');
+  await run();
+  assert.deepEqual([...album].sort(), ['archived2026', 'new0']);
 });
 
 test('refusals are counted across batches, and no more photos stay than would have gone', async (t) => {

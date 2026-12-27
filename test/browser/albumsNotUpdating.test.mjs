@@ -259,17 +259,25 @@ test('rows for refused photos, short tries and swapped albums', { timeout: 120_0
   await page.waitFor('document.getElementById("albumsStatus").textContent !== "—"');
   assert.deepEqual(await page.evaluate('({ text: albumsStatus.textContent, dot: albumsDot.className })'), { text: '2 albums · 2 scheduled', dot: 'p-dot ok' });
 
-  // The words for the day, and none for a try that is already due.
+  // The words for the day, and none for a try that is already due. The page's
+  // clock shows noon, so that this works at any hour.
   const localTime = (days, hours, minutes) => {
     const date = new Date();
     date.setDate(date.getDate() + days);
     date.setHours(hours, minutes, 0, 0);
     return date.getTime();
   };
+  const noon = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const RealDate = Date;
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [${localTime(0, 12, 0)}])); }
+      static now() { return ${localTime(0, 12, 0)}; }
+    };
+  ` });
   for (const [nextRunAt, wait, sentence] of [
-    [localTime(0, 23, 59), 15 * 60_000, ' Pictaria tries again today at TIME. Choose Run to try sooner.'],
+    [localTime(0, 12, 15), 15 * 60_000, ' Pictaria tries again today at TIME. Choose Run to try sooner.'],
     [localTime(1, 4, 45), 12 * 3_600_000, ' Pictaria tries again tomorrow at TIME. Choose Run to try sooner.'],
-    [Date.now() - 60_000, 15 * 60_000, ''],
+    [localTime(0, 11, 59), 15 * 60_000, ''],
   ]) {
     await store.updateJob('garden', () => ({
       lastError: 'Immich is in maintenance mode.', lastRunAt: new Date(nextRunAt - wait).toISOString(), nextRunAt: new Date(nextRunAt).toISOString(),
@@ -278,6 +286,8 @@ test('rows for refused photos, short tries and swapped albums', { timeout: 120_0
     assert.equal(await text('#job-garden .job-hold'), `Waiting for Immich. Immich is in maintenance mode.${sentence.replace('TIME', await time(nextRunAt))}`);
     await fits();
   }
+  await page.send('Page.removeScriptToEvaluateOnNewDocument', noon);
+  await openAlbums();
 
   // A text search that would swap most of the album, then a changed result.
   immich.failure = null;

@@ -267,10 +267,10 @@ export async function createSmartAlbumJob({ immich, store, config, enrichRepo = 
     }));
     return updated ?? job;
   } catch (error) {
-    const outage = await describeOutage(error, immich);
-    await store.updateJob(job.id, () => ({
+    const outage = await describeOutage(error, immich, config);
+    await store.updateJob(job.id, (current) => ({
       lastRunAt: now.toISOString(),
-      ...planAfterFailure({ job, startedAt: now, scheduled: false, outage, error }),
+      ...planAfterFailure({ job: current, startedAt: now, scheduled: false, outage, error }),
     }));
     throw error;
   }
@@ -421,7 +421,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
     if (refusedCount > 0 && refusedCount === newIds.length) {
       throw new SmartAlbumPhotosRefusedError(refusedCount, { keepsOldPhotos: existingIds.size > 0 });
     }
-    const keptIds = photosToKeep({ removeIds, refusedCount, excludedAssetIds: resolved.excludedAssetIds });
+    const keptIds = photosToKeep({ removeIds, refusedCount, excludedAssetIds: resolved.excludedAssetIds, enrichRepo });
     const removedCount = await removeAssetsInBatches(immich, job.albumId, removeIds.filter((assetId) => !keptIds.has(assetId)));
     return store.updateJob(jobId, () => ({
       lastRunAt: startedAt.toISOString(),
@@ -444,11 +444,12 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
       },
     }));
   } catch (error) {
-    const outage = await describeOutage(error, immich);
-    await store.updateJob(jobId, () => ({
+    const outage = await describeOutage(error, immich, config);
+    // The rule as it is now: it can have been paused or changed meanwhile.
+    await store.updateJob(jobId, (current) => ({
       lastRunAt: startedAt.toISOString(),
       ...(writesStarted ? { lastHold: null } : {}),
-      ...planAfterFailure({ job, startedAt, scheduled, outage, error }),
+      ...planAfterFailure({ job: current, startedAt, scheduled, outage, error }),
     }));
 
     throw error;
@@ -1039,7 +1040,10 @@ function logDroppedRepeats(label, count) {
 async function searchAlbumAssetIds({ immich, config, albumId }) {
   const result = await readMetadataAssets({ immich, config, filters: { albumIds: [albumId] },
     label: 'Immich Smart Album membership search' });
-  return new Set(result.assets.map(asset => asset.id));
+  // Newest first. Immich before 3.1 is read in one group per visibility, and
+  // only each group is in that order.
+  const takenAt = (asset) => Date.parse(asset.fileCreatedAt) || 0;
+  return new Set(result.assets.sort((a, b) => takenAt(b) - takenAt(a)).map(asset => asset.id));
 }
 
 // Deliberately no visibility filter here: blanket-excluded assets should be
@@ -1673,9 +1677,15 @@ async function addAssetsInBatches(immich, albumId, assetIds) {
 
 // One old photo stays for each refused new one, so the album keeps its size.
 // The membership read is newest first, so these are the newest of the photos
-// that would have gone. A blanket-excluded photo never stays.
-function photosToKeep({ removeIds, refusedCount, excludedAssetIds }) {
-  return new Set(removeIds.filter((assetId) => !excludedAssetIds.has(assetId)).slice(0, refusedCount));
+// that would have gone. A blanket-excluded photo never stays, and neither does
+// one marked never-show in Pictaria that Immich does not know about yet.
+function photosToKeep({ removeIds, refusedCount, excludedAssetIds, enrichRepo }) {
+  if (refusedCount === 0) return new Set();
+  const candidates = removeIds.filter((assetId) => !excludedAssetIds.has(assetId));
+  const frameTags = enrichRepo?.loadAssetTagsFor(candidates, { prefix: 'frame/' }) ?? {};
+  return new Set(candidates
+    .filter((assetId) => !frameTags[assetId]?.includes(NEVER_SHOW_TAG_VALUE))
+    .slice(0, refusedCount));
 }
 
 async function removeAssetsInBatches(immich, albumId, assetIds) {

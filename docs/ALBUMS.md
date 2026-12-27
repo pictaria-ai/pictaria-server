@@ -190,7 +190,8 @@ Immich answers for each photo that Pictaria adds. If it refuses some, the update
 still counts: for each refused photo, one photo that would have been removed
 stays, the newest first. The row says **Partly updated** with the numbers. In an
 album without a limit, a photo that no longer matches can therefore stay until
-the next update. A photo with a blanket-exclusion tag never stays this way.
+the next update. A photo with a blanket-exclusion tag never stays this way, and
+neither does one that you marked "never show" in Pictaria.
 
 If Immich refuses every new photo, nothing is removed and the album shows as not
 updating. Pictaria tries again at the next scheduled update; choose **Run** to

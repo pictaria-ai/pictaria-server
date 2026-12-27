@@ -1,4 +1,5 @@
 import { ImmichApiError } from '../immich.mjs';
+import { albumRead } from './metadataSearch.mjs';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -26,11 +27,17 @@ export function planAfterFailure({ job, startedAt, scheduled, outage, error }) {
   if (!job.smart || !job.enabled || !job.intervalDays) {
     return { nextRunAt: null, lastError: reason };
   }
+  const started = startedAt.getTime();
   const pending = scheduled ? pendingShortTry(job) : -1;
   const waited = SHORT_TRY_WAITS_MS.slice(0, pending + 1).reduce((sum, wait) => sum + wait, 0);
   // The normal interval counts from the first failed update, not the last try.
-  const normal = startedAt.getTime() - waited + job.intervalDays * DAY_MS;
-  const short = startedAt.getTime() + SHORT_TRY_WAITS_MS[pending + 1];
+  // This try can have started late, so count back from when it was due. If
+  // Pictaria was off past that whole interval, count back from now.
+  const interval = job.intervalDays * DAY_MS;
+  const due = pending === -1 ? started : Math.min(started, Date.parse(job.nextRunAt));
+  const planned = due - waited + interval;
+  const normal = planned > started ? planned : started - waited + interval;
+  const short = started + SHORT_TRY_WAITS_MS[pending + 1];
   // Past the last wait `short` is NaN, and a comparison with it is false.
   return outage && short < normal
     ? { nextRunAt: new Date(short).toISOString(), lastError: outage }
@@ -41,7 +48,7 @@ export function planAfterFailure({ job, startedAt, scheduled, outage, error }) {
 // starting, overloaded or in maintenance mode. Null for every other failure:
 // a rejected key, a refused request or an unreadable answer stays the same
 // however often it is tried.
-export async function describeOutage(error, immich) {
+export async function describeOutage(error, immich, config) {
   if (!(error instanceof ImmichApiError)) return null;
   const { status } = error;
   if (status === null) {
@@ -52,7 +59,7 @@ export async function describeOutage(error, immich) {
   }
   if (status === 404) {
     // In maintenance mode Immich has no search routes, so they answer 404.
-    return await inMaintenance(immich)
+    return await inMaintenance(immich, config)
       ? 'Immich is in maintenance mode.'
       : 'Immich does not answer searches right now.';
   }
@@ -64,9 +71,11 @@ export async function describeOutage(error, immich) {
   return null;
 }
 
-async function inMaintenance(immich) {
+// One more read of the same update, so it counts toward the update's limits.
+async function inMaintenance(immich, config) {
   try {
-    return (await immich.requestJson('/server/config'))?.maintenanceMode === true;
+    const answer = await albumRead(config, () => immich.requestJson('/server/config'));
+    return answer?.maintenanceMode === true;
   } catch {
     return false;
   }
