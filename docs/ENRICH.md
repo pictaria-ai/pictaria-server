@@ -230,7 +230,7 @@ configuration instead. The shared transport caps responses at 2 MB, supports
 cancellation and scrubs configured keys from diagnostics. Keys saved in Settings
 use the existing private settings file and backups; backups are not encrypted
 by Pictaria. Settings/API responses never return a saved key to the browser.
-See [upgrade and rollback guidance](UPGRADING.md#upgrading-to-v13-unreleased).
+See [upgrade and rollback guidance](UPGRADING.md#upgrading-to-v130).
 
 Fixture tests cover the request and failure contracts without paid calls.
 Before release and operational acceptance, check a real workspace key with a synthetic

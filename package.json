@@ -1,6 +1,6 @@
 {
   "name": "pictaria-server",
-  "version": "1.2.7",
+  "version": "1.3.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",

@@ -31,7 +31,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
+PICTARIA_RELEASE=v1.3.0 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -52,7 +52,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.2.7` uses image tag `1.2.7`). Next, make a
+source release you selected (`v1.3.0` uses image tag `1.3.0`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -79,7 +79,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
+PICTARIA_RELEASE=v1.3.0 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose build --no-cache && docker compose up -d
@@ -126,7 +126,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.2.7 # replace with the release you are installing
+PICTARIA_RELEASE=v1.3.0 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -161,11 +161,10 @@ its queue item stays queued and resumes on the next run.
   completed a newer migration is not guaranteed to open under older code.
 - **New settings take their defaults.** A value saved in the UI keeps
   overriding its environment variable until you clear it.
-- **Existing Smart Album schedules need one confirmation after this upgrade.**
-  Enabled rules are paused and marked **Needs review**. Check the target and
-  filters, then choose **Review & enable**. This also protects schedules
-  restored onto a different installation or found after the generated
-  `session-secret` was lost or regenerated.
+- **Smart Album schedules.** Enabled rules keep running if the Server can
+  confirm them with the same `session-secret`. Otherwise it pauses them and
+  marks them **Needs review**. Check the target and filters, then choose
+  **Review & enable**.
 
 ## Verify the upgrade took
 
@@ -288,7 +287,7 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
-## Upgrading to v1.3 (unreleased)
+## Upgrading to v1.3.0
 
 Server 1.3 moves the Enrich database to schema **23**, Settings to **12**
 and persistent state to **29**. From v1.2.7 these were 12, 7 and 15.
@@ -302,11 +301,23 @@ Frame. Enrich and the referee share provider recovery. Check **Settings →
 AI Providers** if a connection is paused. Saved keys remain in the private,
 unencrypted settings file and its backups.
 
+If a Curate decision, Undo or a Frame action includes photos marked offline
+or in the trash, the Server asks Immich whether they are back. With more
+than 10 such photos in one action, it refuses the action without asking.
+See [Curate decisions](CURATE-DECISIONS.md#sync-and-recovery).
+
 **If you ran a development build**, the preview and stacking lab URLs are
 gone. The upgrade keeps committed decisions, pending sync and provider
-pauses. It detaches the old database triggers and leaves existing preview
-data and image vectors unused. It removes the seven development overrides
-from Settings and ignores their environment variables. You can remove
+pauses. It removes the preview triggers and three indexes from the database.
+The old preview tables and image vectors stay in place, unused.
+
+The upgrade removes these seven saved settings from development builds.
+
+- Curate — `stackRefereeEnabled`, `stackRefereeScope`, `keeperRefereeEnabled`
+  and `embeddingStacks`.
+- Enrich — `embeddingsEnabled`, `embeddingsUrl` and `embeddingsModel`.
+
+The Server ignores the corresponding environment variables. You can remove
 `CURATE_STACK_REFEREE_ENABLED`, `CURATE_STACK_REFEREE_SCOPE`,
 `CURATE_KEEPER_REFEREE_ENABLED`, `CURATE_EMBEDDING_STACKS`,
 `ENRICH_EMBEDDINGS_ENABLED`, `IMMICH_ML_URL` and `ENRICH_EMBEDDINGS_MODEL`.
@@ -346,15 +357,12 @@ if you go back:
   drops the months and pauses these rules as **Needs review**. **Run** or
   **Review & enable** there fills the album with photos of the whole year.
 
-**Rollback to v1.2.7 or earlier.** The upgrade to v1.3 migrates persistent
-state. Stop the Server and restore the **complete pre-migration snapshot**
-as described in [Rolling back](#rolling-back). Reducing the group count
-alone cannot undo a migration.
-
-Older Servers also refuse to start if `settings.json` contains more than
-50 location groups. Even when the data is otherwise compatible, reduce the
-list to 50 or fewer in Settings before switching versions or restore the
-settings from a backup with 50 or fewer groups.
+**Rollback to v1.2.7 or earlier.** v1.2.7 cannot start on upgraded data,
+even with 50 or fewer location groups. Stop the Server and restore the
+**complete pre-migration snapshot** as described in [Rolling back](#rolling-back).
+This restores your settings, location groups and Smart Album rules to their
+state before the upgrade. Any groups or month rules you added since then
+are lost.
 
 ## Upgrading to v1.2.7
 

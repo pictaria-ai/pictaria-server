@@ -44,5 +44,5 @@ No model URL or credential is stored in this table.
   request. Opening the database for backup does not reset a deadline.
   An interruption during verification preserves a prior configuration pause.
 
-See [upgrading and rollback](UPGRADING.md#upgrading-to-v13-unreleased) and
+See [upgrading and rollback](UPGRADING.md#upgrading-to-v130) and
 [backups](BACKUP.md) before changing Server versions.
