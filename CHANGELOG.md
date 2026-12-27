@@ -41,6 +41,10 @@ All notable changes to Pictaria Server are documented here. This project follows
   replace more than half of it with photos that were already in Immich, as a
   Smart Search rebuild can do (PIC-552). **Update anyway** applies the change once.
   See [When an album stays unchanged](docs/ALBUMS.md#when-an-album-stays-unchanged).
+- Smart Albums built from filters can be limited to months of every year, for
+  example every December or every summer (PIC-566). See
+  [Months of every year](docs/ALBUMS.md#months-of-every-year). The idea came from
+  a tester's own version.
 
 ### Development
 
@@ -149,6 +153,9 @@ All notable changes to Pictaria Server are documented here. This project follows
 - Immich metadata ingestion now clears cached thumbnail and duplicate-group
   fields when Immich explicitly returns `null`, preventing stale grouping evidence.
   Fields absent from a partial response still preserve their cached values.
+
+- When Immich refuses to change the AI tags of one photo, the other photos in
+  the same batch no longer lose a sync attempt or miss their tags (PIC-548).
 
 ## 1.2.7 - 2026-12-26
 

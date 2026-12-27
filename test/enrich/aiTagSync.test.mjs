@@ -399,3 +399,292 @@ test('a persistently inconsistent photo is parked without failing successfully v
     assert.equal(repo.aiTagSync.status().written, 2);
   });
 });
+
+// Immich refuses every tag write that names one of these photos.
+function refuseWrites(immich, photos, { message = 'Not found or no tag.asset access', status = 400 } = {}) {
+  for (const method of ['tagAssetsBulk', 'untagAssets']) {
+    const send = immich[method];
+    immich[method] = async function (body) {
+      if (!body.assetIds.some(assetId => photos.includes(assetId))) return send.call(this, body);
+      this.calls.push([method === 'untagAssets' ? 'remove' : 'add', body.assetIds, body.tagId ?? body.tagIds]);
+      throw new ImmichApiError(message, status);
+    };
+  }
+}
+const writesOf = immich => immich.calls.filter(([kind]) => ['add', 'remove'].includes(kind));
+const rowsOf = repo => Object.fromEntries(repo.db.prepare('SELECT asset_id, status, attempts FROM ai_tag_sync').all()
+  .map(row => [row.asset_id, [row.status, row.attempts]]));
+const SCENE = 'ai/scene/mountains';
+const OLD = 'ai/scene/old';
+
+test('a refused removal costs only its own photo an attempt; the rest of the batch is written', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const photos = []; for (let n = 1; n <= 10; n += 1) photos.push(seed(n));
+    const [refused, ...others] = photos;
+    immich.photos.get(refused).add(OLD);
+    refuseWrites(immich, [refused]);
+    await sync.tick();
+    // The write named one photo, so there is nothing to split.
+    assert.deepEqual(writesOf(immich), [['remove', [refused], OLD], ['add', others, [SCENE]]]);
+    assert.deepEqual(rowsOf(repo), Object.fromEntries(photos.map(photo => [photo, photo === refused ? ['pending', 1] : ['written', 0]])));
+    for (const photo of others) assert.deepEqual([...immich.photos.get(photo)], [SCENE]);
+    const { lastError, retryAfter } = repo.aiTagSync.status();
+    assert.equal(lastError, 'Not found or no tag.asset access');
+    assert.ok(retryAfter > Date.now(), 'the lane pauses after a refusal, as before');
+    for (let round = 2; round <= 5; round += 1) {
+      assert.equal(repo.aiTagSync.status().failed, 0);
+      repo.aiTagSync.defer(null, 0); await sync.tick();
+    }
+    assert.deepEqual(rowsOf(repo)[refused], ['failed', 5]);
+    assert.equal(repo.aiTagSync.status().written, 9);
+  });
+});
+
+test('a photo on its last attempt is written although a neighbor is refused', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const refused = seed(1, []); const last = seed(2);
+    immich.photos.get(refused).add(OLD);
+    repo.db.prepare('UPDATE ai_tag_sync SET attempts=4 WHERE asset_id=?').run(last);
+    refuseWrites(immich, [refused]);
+    await sync.tick();
+    assert.deepEqual(rowsOf(repo), { [refused]: ['pending', 1], [last]: ['written', 4] });
+    assert.deepEqual([...immich.photos.get(last)], [SCENE]);
+  });
+});
+
+test('a refused write for several photos is sent again photo by photo', async () => {
+  for (const kind of ['remove', 'add']) {
+    await fixture(async ({ seed, immich, sync, repo }) => {
+      const photos = [1, 2, 3].map(n => seed(n, kind === 'add' ? [SCENE] : []));
+      if (kind === 'remove') for (const photo of photos) immich.photos.get(photo).add(OLD);
+      const [refused, second, third] = photos; const tag = kind === 'add' ? [SCENE] : OLD;
+      refuseWrites(immich, [refused]);
+      await sync.tick();
+      assert.deepEqual(writesOf(immich), [photos, [refused], [second], [third]].map(ids => [kind, ids, tag]), kind);
+      assert.deepEqual(rowsOf(repo), { [refused]: ['pending', 1], [second]: ['written', 0], [third]: ['written', 0] }, kind);
+      for (const photo of [second, third]) assert.deepEqual([...immich.photos.get(photo)], kind === 'add' ? [SCENE] : [], kind);
+    });
+  }
+});
+
+test('photos that Immich accepts one at a time are written without losing an attempt', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const photos = [seed(1), seed(2), seed(3)];
+    const write = immich.tagAssetsBulk;
+    immich.tagAssetsBulk = async function (body) {
+      if (body.assetIds.length > 1) throw new ImmichApiError('Bad request', 400);
+      return write.call(this, body);
+    };
+    await sync.tick();
+    assert.deepEqual(rowsOf(repo), Object.fromEntries(photos.map(photo => [photo, ['written', 0]])));
+    assert.deepEqual([repo.aiTagSync.status().lastError, repo.aiTagSync.status().retryAfter], [null, 0]);
+  });
+});
+
+test('a tag Immich will not create costs only the photos that need it an attempt', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const bad = 'ai/scene/bad';
+    const needsBad = [seed(1, [bad, SCENE]), seed(2, [bad])]; const fine = seed(3); const onlyRemoval = seed(4, []);
+    immich.photos.get(onlyRemoval).add(OLD);
+    const upsert = immich.upsertTags;
+    immich.upsertTags = async function (tags) {
+      if (tags.includes(bad)) throw new ImmichApiError('Bad request', 400, 'PUT /tags');
+      return upsert.call(this, tags);
+    };
+    await sync.tick();
+    assert.deepEqual(rowsOf(repo), { [needsBad[0]]: ['pending', 1], [needsBad[1]]: ['pending', 1], [fine]: ['written', 0], [onlyRemoval]: ['written', 0] });
+    assert.deepEqual(writesOf(immich), [['remove', [onlyRemoval], OLD], ['add', [fine], [SCENE]]]);
+  });
+});
+
+test('a refused tag lookup is not repeated for each photo, and photos that only lose tags do not need it', async () => {
+  for (const during of ['write', 'repair']) {
+    await fixture(async ({ seed, immich, sync, repo }) => {
+      const needTags = [seed(1), seed(2), seed(3)]; const onlyRemoval = seed(4, []);
+      immich.photos.get(onlyRemoval).add(OLD);
+      const { listTags, tagAssetsBulk } = immich; let lookups = 0;
+      const refuse = async () => { lookups += 1; throw new ImmichApiError('Cannot GET /api/tags', 404, 'GET /tags'); };
+      if (during === 'write') immich.listTags = refuse;
+      // Immich acknowledges the additions without applying them.
+      else immich.tagAssetsBulk = async () => { immich.listTags = refuse; };
+      await sync.tick();
+      assert.equal(lookups, 1, during);
+      assert.deepEqual(rowsOf(repo), { ...Object.fromEntries(needTags.map(photo => [photo, ['pending', 1]])), [onlyRemoval]: ['written', 0] }, during);
+      Object.assign(immich, { listTags, tagAssetsBulk });
+      repo.aiTagSync.defer(null, 0); await sync.tick();
+      assert.equal(repo.aiTagSync.status().written, 4, during);
+    });
+  }
+});
+
+test('when Immich refuses the repair of every photo, the round ends without another wait', async () => {
+  await fixture(async ({ seed, immich, sync, review, repo }) => {
+    const photos = [seed(1), seed(2)]; let waits = 0;
+    Object.defineProperty(review, 'verifyDelayMs', { get() { waits += 1; return 0; } });
+    immich.tagAssetsBulk = async () => { refuseWrites(immich, photos); };
+    await sync.tick();
+    assert.equal(waits, 1);
+    assert.deepEqual(rowsOf(repo), Object.fromEntries(photos.map(photo => [photo, ['pending', 1]])));
+  });
+});
+
+test('when Immich refuses every photo, each loses one attempt a round and the round ends', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    // Two writes each: a photo refused once is not asked about again.
+    const photos = [1, 2, 3].map(n => seed(n)); for (const photo of photos) immich.photos.get(photo).add(OLD);
+    refuseWrites(immich, photos);
+    for (let round = 1; round <= 5; round += 1) {
+      immich.calls = []; await sync.tick();
+      assert.deepEqual(writesOf(immich), [photos, ...photos.map(photo => [photo])].map(ids => ['remove', ids, OLD]));
+      const expected = [round === 5 ? 'failed' : 'pending', round];
+      assert.deepEqual(rowsOf(repo), Object.fromEntries(photos.map(photo => [photo, expected])));
+      repo.aiTagSync.defer(null, 0);
+    }
+    assert.equal(await sync.tick(), false);
+  });
+});
+
+test('an outage pauses the lane and costs no attempt, whenever it starts', async () => {
+  const outages = [null, 401, 403, 408, 429, 500, 503].map(status => new ImmichApiError(`outage ${status}`, status));
+  for (const outage of outages) for (const start of ['first write', 'split', 'after a refusal', 'check']) {
+    const label = `${outage.message}, ${start}`;
+    await fixture(async ({ seed, immich, sync, repo }) => {
+      const photos = [1, 2, 3].map(n => seed(n)); const [refused, second] = photos;
+      repo.db.prepare('UPDATE ai_tag_sync SET attempts=4').run(); // one failure would give up
+      const refusal = new ImmichApiError('Not found or no tag.asset access', 400);
+      // Answers to the writes in order; without one, Immich accepts the write.
+      const answers = {
+        'first write': [outage], split: [refusal, outage],
+        'after a refusal': [refusal, refusal, outage], check: [refusal, refusal],
+      }[start];
+      const write = immich.tagAssetsBulk; let sent = 0;
+      immich.tagAssetsBulk = async function (body) {
+        const answer = answers[sent]; sent += 1;
+        if (answer) throw answer;
+        return write.call(this, body);
+      };
+      const { getAsset } = immich;
+      immich.getAsset = async function (assetId) {
+        if (start === 'check' && sent > 0 && assetId === second) throw outage;
+        return getAsset.call(this, assetId);
+      };
+      await sync.tick();
+      assert.equal(sent, start === 'check' ? 4 : answers.length, label);
+      assert.deepEqual(rowsOf(repo), Object.fromEntries(photos.map(photo => [photo, ['pending', 4]])), label);
+      assert.equal(repo.aiTagSync.status().lastError, outage.message, label);
+      assert.ok(repo.aiTagSync.status().retryAfter > Date.now(), label);
+      // Afterwards the round starts over, and only the refused photo is given up.
+      immich.tagAssetsBulk = write; immich.getAsset = getAsset; refuseWrites(immich, [refused]);
+      repo.aiTagSync.defer(null, 0); await sync.tick();
+      assert.deepEqual(rowsOf(repo), { [refused]: ['failed', 5], [second]: ['written', 4], [photos[2]]: ['written', 4] }, label);
+    });
+  }
+});
+
+test('photos enriched again during the round keep their new place in the queue', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const [refused, renewed, plain] = [seed(1), seed(2), seed(3)];
+    refuseWrites(immich, [refused]);
+    immich.onWrite = () => { immich.onWrite = null; seed(1, ['ai/scene/water']); seed(2, ['ai/scene/water']); };
+    await sync.tick();
+    assert.deepEqual(rowsOf(repo), { [refused]: ['pending', 0], [renewed]: ['pending', 0], [plain]: ['written', 0] });
+    repo.aiTagSync.defer(null, 0); await sync.tick();
+    assert.deepEqual(rowsOf(repo), { [refused]: ['pending', 1], [renewed]: ['written', 0], [plain]: ['written', 0] });
+    assert.deepEqual([...immich.photos.get(renewed)], ['ai/scene/water']);
+  });
+});
+
+test('a refused repair after the check costs only its own photo an attempt', async () => {
+  for (const kind of ['remove', 'add']) {
+    await fixture(async ({ seed, immich, sync, repo }) => {
+      const photos = [1, 2, 3].map(n => seed(n, kind === 'add' ? [SCENE] : []));
+      if (kind === 'remove') for (const photo of photos) immich.photos.get(photo).add(OLD);
+      const [refused, ...others] = photos;
+      // Immich acknowledges the first write without applying it.
+      const method = kind === 'add' ? 'tagAssetsBulk' : 'untagAssets'; const send = immich[method];
+      immich[method] = async function (body) {
+        this.calls.push([kind, body.assetIds, body.tagId ?? body.tagIds]);
+        immich[method] = send; refuseWrites(immich, [refused]);
+      };
+      await sync.tick();
+      assert.deepEqual(rowsOf(repo), { [refused]: ['pending', 1], [others[0]]: ['written', 0], [others[1]]: ['written', 0] }, kind);
+      for (const photo of others) assert.deepEqual([...immich.photos.get(photo)], kind === 'add' ? [SCENE] : [], kind);
+      assert.equal(repo.aiTagSync.status().lastError, 'Not found or no tag.asset access');
+    });
+  }
+});
+
+test('a refused photo, one that fails the check and one that disappears are each counted for themselves', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const [refused, inconsistent, gone, fine] = [seed(1), seed(2, []), seed(3), seed(4)];
+    immich.photos.get(inconsistent).add(OLD); immich.dropRemoval = true;
+    refuseWrites(immich, [refused]);
+    const { getAsset } = immich; let away = false;
+    immich.onWrite = () => { away = true; };
+    immich.getAsset = async function (assetId) {
+      if (away && assetId === gone) throw new ImmichApiError('Not found or no asset.read access', 400, `GET /assets/${assetId}`);
+      return getAsset.call(this, assetId);
+    };
+    await sync.tick();
+    assert.deepEqual(rowsOf(repo), { [refused]: ['pending', 1], [inconsistent]: ['pending', 1], [gone]: ['pending', 0], [fine]: ['written', 0] });
+    const errors = Object.fromEntries(repo.db.prepare('SELECT asset_id, last_error FROM ai_tag_sync').all().map(row => [row.asset_id, row.last_error]));
+    assert.equal(errors[refused], 'Not found or no tag.asset access');
+    assert.match(errors[inconsistent], /Still present/);
+    assert.equal(errors[fine], null);
+  });
+});
+
+test('a round without a refusal sends each write once, for all its photos together', async () => {
+  await fixture(async ({ seed, immich, sync, repo }) => {
+    const [a, b, c, d] = [seed(1), seed(2), seed(3, []), seed(4, ['ai/scene/water'])];
+    for (const photo of [a, c]) immich.photos.get(photo).add(OLD);
+    await sync.tick();
+    const reads = [a, b, c, d].map(photo => ['get', photo]);
+    assert.deepEqual(immich.calls, [
+      ...reads, ['list'], ['remove', [a, c], OLD], ['add', [a, b], [SCENE]], ['add', [d], ['ai/scene/water']], ...reads,
+    ]);
+    assert.equal(repo.aiTagSync.status().written, 4);
+  });
+});
+
+test('a decision still ends at the first refused AI tag write, without asking photo by photo', async () => {
+  for (const during of ['write', 'repair']) {
+    await fixture(async ({ seed, immich, repo, review }) => {
+      const photos = [seed(1), seed(2)]; repo.reviewListAdd(photos, 'test');
+      for (const photo of photos) immich.photos.get(photo).add(OLD);
+      const refuse = async function (body) {
+        this.calls.push(['remove', body.assetIds, body.tagId]);
+        throw new ImmichApiError('Not found or no tag.asset access', 400);
+      };
+      // Curate does not repair a retained AI tag, but it does repair a missing one.
+      if (during === 'write') immich.untagAssets = refuse;
+      else {
+        const write = immich.tagAssetsBulk;
+        immich.tagAssetsBulk = async function (body) {
+          if (!body.tagIds.includes(SCENE)) return write.call(this, body);
+          this.calls.push(['add', body.assetIds, body.tagIds]);
+          if (body.assetIds.length === 1) throw new ImmichApiError('Not found or no tag.asset access', 400);
+        };
+      }
+      review.applyDecision({ action: 'approve', assetIds: photos });
+      const job = repo.nextSyncJob();
+      await assert.rejects(review.pushDecisionToImmich(job), { message: 'Not found or no tag.asset access', status: 400 });
+      const aiWrites = writesOf(immich).filter(([, , tags]) => [tags].flat().some(tag => tag.startsWith('ai/')));
+      assert.deepEqual(aiWrites, during === 'write' ? [['remove', photos, OLD]]
+        : [['remove', photos, OLD], ['add', photos, [SCENE]], ['add', [photos[0]], [SCENE]]], during);
+      assert.equal(repo.pendingSyncJobCount(), 1, during);
+      assert.deepEqual(rowsOf(repo), { [photos[0]]: ['pending', 0], [photos[1]]: ['pending', 0] }, during);
+    });
+  }
+});
+
+test('a Frame decision still sends no AI tags and fails on its own refused write', async () => {
+  await fixture(async ({ seed, immich, repo, review }) => {
+    const photo = seed(1); immich.photos.get(photo).add(OLD);
+    refuseWrites(immich, [photo]);
+    await assert.rejects(review.frameDecision(photo, 'frame_favorite'), { message: 'Not found or no tag.asset access', savedLocally: true });
+    assert.deepEqual(writesOf(immich).map(([kind, ids]) => [kind, ids]), [['add', [photo]]]);
+    assert.ok(writesOf(immich)[0][2].every(tag => tag.startsWith('frame/')));
+    assert.deepEqual(rowsOf(repo), { [photo]: ['pending', 0] });
+  });
+});

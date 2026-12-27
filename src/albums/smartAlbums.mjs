@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { sanitizeDiagnostic } from '../diagnostics.mjs';
 import { UpstreamPaginationError } from '../pagination.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
+import { INVALID_MONTHS, MONTHS_WITH_SEARCH, describeMonths, hasUnreadableMonths, monthsWithSearch, parseMonths } from './months.mjs';
 import { describeOutage, planAfterFailure, waitsForShortTry } from './shortTries.mjs';
 import { albumReadConfig, albumRead, readMetadataAssets, MAX_ALBUM_READ_REQUESTS, SAVED_ALBUM_KEPT } from './metadataSearch.mjs';
 
@@ -12,6 +13,8 @@ const REMOVE_BATCH_SIZE = 50;
 // Below this a few photos are already most of an album.
 const SWAP_CHECK_MIN_PHOTOS = 10;
 const NEVER_SHOW_TAG_VALUE = 'frame/never-show';
+export const UNREADABLE_MONTHS = "The months of this rule can't be read, so Pictaria does not update the album. "
+  + `Create a new album to replace it. ${SAVED_ALBUM_KEPT}`;
 export const DEFAULT_MAX_RESULTS = 50;
 export const MAX_RESULTS_LIMIT = 5000;
 export const MAX_SMART_ALBUM_FILTER_ITEMS = 25;
@@ -75,7 +78,7 @@ export function validateCreateRequest(body) {
     return { error: 'Best of needs an Immich text search to corroborate.' };
   }
 
-  const validationError = getSearchValidationError({ query, filters });
+  const validationError = monthsWithSearch(query, body.filters) ? MONTHS_WITH_SEARCH : getSearchValidationError({ query, filters });
   if (validationError) {
     return { error: validationError };
   }
@@ -177,7 +180,7 @@ export async function previewSearch({
 }
 
 export async function createSmartAlbumJob({ immich, store, config, enrichRepo = null, input }) {
-  config = albumReadConfig(config);
+  config = albumReadConfig(config, { months: Boolean(input.filters?.months) });
   assertBoundedString(String(input.query || '').trim(), 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
   assertBoundedString(String(input.albumName || '').trim(), 'Album name', MAX_SMART_ALBUM_NAME_LENGTH);
   const filters = normalizeFilters(input.filters);
@@ -368,7 +371,7 @@ function albumUpdateHold({ job, heldAt, existingIds, desiredIds, newAssets, remo
 }
 
 async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway, scheduled }) {
-  config = albumReadConfig(config, { savedAlbum: true });
+  config = albumReadConfig(config, { savedAlbum: true, months: Boolean(job.filters?.months) });
   const jobId = job.id;
   const startedAt = new Date();
   let writesStarted = false;
@@ -376,6 +379,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
   try {
     assertBoundedString(String(job.query || '').trim(), 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
     assertBoundedString(String(job.albumName || '').trim(), 'Album name', MAX_SMART_ALBUM_NAME_LENGTH);
+    if (hasUnreadableMonths(job)) throw new SmartAlbumValidationError(UNREADABLE_MONTHS);
     const filters = normalizeFilters(job.filters || {});
     const resolved = await resolveAlbumAssets({
       immich,
@@ -488,8 +492,8 @@ async function resolveAlbumAssets({
   bestOf,
   savedAlbum = false,
 }) {
-  config = albumReadConfig(config);
   const normalizedFilters = normalizeFilters(filters);
+  config = albumReadConfig(config, { months: Boolean(normalizedFilters.months) });
   const normalizedQuery = String(query || '').trim();
   assertBoundedString(normalizedQuery, 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
   const budget = { config, query: normalizedQuery, filters: normalizedFilters, savedAlbum };
@@ -963,7 +967,7 @@ async function searchPagedAssets({
     const result = await readMetadataAssets({ immich, config,
       filters: { ...buildSearchFilters(normalizedFilters), visibility: 'timeline',
         ...(shouldFilterPeopleOnly ? { withPeople: true } : {}) },
-      limit: resultLimit, accept: asset => assetMatchesPeopleOnly(asset, normalizedFilters),
+      limit: resultLimit, months: normalizedFilters.months, accept: asset => assetMatchesPeopleOnly(asset, normalizedFilters),
       requirePeople: shouldFilterPeopleOnly, allowPartial: allowPartialTraversal });
     return toSearchResult(new Map(result.assets.map(asset => [asset.id, asset])), result.truncated, result.complete);
   }
@@ -1214,7 +1218,21 @@ export function normalizeFilters(filters, { enforceLimits = true } = {}) {
     model: cleanOptionalString(filters?.model),
     takenAfter: normalizeDateFilter(filters?.takenAfter, 'start'),
     takenBefore: normalizeDateFilter(filters?.takenBefore, 'end'),
+    ...normalizeMonths(filters?.months, enforceLimits),
   };
+}
+
+// No months, no field: writing one into every rule would change its signature
+// and pause it. A saved list that can't be read stays as it is, so that only
+// this rule stops (see hasUnreadableMonths) and the file still loads.
+function normalizeMonths(value, enforceLimits) {
+  if (value === undefined) return {};
+  const months = parseMonths(value);
+  if (months === null) {
+    if (enforceLimits) throw new SmartAlbumValidationError(INVALID_MONTHS);
+    return { months: value };
+  }
+  return months.length > 0 ? { months } : {};
 }
 
 function validateSearchOptions({ query, filters }) {
@@ -1226,6 +1244,10 @@ function validateSearchOptions({ query, filters }) {
 
 export function getSearchValidationError({ query, filters }) {
   const normalizedQuery = String(query || '').trim();
+
+  if (normalizedQuery && filters.months) {
+    return MONTHS_WITH_SEARCH;
+  }
 
   if (normalizedQuery && filters.peopleMatchMode === 'any' && filters.personIds.length > 1) {
     return 'People OR is only supported for filter-only albums.';
@@ -1278,7 +1300,8 @@ export function hasFilters(filters) {
     filters.make ||
     filters.model ||
     filters.takenAfter ||
-    filters.takenBefore,
+    filters.takenBefore ||
+    filters.months,
   );
 }
 
@@ -1305,6 +1328,10 @@ const OTHER_LIMIT_ERROR = /(?: traversal limit| is limited to \d+ (?:entries|cha
 // Derived for the home and Albums pages, never stored, so that both show the
 // same number. A paused album isn't expected to update, so it doesn't count.
 export function describeJobUpdates(job) {
+  // Shown at once, without waiting for an update that would find it.
+  if (hasUnreadableMonths(job)) {
+    return { lastError: UNREADABLE_MONTHS, notUpdating: jobIsScheduled(job), waitingForImmich: false, refusedByLimit: false };
+  }
   const scheduled = jobIsScheduled(job);
   // Not counted while Pictaria tries again soon by itself. A hold still needs
   // the person, so an album with both does count.
@@ -1604,6 +1631,10 @@ function describeFilters(filters) {
     if (filters[key]) {
       parts.push(`${key}=${filters[key]}`);
     }
+  }
+
+  if (filters.months) {
+    parts.push(`months=${describeMonths(filters.months)}`);
   }
 
   return parts.join('; ');
