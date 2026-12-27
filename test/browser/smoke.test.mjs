@@ -706,9 +706,10 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
 
   await t.test('Insights renders and the lens directory search finds cities and countries', async () => {
     await page.navigate(`${server.base}/insights.html`);
+    // The lens button is static. The snapshot renders the banners before the tiles.
     await page.waitFor(
-      'document.getElementById("lensBtn") && !document.querySelector(".gate-backdrop")',
-      { label: 'insights page ready' },
+      'document.querySelectorAll("#heroTiles .tile").length > 0 && !document.querySelector(".gate-backdrop")',
+      { label: 'insights hero tiles rendered' },
     );
     assert.equal(
       await page.evaluate('document.getElementById("metadataOmissionBanner")?.textContent'),
@@ -2136,8 +2137,8 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
 
     assert.deepEqual(
       await page.evaluate('[...document.querySelectorAll("#fields-enrich details.sub-details .sub-head")].map((head) => head.textContent)'),
-      ['Image embeddings', 'Run history', 'Live Curate review policy'],
-      'Enrich groups optional embeddings and run history apart from its live Curate review policy',
+      ['Run history', 'Live Curate review policy'],
+      'Enrich groups run history apart from its live Curate review policy',
     );
     assert.deepEqual(
       await page.evaluate(`

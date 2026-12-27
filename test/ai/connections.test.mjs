@@ -12,8 +12,7 @@ import { EnrichScheduler } from '../../src/enrich/scheduler.mjs';
 import { analyzeWithValidationRetry, PROVIDER_RETRY_AFTER_CAP_MS } from '../../src/enrich/runner.mjs';
 import { AiRequestScheduler } from '../../src/ai/scheduler.mjs';
 import { AiConnections } from '../../src/ai/connections.mjs';
-import { CurateAiExecution } from '../../src/curate/ai-execution.mjs';
-import { aiBackendKey, AI_RECOVERY_COOLDOWN_MS } from '../../src/curate/ai-limits.mjs';
+import { aiBackendKey, AI_RECOVERY_COOLDOWN_MS } from '../../src/ai/providerLimits.mjs';
 import { ProviderRequestError } from '../../src/enrich/providers.mjs';
 import { loadV1Taxonomy, sampleOutput } from '../enrich/helpers.mjs';
 
@@ -28,22 +27,17 @@ async function fixture(work) {
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-ai-protection-'));
   const repo = new Repository(join(dir, 'enrichment.sqlite')); repo.initSchema();
   let now = 100_000;
-  const limits = repo.curate.aiLimits; limits.now = () => now;
+  const limits = repo.aiLimits; limits.now = () => now;
   const scheduler = new AiRequestScheduler({ now: () => now });
   const config = { promptsDir: fileURLToPath(new URL('../../prompts', import.meta.url)), promptVersion: 'v1', promptOverrides: {},
     defaultProvider: 'local_lmstudio', imageSource: 'preview', maxFailuresPerAsset: 2,
-    enrichEnabled: true, curateBurstGrouping: true, curateStackRefereeEnabled: true, curateKeeperRefereeEnabled: true,
+    enrichEnabled: true, curateBurstGrouping: true,
     providers: { local_lmstudio: { ...providerOptions, fetchImpl: async () => answer(sampleOutput()) } } };
   const connections = new AiConnections({ limits, scheduler, getConfig: () => config });
   const runner = (overrides = {}) => new EnrichJobRunner({ repo, immich, taxonomy, config, aiScheduler: scheduler, aiConnections: connections, ...overrides });
   try { await work({ repo, limits, scheduler, config, connections, runner, tick: ms => { now += ms; }, time: () => now }); }
   finally { await connections.stop(20); await scheduler.stop(20); repo.close(); rmSync(dir, { recursive: true, force: true }); }
 }
-function executor(f) { return new CurateAiExecution({ attempts: f.repo.curate.aiAttempts, limits: f.limits,
-  scheduler: f.scheduler, getConfig: () => f.config, availability: { stack: true, keeper: true } }); }
-function job(provider, submit = async () => ({})) { return { role: 'stack', provider, backendKey: aiBackendKey(provider), inputKey: 'a'.repeat(64),
-  photoIds: ['a', 'b'], isCurrent: () => true, prepare: async check => check(), submit, validate: x => x, accept: () => {} }; }
-
 test('Claude refusal and truncation charge only the bounded photo allowance and leave the connection ready', async () => {
   for (const stop_reason of ['refusal', 'max_tokens']) await fixture(async f => {
     let calls = 0;
@@ -125,8 +119,7 @@ test('first authentication failure stops Enrich, preserves the queue and blocks 
   assert.equal(f.repo.db.prepare('SELECT COUNT(*) n FROM processing_runs').get().n, 1);
   assert.equal(f.repo.db.prepare('SELECT status FROM processing_runs').get().status, 'failed_infra');
   const p = f.connections.provider('curate');
-  assert.equal((await executor(f).run(job(p, () => assert.fail('paused request')))).state, 'provider-paused');
-  assert.equal(f.repo.db.prepare('SELECT COUNT(*) n FROM curate_ai_photo_charges').get().n, 0);
+  assert.equal(f.connections.status(p).state, 'paused');
   const again = f.runner(); again.start({ assetIds: ['new'] }); await again.runPromise;
   assert.equal(calls, 1); assert.equal(again.status().liveCounters.failed, 0);
   assert.equal(f.repo.db.prepare('SELECT COUNT(*) n FROM processing_runs').get().n, 1);
@@ -257,11 +250,10 @@ test('Cancel and graceful shutdown during Enrich recovery allow later work after
   });
 });
 
-test('verification is one scheduled synthetic-image call, shared across roles, and never refunds attempts', async () => fixture(async f => {
+test('verification is one scheduled synthetic-image call, shared across Enrich and the referee', async () => fixture(async f => {
   const p = f.connections.provider('enrich');
-  const ticket = f.limits.start(job(p), f.repo.curate.aiAttempts);
+  const ticket = f.limits.startProvider(aiBackendKey(p));
   f.limits.finish(ticket, new ProviderRequestError('unauthorized', { status: 401 }));
-  f.repo.curate.aiAttempts.finish(ticket, 'failed');
   const calls = [];
   f.config.providers.local_lmstudio.fetchImpl = async (_url, options) => {
     const body = JSON.parse(options.body); calls.push(body);
@@ -273,8 +265,6 @@ test('verification is one scheduled synthetic-image call, shared across roles, a
   const images = calls[0].messages.flatMap(m => Array.isArray(m.content) ? m.content : []).filter(c => c.type === 'image_url');
   assert.equal(images.length, 1); assert.match(images[0].image_url.url, /^data:image\/png;base64,/);
   assert.ok(f.connections.describe().every(row => row.state === 'ready'));
-  assert.equal(f.repo.curate.aiAttempts.status('stack', 'a'.repeat(64)).attempts, 1);
-  assert.equal(f.repo.db.prepare('SELECT COUNT(*) n FROM curate_ai_photo_charges').get().n, 2);
   assert.equal(f.repo.db.prepare('SELECT COUNT(*) n FROM processing_runs').get().n, 0);
 }));
 
@@ -347,9 +337,13 @@ test('shared protected Enrich still yields its ten-call turn to queued Curate', 
   };
   const runner = f.runner(); runner.start({ assetIds: Array.from({ length: 11 }, (_, i) => `p${i}`) });
   await started.promise;
-  const check = executor(f).run(job(f.connections.provider('curate'), async () => { order.push('curate'); return {}; }));
+  const provider = f.connections.provider('curate');
+  const session = f.scheduler.session(provider, 'curate');
+  const check = session.run(() => f.connections.run(provider, async () => { order.push('curate'); }));
   await turn(); gate.resolve();
-  assert.equal((await check).state, 'succeeded'); await runner.runPromise;
+  await check;
+  session.close();
+  await runner.runPromise;
   assert.equal(runner.status().error, null);
   assert.deepEqual(order, [...Array(10).fill('enrich'), 'curate', 'enrich']);
 }));
@@ -357,7 +351,7 @@ test('shared protected Enrich still yields its ten-call turn to queued Curate', 
 test('a recovered stale completion cannot clear a newer failure', async () => fixture(async f => {
   const key = aiBackendKey(f.connections.provider('enrich'));
   const old = f.limits.startProvider(key);
-  f.limits.recoverInterrupted(f.repo.curate.aiAttempts); f.tick(30_000);
+  f.limits.recoverInterrupted(); f.tick(30_000);
   const recovery = f.limits.startProvider(key);
   f.limits.finish(recovery, new ProviderRequestError('unavailable', { status: 503 }));
   assert.equal(f.limits.finish(old), false);
@@ -399,3 +393,36 @@ test('legacy referee polling honors the same provider pause and makes no downloa
   assert.equal(referee.connectionStatus().state, 'paused');
   assert.equal(referee._lastError, null, 'blocked polling does not accumulate repeated errors');
 }));
+
+test('provider maintenance retains pauses, cooldowns and in-flight requests across restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ai-pause-'));
+  const path = join(dir, 'enrichment.sqlite');
+  let repo = new Repository(path);
+  t.after(() => { repo.close(); rmSync(dir, { recursive: true, force: true }); });
+  repo.initSchema();
+  const [ready, paused, cooling, busy] = ['a', 'b', 'c', 'd'].map(key => key.repeat(64));
+  repo.aiLimits.now = () => 100;
+  repo.aiLimits.finish(repo.aiLimits.startProvider(ready));
+  repo.aiLimits.finish(repo.aiLimits.startProvider(paused), new ProviderRequestError('auth', { status: 401 }));
+  repo.aiLimits.finish(repo.aiLimits.startProvider(cooling),
+    new ProviderRequestError('overload', { status: 503, retryAfterMs: 3_600_000 }));
+  repo.aiLimits.startProvider(busy);
+  repo.close();
+  repo = new Repository(path);
+  repo.initSchema();
+  const limits = repo.aiLimits;
+  limits.now = () => 2_000_000;
+  limits.prune();
+  assert.equal(repo.db.prepare('SELECT count(*) n FROM curate_ai_backends').get().n, 3);
+  assert.equal(limits.providerStatus(paused).state, 'paused');
+  assert.equal(limits.providerStatus(cooling).state, 'cooldown');
+  assert.equal(limits.providerStatus(busy).state, 'busy');
+  limits.recoverInterrupted();
+  assert.equal(limits.providerStatus(busy).state, 'cooldown');
+  assert.equal(limits.providerStatus(paused).state, 'paused');
+  assert.equal(limits.startProvider(cooling, { verification: true }).state, 'provider-cooldown');
+  const verify = limits.startProvider(paused, { verification: true });
+  assert.equal(verify.state, 'started');
+  limits.finish(verify);
+  assert.equal(limits.providerStatus(paused).state, 'ready');
+});

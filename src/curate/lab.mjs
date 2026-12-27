@@ -1,7 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { CurateError } from './contracts.mjs';
-import { LAB_PHOTO_LIMIT } from '../../public/curate/stacking-model.js';
+import { LAB_PHOTO_LIMIT } from './stacking-model.js';
 import { LabRanks } from './lab-ranks.mjs';
 import { labRecognizedIds } from './lab-evidence.mjs';
 

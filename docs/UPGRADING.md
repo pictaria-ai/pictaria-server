@@ -7,19 +7,6 @@ installations receive a verified snapshot before any migration that changes
 persisted state. A fresh, complete backup is still a prerequisite for every
 upgrade.
 
-## Claude provider settings
-
-The unreleased Claude provider adds settings contract **11** and persistent-state
-contract **28**. Existing provider selections, models and keys are preserved;
-the migration does not select Claude or supply a Claude model. Established
-installations get the normal verified recovery snapshot before migration.
-
-An older Server refuses this newer state, even if Claude has not been selected.
-To downgrade, stop the Server and restore the complete pre-upgrade snapshot
-using the rollback procedure below. Do not lower version numbers or remove
-individual settings to bypass the guard. Backups include saved provider keys
-in the same private, unencrypted settings file as before; protect the snapshot.
-
 ## Before you upgrade
 
 1. **Read the release notes.** [CHANGELOG.md](../CHANGELOG.md) lists new
@@ -303,6 +290,28 @@ to know which upgrade caused it.
 
 ## Upgrading to v1.3 (unreleased)
 
+Server 1.3 moves the Enrich database to schema **23**, Settings to **12**
+and persistent state to **29**. From v1.2.7 these were 12, 7 and 15.
+Before migrating an established installation, the Server verifies a complete
+recovery snapshot, even when automatic backups are off. Allow space for it.
+
+**Curate and AI.** Your Stacks, gold-star referee, provider, model and keys
+carry over. The upgrade does not select Claude, enable another referee or
+schedule a scan. Keep best and Undo share decision history with Pictaria
+Frame. Enrich and the referee share provider recovery. Check **Settings →
+AI Providers** if a connection is paused. Saved keys remain in the private,
+unencrypted settings file and its backups.
+
+**If you ran a development build**, the preview and stacking lab URLs are
+gone. The upgrade keeps committed decisions, pending sync and provider
+pauses. It detaches the old database triggers and leaves existing preview
+data and image vectors unused. It removes the seven development overrides
+from Settings and ignores their environment variables. You can remove
+`CURATE_STACK_REFEREE_ENABLED`, `CURATE_STACK_REFEREE_SCOPE`,
+`CURATE_KEEPER_REFEREE_ENABLED`, `CURATE_EMBEDDING_STACKS`,
+`ENRICH_EMBEDDINGS_ENABLED`, `IMMICH_ML_URL` and `ENRICH_EMBEDDINGS_MODEL`.
+Keep `CURATE_BURST_GROUPING` and your existing `CURATE_REFEREE_*` options.
+
 **Settings → Location Groups** now lets you save up to 500 groups, up from
 50. Existing groups carry over automatically. The limit of 500 cities per
 group and the rule that each city can belong to only one group still apply.
@@ -577,57 +586,6 @@ pending tag writes, use the existing Retry sync action if necessary; another
 AI inference run is not required. On older Immich, metadata reads require
 `asset.statistics` as well as the existing asset/tag read permissions to
 check completeness. See [Immich compatibility](IMMICH-COMPATIBILITY.md).
-
-## Image embeddings preview (PIC-381)
-
-This development build uses Enrich schema **22**, persistent-state contract
-**27** and settings version **9**. The upgrade:
-
-- adds two empty tables for optional image embeddings and three Settings →
-  Enrich fields;
-- does not turn embeddings on;
-- does not contact Immich's machine-learning service;
-- does not backfill vectors for photos already enriched.
-
-Startup creates the usual complete pre-migration recovery snapshot. To return
-to an older build, restore that snapshot and its matching build rather than
-switching the image against the migrated data directory. See
-[Image embeddings](ENRICH.md#image-embeddings) for setup and network guidance.
-
-## Curate AI lifecycle preview (PIC-346)
-
-This development build uses Enrich schema **21** / persistent-state contract
-**26**. It adds compact input references so cleanup can distinguish obsolete AI
-accounting from current work, comparisons, Undo and advice. Existing attempt and
-per-photo limits remain intact. Both new referee roles remain unavailable until
-their request/advice workers are connected; upgrading sends no new AI requests.
-
-Startup creates the usual complete pre-migration recovery snapshot. To return
-to an older state contract, restore that full snapshot and its matching build;
-do not simply switch the container image against the migrated data directory.
-See [Curate AI lifecycle](CURATE-AI.md#changing-inputs-and-protected-cleanup-pic-346)
-for the settling, applicability and retention rules.
-
-## Earlier Curate development preview (PIC-385 / PIC-387)
-
-This earlier development build advanced the Enrich database to **schema 17** and the
-persistent-state contract to **21**. Startup creates the standard complete
-pre-migration recovery snapshot. The bounded stack-check store retains completed
-matrices and compact terminal incomplete outcomes. Draft retry checkpoints from
-the earlier unreleased preview are discarded. The new contract also protects
-against rolling back to that preview, which cannot interpret incomplete outcomes.
-Existing enrichment, human decisions and settings are preserved. Use that complete
-snapshot to return to a build with an older state contract; switching the image
-alone is not a supported downgrade across this boundary.
-
-With Stacks enabled and Immich configured, metadata reads and paced similarity
-checks now run without opening a browser, including for the existing pending
-backlog. Finished outcomes survive restarts. A failed similarity search gets one retry
-during its current pass, then settles as incomplete if it fails again. No partial
-pass or retry deadlines are stored. Refresh does not restart finished checks,
-and incomplete stacks remain available for normal human curation. These reads do not invoke an AI
-provider or change human decisions, tags or albums. Disabling Stacks stops new
-background checks. [Scheduling and storage limits](CURATE-ALGORITHM.md#automatic-searches-and-stable-views).
 
 ## Upgrading to v1.2.0
 

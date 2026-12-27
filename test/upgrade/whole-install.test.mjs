@@ -47,7 +47,7 @@ test('a complete legacy installation upgrades, restarts, backs up, and restores 
     const sourceConfig = fixtureConfig(sourceRoot);
 
     const first = await openInstallation(sourceConfig, 'initialize');
-    assert.deepEqual(first.enrichmentMigration.applied, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    assert.deepEqual(first.enrichmentMigration.applied, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 23]);
     await assertRepresentativeState(first, sourceConfig);
 
     const migratedDefault = first.profiles.activeProfile();
@@ -69,13 +69,8 @@ test('a complete legacy installation upgrades, restarts, backs up, and restores 
     const photo = first.enrichment.timings.photos(timingRun.id).items[0];
     assert.equal(first.enrichment.timings.attempts(photo.id).items[0].outcome, 'accepted');
 
-
-    const aiTicket = first.enrichment.curate.aiLimits.start({ role: 'stack', inputKey: 'd'.repeat(64),
-      backendKey: 'e'.repeat(64), photoIds: ['timing-fixture'] }, first.enrichment.curate.aiAttempts);
-    first.enrichment.curate.aiLimits.finish(aiTicket, new Error('Synthetic transport fault'));
-    first.enrichment.curate.aiAttempts.finish(aiTicket, 'failed');
-    first.enrichment.curate.aiLimits.settleLimited({ role: 'stack', inputKey: 'f'.repeat(64),
-      backendKey: 'e'.repeat(64), photoIds: ['timing-fixture'] });
+    const ticket = first.enrichment.aiLimits.startProvider('e'.repeat(64));
+    first.enrichment.aiLimits.finish(ticket, new Error('Synthetic transport fault'));
 
     // New automatic tag-sync intent and its retry state survive restart and
     // the real online-backup / clean-volume restore path below.
@@ -156,7 +151,7 @@ test('contract 10 upgrade snapshots queue pins before clearing them and retains 
     writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
 
     const upgraded = await openInstallation(config, 'verify');
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 29);
     assert.deepEqual(semanticSnapshot(upgraded), before);
     assert.equal(upgraded.profiles.activeProfile().id, travel.id);
     assert.equal(upgraded.enrichment.db.prepare('SELECT COUNT(*) AS n FROM enrich_queue WHERE profile_revision_id IS NOT NULL').get().n, 0);
@@ -223,7 +218,7 @@ test('contract 14 upgrade snapshots schema 11 before tag sync and does not backf
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 14; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    assert.deepEqual(upgraded.enrichmentMigration.applied, [12, 23]);
     assert.equal(upgraded.enrichment.aiTagSync.status().pending, 0);
     const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
     const snapshot = new DatabaseSync(join(snapshotDir, 'enrichment.sqlite'), { readOnly: true });
@@ -231,7 +226,7 @@ test('contract 14 upgrade snapshots schema 11 before tag sync and does not backf
       assert.equal(getUserVersion(snapshot), 11);
       assert.equal(snapshot.prepare("SELECT name FROM sqlite_master WHERE name='ai_tag_sync'").get(), undefined);
     } finally { snapshot.close(); }
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 29);
     closeInstallation(upgraded);
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
@@ -250,8 +245,8 @@ test('contract 13 upgrade snapshots version 6 settings and history before adopti
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 13; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
-    assert.equal(JSON.parse(readFileSync(config.settingsPath, 'utf8')).version, 11);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 29);
+    assert.equal(JSON.parse(readFileSync(config.settingsPath, 'utf8')).version, 12);
     assert.equal(config.enrichHistoryRuns, 100); assert.equal(config.enrichHistoryLogs, 100);
     const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
     assert.equal(JSON.parse(readFileSync(join(snapshotDir, 'settings.json'), 'utf8')).version, 6);
@@ -277,7 +272,7 @@ test('contract 12 upgrade saves schema-10 history before introducing discovery',
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 12; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    assert.deepEqual(upgraded.enrichmentMigration.applied, [11, 12, 23]);
     assert.equal(upgraded.enrichment.listJobRuns()[0].title, 'Before discovery');
     assert.equal(upgraded.enrichment.db.prepare('SELECT COUNT(*) n FROM enrich_inventory').get().n, 0);
     const snapshotPath = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName, 'enrichment.sqlite');
@@ -304,7 +299,7 @@ test('contract 11 upgrade saves a schema-9 recovery point before introducing tim
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 11; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+    assert.deepEqual(upgraded.enrichmentMigration.applied, [10, 11, 12, 23]);
     assert.equal(upgraded.enrichment.listJobRuns()[0].timingRunId, null);
     const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
     closeInstallation(upgraded);
@@ -396,16 +391,7 @@ function semanticSnapshot(installation) {
     queue: installation.enrichment.queuePage().items,
     settingsVersion: JSON.parse(readFileSync(installation.settings.filePath, 'utf8')).version,
     enrichmentVersion: getUserVersion(installation.enrichment.db),
-    curateAiAttempts: installation.enrichment.db.prepare('SELECT * FROM curate_ai_attempts ORDER BY role,input_key').all(),
-    curateAiAges: installation.enrichment.db.prepare('SELECT * FROM curate_ai_attempt_age ORDER BY role,input_key').all(),
-    curateAiCharges: installation.enrichment.db.prepare('SELECT * FROM curate_ai_photo_charges ORDER BY role,photo_key,token').all(),
     curateAiBackends: installation.enrichment.db.prepare('SELECT * FROM curate_ai_backends ORDER BY backend_key').all(),
-    curateAiSkipped: installation.enrichment.db.prepare('SELECT * FROM curate_ai_skipped_inputs ORDER BY role,input_key').all(),
-    curateAiInputs: installation.enrichment.db.prepare('SELECT * FROM curate_ai_inputs ORDER BY role,input_key').all(),
-    embeddingSpaces: installation.enrichment.db.prepare(`SELECT id, backend, model, dims, calibration_version,
-      hex(calibration) AS calibration, created_at, verified_at FROM embedding_spaces ORDER BY id`).all(),
-    assetEmbeddings: installation.enrichment.db.prepare(`SELECT asset_id, space_id, source_checksum, source_thumbhash,
-      image_sha256, hex(vector) AS vector, created_at FROM asset_embeddings ORDER BY asset_id, space_id`).all(),
     aiTagSync: installation.enrichment.db.prepare('SELECT * FROM ai_tag_sync ORDER BY asset_id').all(),
     aiTagSyncState: installation.enrichment.aiTagSync.status(),
     assetCount: installation.enrichment.db.prepare('SELECT COUNT(*) AS n FROM assets').get().n,
@@ -506,223 +492,231 @@ function restoreSnapshot(snapshotDir, restoredConfig) {
   }
 }
 
-test('contract 26 snapshots schema 21 and settings v8 before adding image embeddings, retained through backup/restore', async () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'pictaria-embedding-upgrade-'));
+// Keep the saved contracts independent from the current schema builder.
+const CUT = join(FIXTURES, 'curate-cut');
+const SHARED_TABLES = ['decision_intents', 'decision_operations', 'decision_operation_members',
+  'decision_sync_links', 'decision_meta', 'decision_availability', 'curate_ai_backends'];
+const SHARED_TRIGGERS = ['decision_sync_cleanup', 'decision_availability_cleanup'];
+
+function materializeSealedInstallation(root, version) {
+  mkdirSync(root, { recursive: true });
+  for (const file of ['settings', 'persistent-state']) {
+    cpSync(join(CUT, `${file}-v${version}.json`), join(root, file + '.json'));
+  }
+  cpSync(join(CUT, 'smart-albums.json'), join(root, 'smart-albums.json'));
+  cpSync(join(WHOLE_INSTALL_FIXTURE, 'wake-word-models-v1'), join(root, 'wake-word-models'), { recursive: true });
+  createDatabaseFromSql(join(root, 'enrichment.sqlite'), join(CUT, `enrichment-v${version}.sql`));
+  createDatabaseFromSql(join(root, 'frame.db'), join(CUT, 'frame.sql'));
+  createDatabaseFromSql(join(root, 'insights.sqlite'), join(CUT, 'insights.sql'));
+}
+
+function objects(db, type) {
+  return db.prepare("SELECT name FROM sqlite_master WHERE type=? AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    .all(type).map(row => row.name);
+}
+
+function databaseContents(path) {
+  const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const root = join(workspace, 'source'); materializeLegacyInstallation(root);
-    const config = fixtureConfig(root), installed = await openInstallation(config, 'initialize');
-    const before = semanticSnapshot(installed);
-    installed.enrichment.db.exec('DROP TABLE asset_embeddings; DROP TABLE embedding_spaces; PRAGMA user_version=21;');
-    closeInstallation(installed);
-    const settings = JSON.parse(readFileSync(config.settingsPath, 'utf8'));
-    settings.version = 8;
-    writeFileSync(config.settingsPath, JSON.stringify(settings));
-    const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
-    inventory.upgrade.stateVersion = 26;
-    writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
-    const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [22]);
-    assert.deepEqual(semanticSnapshot(upgraded), before);
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
-    const recovery = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
-    const prior = new DatabaseSync(join(recovery, 'enrichment.sqlite'), { readOnly: true });
-    try {
-      assert.equal(getUserVersion(prior), 21);
-      assert.equal(prior.prepare("SELECT name FROM sqlite_master WHERE name='asset_embeddings'").get(), undefined);
-    } finally { prior.close(); }
-    assert.equal(JSON.parse(readFileSync(join(recovery, 'settings.json'), 'utf8')).version, 8);
-    assert.equal(JSON.parse(readFileSync(config.settingsPath, 'utf8')).version, 11);
-    assert.equal(config.enrichEmbeddings?.enabled ?? false, false, 'upgrading never turns embeddings on');
-    // The upgrade adds empty tables only: it never calls a model or backfills.
-    assert.equal(upgraded.enrichment.db.prepare('SELECT COUNT(*) AS n FROM asset_embeddings').get().n, 0);
-    const store = upgraded.enrichment.embeddings;
-    const calibration = Float32Array.from({ length: 512 }, (_, i) => Math.sin(i + 1));
-    const space = store.resolveSpace({ backend: 'immich_ml', model: 'ViT-B-32__openai', calibrationVersion: 1, calibration });
-    store.save({ assetId: 'fixture-asset-1', spaceId: space.id, source: store.sourceOf('fixture-asset-1'),
-      imageSha256: 'b'.repeat(64), vector: Float32Array.from({ length: 512 }, (_, i) => Math.cos(i)) });
-    const expected = semanticSnapshot(upgraded);
-    assert.equal(expected.assetEmbeddings.length, 1);
-    const backup = await runBackup(config);
-    closeInstallation(upgraded);
-    const restoredConfig = fixtureConfig(join(workspace, 'restored'));
-    restoreSnapshot(backup.dir, restoredConfig);
-    const restored = await openInstallation(restoredConfig, 'verify');
-    assert.deepEqual(semanticSnapshot(restored), expected);
-    assert.equal(restored.enrichment.embeddings.vectors(space.id, ['fixture-asset-1']).size, 1);
-    closeInstallation(restored);
-    const rollbackConfig = fixtureConfig(join(workspace, 'rollback'));
-    restoreSnapshot(recovery, rollbackConfig);
-    assert.equal(JSON.parse(readFileSync(rollbackConfig.persistentState.inventoryPath, 'utf8')).upgrade.stateVersion, 26);
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    return {
+      version: getUserVersion(db),
+      triggers: objects(db, 'trigger'),
+      indexes: objects(db, 'index'),
+      rows: Object.fromEntries(objects(db, 'table').map(name => [name, db.prepare(`SELECT * FROM "${name}"`).all()])),
+    };
+  } finally { db.close(); }
+}
+
+function installationContents(config) {
+  return Object.fromEntries(backupTargets(config).map(({ role, path, kind }) => {
+    if (kind === 'sqlite') return [role, databaseContents(path)];
+    if (kind === 'directory') return [role, [
+      readFileSync(join(path, 'registry.json')),
+      readFileSync(join(path, 'models', '11111111-1111-4111-8111-111111111111.tflite')),
+    ]];
+    return [role, readFileSync(path, 'utf8')];
+  }));
+}
+
+function cutGuard(config) {
+  const { inventoryPath, markerPath, legacySettingsMarkerPath } = config.persistentState;
+  return new PersistentStateGuard({ inventoryPath, markerPath, legacySettingsMarkerPath, targets: backupTargets(config) });
+}
+
+function releasedSchema() {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(readFileSync(join(CUT, 'enrichment-v15.sql'), 'utf8'));
+    return {
+      tables: [...objects(db, 'table'), ...SHARED_TABLES].sort(),
+      triggers: [...objects(db, 'trigger'), ...SHARED_TRIGGERS].sort(),
+    };
+  } finally { db.close(); }
+}
+
+test('fresh 1.3 uses only the released schema plus shared decision and provider state', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'fresh-13-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = fixtureConfig(root);
+  const first = await openInstallation(config, 'initialize');
+  try {
+    const db = first.enrichment.db;
+    assert.equal(first.enrichmentMigration.fresh, true);
+    assert.equal(getUserVersion(db), 23);
+    assert.equal(first.inventory.upgrade.stateVersion, 29);
+    assert.equal(JSON.parse(readFileSync(config.settingsPath)).version, 12);
+    assert.deepEqual(objects(db, 'table'), releasedSchema().tables);
+    assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
+    assert.equal(config.curateRefereeEnabled, false);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM curate_ai_backends').get().n, 0);
+  } finally { closeInstallation(first); }
 });
 
-test('contract 25 snapshots before adding AI input references and retains them through backup/restore', async () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'pictaria-ai-input-upgrade-'));
-  try {
-    const root = join(workspace, 'source'); materializeLegacyInstallation(root);
-    const config = fixtureConfig(root), installed = await openInstallation(config, 'initialize');
-    const attempts = installed.enrichment.curate.aiAttempts;
-    attempts.finish(attempts.start('stack', 'a'.repeat(64)), 'failed');
-    const before = semanticSnapshot(installed);
-    installed.enrichment.db.exec('DROP TABLE curate_ai_inputs; PRAGMA user_version=20;');
-    closeInstallation(installed);
-    const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
-    inventory.upgrade.stateVersion = 25;
-    writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
-    const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [21, 22]);
-    assert.deepEqual(semanticSnapshot(upgraded), before);
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
-    const recovery = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
-    const prior = new DatabaseSync(join(recovery, 'enrichment.sqlite'), { readOnly: true });
-    try {
-      assert.equal(getUserVersion(prior), 20);
-      assert.equal(prior.prepare("SELECT name FROM sqlite_master WHERE name='curate_ai_inputs'").get(), undefined);
-      assert.equal(prior.prepare('SELECT attempts FROM curate_ai_attempts').get().attempts, 1);
-    } finally { prior.close(); }
-    upgraded.enrichment.db.prepare('INSERT INTO curate_ai_inputs VALUES(?,?,?,?)')
-      .run('stack', 'a'.repeat(64), JSON.stringify({ids:['synthetic-a','synthetic-b']}), 1);
-    const expected = semanticSnapshot(upgraded);
-    const backup = await runBackup(config);
-    closeInstallation(upgraded);
-    const restoredConfig = fixtureConfig(join(workspace, 'restored'));
-    restoreSnapshot(backup.dir, restoredConfig);
-    const restored = await openInstallation(restoredConfig, 'verify');
-    assert.deepEqual(semanticSnapshot(restored), expected); closeInstallation(restored);
-    const rollbackConfig = fixtureConfig(join(workspace, 'rollback'));
-    restoreSnapshot(recovery, rollbackConfig);
-    assert.equal(JSON.parse(readFileSync(rollbackConfig.persistentState.inventoryPath, 'utf8')).upgrade.stateVersion, 25);
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
-});
-
-test('contract 24 retains charged attempts and snapshots before adding AI provider/photo limits', async () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'pictaria-ai-limit-upgrade-'));
-  try {
-    const root = join(workspace, 'source'); materializeLegacyInstallation(root);
-    const config = fixtureConfig(root), installed = await openInstallation(config, 'initialize');
-    const attempts = installed.enrichment.curate.aiAttempts;
-    attempts.finish(attempts.start('stack', 'a'.repeat(64)), 'failed');
-    const before = semanticSnapshot(installed);
-    installed.enrichment.db.exec(`DROP TABLE curate_ai_attempt_age; DROP TABLE curate_ai_photo_charges;
-      DROP TABLE curate_ai_backends; DROP TABLE curate_ai_skipped_inputs; PRAGMA user_version=19;`);
-    closeInstallation(installed);
-    const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
-    inventory.upgrade.stateVersion = 24;
-    writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
-    const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [20, 21, 22]);
-    assert.deepEqual(semanticSnapshot(upgraded), before);
-    assert.deepEqual(upgraded.enrichment.curate.aiAttempts.status('stack', 'a'.repeat(64)), { attempts: 1, state: 'failed' });
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
-    const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
-    const prior = new DatabaseSync(join(snapshotDir, 'enrichment.sqlite'), { readOnly: true });
-    try {
-      assert.equal(getUserVersion(prior), 19);
-      assert.equal(prior.prepare("SELECT name FROM sqlite_master WHERE name='curate_ai_photo_charges'").get(), undefined);
-      assert.equal(prior.prepare('SELECT attempts FROM curate_ai_attempts').get().attempts, 1);
-    } finally { prior.close(); }
-    closeInstallation(upgraded);
-    const restoredConfig = fixtureConfig(join(workspace, 'restored'));
-    restoreSnapshot(snapshotDir, restoredConfig);
-    assert.equal(JSON.parse(readFileSync(restoredConfig.persistentState.inventoryPath, 'utf8')).upgrade.stateVersion, 24);
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
-});
-
-test('contract 23 snapshots the prior schema before adding the AI attempt ledger', async () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'pictaria-ai-attempt-upgrade-'));
-  try {
-    const root = join(workspace, 'source'); materializeLegacyInstallation(root);
-    const config = fixtureConfig(root), installed = await openInstallation(config, 'initialize');
-    const before = semanticSnapshot(installed);
-    installed.enrichment.db.exec('DROP TABLE curate_ai_attempts; PRAGMA user_version=18;');
-    closeInstallation(installed);
-    const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
-    inventory.upgrade.stateVersion = 23;
-    writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
-    const settings = readFileSync(config.settingsPath, 'utf8');
-    const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [19, 20, 21, 22]);
-    assert.deepEqual(semanticSnapshot(upgraded), before);
-    assert.equal(readFileSync(config.settingsPath, 'utf8'), settings);
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
-    const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
-    const prior = new DatabaseSync(join(snapshotDir, 'enrichment.sqlite'), { readOnly: true });
-    try {
-      assert.equal(getUserVersion(prior), 18);
-      assert.equal(prior.prepare("SELECT name FROM sqlite_master WHERE name='curate_ai_attempts'").get(), undefined);
-    } finally { prior.close(); }
-    closeInstallation(upgraded);
-    const restoredConfig = fixtureConfig(join(workspace, 'restored'));
-    restoreSnapshot(snapshotDir, restoredConfig);
-    assert.equal(readFileSync(restoredConfig.settingsPath, 'utf8'), settings);
-    assert.equal(JSON.parse(readFileSync(restoredConfig.persistentState.inventoryPath, 'utf8')).upgrade.stateVersion, 23);
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
-});
-
-for (const priorContract of [19, 20, 21]) test(`contract ${priorContract} upgrade snapshots before retaining settled check groupings`, async () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'pictaria-curate-retry-recovery-'));
-  try {
-    const root = join(workspace, 'source'); materializeLegacyInstallation(root);
-    const config = fixtureConfig(root); const installed = await openInstallation(config, 'initialize');
-    const before = semanticSnapshot(installed);
-    const priorSchema = priorContract === 19 ? 16 : 17;
-    installed.enrichment.db.exec(`DROP TRIGGER curate_rank_member_cleanup; DROP TABLE curate_rank_members;
-      PRAGMA user_version = ${priorSchema};`);
-    installed.enrichment.db.prepare('INSERT INTO curate_rank_evidence VALUES(?,?,?,?,?,?)')
-      .run('legacy', 'connection', 'candidate-3', '{"rows":{},"coverage":{}}', 25, 1);
-    if (priorContract === 20) installed.enrichment.db.exec('CREATE TABLE curate_rank_retries (scope_id TEXT);');
-    closeInstallation(installed);
-    const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
-    inventory.upgrade.stateVersion = priorContract; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
-    const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, priorSchema === 16 ? [17, 18, 19, 20, 21, 22] : [18, 19, 20, 21, 22]);
-    assert.deepEqual(semanticSnapshot(upgraded), before);
-    assert.equal(upgraded.enrichment.db.prepare("SELECT name FROM sqlite_master WHERE name='curate_rank_retries'").get(), undefined);
-    const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
-    const snapshot = new DatabaseSync(join(snapshotDir, 'enrichment.sqlite'), { readOnly: true });
-    try {
-      assert.equal(getUserVersion(snapshot), priorSchema);
-      assert.equal(Boolean(snapshot.prepare("SELECT name FROM sqlite_master WHERE name='curate_rank_retries'").get()), priorContract === 20);
-    } finally { snapshot.close(); }
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 28);
-    assert.equal(upgraded.enrichment.db.prepare('SELECT count(*) n FROM curate_rank_members').get().n, 0);
-    assert.equal(upgraded.enrichment.db.prepare("SELECT json FROM curate_rank_evidence WHERE scope_id='legacy'").get().json,
-      '{"rows":{},"coverage":{}}');
-    closeInstallation(upgraded);
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
-});
-
-test('contract 22 recovery point preserves legacy referee preferences before settings v8 migration', async () => {
-  const workspace = mkdtempSync(join(tmpdir(), 'pictaria-curate-ai-recovery-'));
-  try {
-    const root = join(workspace, 'source'); materializeLegacyInstallation(root);
+for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
+  test(`sealed ${schema}/${settings}/${state} → 23/12/29 preserves recovery and active state`, async t => {
+    const workspace = mkdtempSync(join(tmpdir(), 'sealed-13-'));
+    t.after(() => rmSync(workspace, { recursive: true, force: true }));
+    const root = join(workspace, 'source');
+    materializeSealedInstallation(root, state);
     const config = fixtureConfig(root);
-    const installed = await openInstallation(config, 'initialize');
-    const before = semanticSnapshot(installed);
-    closeInstallation(installed);
-    const settings = JSON.parse(readFileSync(config.settingsPath, 'utf8'));
-    settings.version = 7;
-    settings.enrich.enabled = true;
-    settings.curate = { burstGrouping: true, refereeEnabled: true, refereeModel: 'fixture-vision' };
-    writeFileSync(config.settingsPath, JSON.stringify(settings));
-    const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
-    inventory.upgrade.stateVersion = 22;
-    writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
-    const upgraded = await openInstallation(config, 'verify');
-    assert.equal(config.curateKeeperRefereeEnabled, true);
-    assert.equal(config.curateStackRefereeEnabled, false);
-    assert.equal(upgraded.settings.describe().curate.keeperRefereeEnabled.active, false);
-    assert.deepEqual(semanticSnapshot(upgraded), before, 'no decisions or records change');
-    const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
-    assert.deepEqual(JSON.parse(readFileSync(join(snapshotDir, 'settings.json'), 'utf8')), settings);
-    const current = readFileSync(config.settingsPath, 'utf8');
-    closeInstallation(upgraded);
-    const restarted = await openInstallation(fixtureConfig(root), 'verify');
-    assert.equal(readFileSync(config.settingsPath, 'utf8'), current, 'no migration replay');
-    closeInstallation(restarted);
-    const restoredConfig = fixtureConfig(join(workspace, 'restored'));
-    restoreSnapshot(snapshotDir, restoredConfig);
-    assert.deepEqual(JSON.parse(readFileSync(restoredConfig.settingsPath, 'utf8')), settings);
-    assert.equal(JSON.parse(readFileSync(restoredConfig.persistentState.inventoryPath, 'utf8')).upgrade.stateVersion, 22);
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
+    const before = installationContents(config);
+    const prior = before['enrichment.sqlite'];
+    assert.equal(prior.version, schema);
+    assert.equal(JSON.parse(before['settings.json']).version, settings);
+    assert.equal(JSON.parse(before['persistent-state.json']).upgrade.stateVersion, state);
+    assert.equal(prior.triggers.filter(name => name.startsWith('curate_')).length, state === 15 ? 0 : 25);
+
+    const first = await openInstallation(config, 'verify');
+    const point = first.inventory.upgrade.recoveryPoint;
+    try {
+      assert.deepEqual(first.enrichmentMigration.applied, [23]);
+      assert.equal(first.inventory.upgrade.stateVersion, 29);
+      assert.equal(point.fromStateVersion, state);
+      const db = first.enrichment.db;
+      assert.equal(getUserVersion(db), 23);
+      assert.deepEqual(objects(db, 'table'), [...new Set([...Object.keys(prior.rows), ...SHARED_TABLES])].sort());
+      assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
+      assert.deepEqual(objects(db, 'index').filter(name => name.startsWith('idx_curate_source_')), []);
+      const saved = JSON.parse(readFileSync(config.settingsPath));
+      assert.equal(saved.version, 12);
+      assert.deepEqual(saved.curate, { burstGrouping: true, refereeEnabled: state === 15, refereeModel: 'test-vision' });
+      assert.equal(config.curateRefereeEnabled, state === 15);
+      assert.deepEqual(Object.keys(saved.enrich).filter(k => k.startsWith('embeddings')), []);
+      assert.ok(db.prepare('SELECT COUNT(*) n FROM decision_intents').get().n > 0);
+      assert.equal(first.enrichment.deadSyncJobCount(), 1);
+      if (state === 28) {
+        assert.equal(first.enrichment.aiLimits.providerStatus('d'.repeat(64)).state, 'paused');
+        for (const id of ['00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000012']) {
+          assert.throws(() => first.enrichment.decisions.assertAvailable([id]), { code: 'curate_unavailable' });
+        }
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM decision_operations').get().n, 1);
+      }
+    } finally { closeInstallation(first); }
+
+    // Check every protected and recomputable role on a clean volume, including
+    // the exact prior inventory. The recovery point must predate *all* writes.
+    const rollback = fixtureConfig(join(workspace, 'rollback'));
+    restoreSnapshot(join(config.backup.dir, point.snapshotName), rollback);
+    assert.deepEqual(installationContents(rollback), before);
+    const old = cutGuard(rollback);
+    old.preflight();
+    assert.equal((await preparePersistentStateUpgrade({ guard: old, config: rollback,
+      currentStateVersion: state, currentServerVersion: '1.2.7' })).action, 'none');
+
+    const after = databaseContents(config.databasePath);
+    for (const [name, rows] of Object.entries(prior.rows)) {
+      assert.deepEqual(after.rows[name], rows, `preserve ${name}`);
+    }
+    const older = cutGuard(config);
+    older.preflight();
+    await assert.rejects(preparePersistentStateUpgrade({ guard: older, config,
+      currentStateVersion: state, currentServerVersion: '1.2.7' }), { code: 'persistent_state_downgrade_refused' });
+    const migratedSettings = readFileSync(config.settingsPath);
+    const second = await openInstallation(fixtureConfig(root), 'verify');
+    let snapshot;
+    try {
+      assert.deepEqual(second.enrichmentMigration.applied, []);
+      assert.deepEqual(second.inventory.upgrade.recoveryPoint, point);
+      assert.deepEqual(readFileSync(config.settingsPath), migratedSettings);
+      snapshot = await runBackup(config);
+      assert.equal(snapshot.complete, true);
+    } finally { closeInstallation(second); }
+    assert.deepEqual(databaseContents(config.databasePath), after);
+
+    const restored = fixtureConfig(join(workspace, 'restored'));
+    restoreSnapshot(snapshot.dir, restored);
+    assert.deepEqual(installationContents(restored), installationContents(config));
+    const reopened = await openInstallation(restored, 'verify');
+    try { assert.deepEqual(reopened.enrichmentMigration.applied, []); }
+    finally { closeInstallation(reopened); }
+    assert.deepEqual(databaseContents(restored.databasePath), after);
+  });
+}
+
+test('ordinary asset updates clear imported v28 flags once and restart does not reimport them', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'availability-28-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  materializeSealedInstallation(root, 28);
+  const offline = '00000000-0000-0000-0000-000000000011';
+  const trashed = '00000000-0000-0000-0000-000000000012';
+  const first = await openInstallation(fixtureConfig(root), 'verify');
+  try {
+    const repo = first.enrichment;
+    repo.upsertAsset({ id: offline, isTrashed: false });
+    assert.throws(() => repo.decisions.assertAvailable([offline]), { code: 'curate_unavailable' });
+    repo.upsertAsset({ id: offline, isOffline: false });
+    repo.decisions.assertAvailable([offline]);
+  } finally { closeInstallation(first); }
+  const second = await openInstallation(fixtureConfig(root), 'verify');
+  try {
+    const repo = second.enrichment;
+    repo.decisions.assertAvailable([offline]);
+    assert.throws(() => repo.decisions.assertAvailable([trashed]), { code: 'curate_unavailable' });
+    repo.upsertAsset({ id: trashed, isTrashed: false });
+    repo.decisions.assertAvailable([trashed]);
+  } finally { closeInstallation(second); }
+});
+
+test('an interruption after settings migration reuses the original v15 recovery point', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'interrupted-13-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  materializeSealedInstallation(root, 15);
+  const config = fixtureConfig(root);
+  const before = installationContents(config);
+  const guard = cutGuard(config);
+  guard.preflight();
+  const point = await preparePersistentStateUpgrade({ guard, config, currentServerVersion: '1.0.0-fixture' });
+  new SettingsStore({ filePath: config.settingsPath, config, env: {} }).load();
+  assert.equal(JSON.parse(readFileSync(config.settingsPath)).version, 12);
+  assert.equal(databaseContents(config.databasePath).version, 12);
+  const resumed = await openInstallation(fixtureConfig(root), 'verify');
+  try {
+    assert.deepEqual(resumed.enrichmentMigration.applied, [23]);
+    assert.equal(resumed.inventory.upgrade.recoveryPoint.snapshotName, point.snapshotName);
+    assert.equal(resumed.inventory.upgrade.pending, null);
+  } finally { closeInstallation(resumed); }
+  const prior = fixtureConfig(join(root, 'prior'));
+  restoreSnapshot(join(config.backup.dir, point.snapshotName), prior);
+  assert.deepEqual(installationContents(prior), before);
+});
+
+test('migration 23 rolls trigger removal and availability import back together on failure', t => {
+  const root = mkdtempSync(join(tmpdir(), 'interrupted-23-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  materializeSealedInstallation(root, 28);
+  const repo = new Repository(fixtureConfig(root).databasePath);
+  t.after(() => repo.close());
+  const db = repo.db;
+  const before = objects(db, 'trigger');
+  // Simulate an unavailable target for the final import after dropping the
+  // preview triggers. An ordinary retry must still see the original schema.
+  db.exec('CREATE VIEW decision_availability AS SELECT asset_id FROM review_list');
+  assert.throws(() => repo.initSchema(), /decision_availability/);
+  assert.equal(getUserVersion(db), 22);
+  assert.deepEqual(objects(db, 'trigger'), before);
+  db.exec('DROP VIEW decision_availability');
+  assert.deepEqual(repo.initSchema().applied, [23]);
+  assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
+  assert.equal(db.prepare('SELECT count(*) n FROM decision_availability').get().n, 2);
 });

@@ -55,156 +55,21 @@ All notable changes to Pictaria Server are documented here. This project follows
   Older Servers refuse settings with more than 50 groups. See the
   [v1.3 rollback instructions](docs/UPGRADING.md#upgrading-to-v13-unreleased).
 
-- Add Claude (Anthropic) for Enrich, Curate referees and voice answers (PIC-448).
+- Add Claude (Anthropic) for Enrich, the Curate referee and voice answers (PIC-448).
   Configure a workspace-scoped Claude Console API key with API billing under
   Settings → AI Providers. Claude defaults to Haiku 5.5; the model remains
-  editable. Speech and embeddings keep
-  their existing providers. Claude uses structured outputs with local schema
-  validation, records refusals and truncation, and participates in shared AI
+  editable. Speech keeps its existing providers. Claude uses structured
+  outputs with local schema validation, records refusals and truncation, and participates in shared AI
   connection recovery. Oversized originals fall back to smaller renditions;
   errors about individual images do not pause the shared connection.
-  Settings contract 11 and persistent-state contract 28
-  preserve existing selections and require a full pre-upgrade snapshot restore
-  to downgrade. See [Claude setup and limits](docs/ENRICH.md#claude-anthropic).
+  [Claude setup and limits](docs/ENRICH.md#claude-anthropic) explains the requirements.
 
-- Curate Preview Stacks now use Pictaria image embeddings when Image embeddings
-  is on (candidate 4, PIC-392). For a pair of photos that both have an
-  embedding:
-  - very similar ones (0.90 or more) are stacked;
-  - clearly different ones (0.75 or less) are kept apart, unless they show the
-    same recognized people or have near-identical ThumbHashes;
-  - in between, matching people or a similar ThumbHash decide; otherwise the
-    stack stays uncertain for the Stack Referee or you.
-
-  Groups also join when their average similarity reaches 0.80, and such pairs
-  are not sent to Immich search. Replaying eight judged groups placed 81.6% of
-  photo pairs as judged, against 55.6% without other evidence.
-  **Use image embeddings in Stacks** in Settings → Curate is on by default;
-  turned off, or for photos without embeddings, grouping is exactly as before.
-  Settings version 10 adds the switch. See
-  [candidate 4](docs/CURATE-ALGORITHM.md#candidate-4-image-embeddings).
-
-- Stop Stack Referee background work when the selected model rejects requests
-  or returns invalid partitions for three distinct stacks without a successful
-  check between them. The pause survives restart and role toggles, appears once
-  at page level, and applies only to Stack Referee. A different AI configuration
-  permits new work within the existing limits. Turning the role off continues
-  to retain applicable completed splits and human decisions.
-
-- Made the optional Stack Referee available in Curate Preview settings after
-  initial real-photo evaluation with Venice. It defaults off
-  and checks uncertain stacks unless All stacks is selected. Explicit saved or
-  environment on preferences now start eligible background work, including with
-  no browser open. It follows the shared Curate provider/model choice across all
-  existing multi-image adapters, including local and OpenAI-compatible models;
-  there is no Venice-only model allowlist. Settings shows the saved model and
-  conservative ten-photo request ceiling. Configuration issues appear once at
-  page level rather than on every card. Bounded failures, saved partitions and
-  human decisions are unchanged; Photo Referee remains unavailable. See the
-  [evaluation limits and test rollout](docs/CURATE-STACK-REFEREE.md#test-instance-rollout).
-
-- Connected Stack Referee status to Curate cards, comparisons and background
-  activity: named progress, quiet unavailable explanations and a current-result
-  AI badge, without changing open photos or draft choices. Badge validity is
-  scoped to the saved check: unrelated imports and decisions do not hide it
-  during Save & next, and turning the role off retains valid completed checks.
-  Queued or just-accepted checks awaiting a rebuild do not show failure messages.
-  The server supplies a bounded multi-image adapter policy at a ten-photo request
-  ceiling; users choose their Curate provider/model in Settings. See
-  [Stack Referee implementation](docs/CURATE-STACK-REFEREE.md).
-
-- Added Pictaria embeddings to the Curate stacking lab. **Compute embeddings**
-  embeds the open group's photos that have none yet, as a bounded, cancellable
-  pass through Immich's machine-learning service. It makes no AI provider
-  calls, and the vectors are stored in the same permanent table as the Enrich
-  step. The lab shows the pairwise similarity table and adds an embedding rule
-  to both modes: a threshold in individual filters, and very-similar / middle /
-  clearly-different bands in combined evidence. Missing embeddings stay
-  unknown, and search ranks do not corroborate embeddings. Every pass
-  rechecks the service first; with full coverage the button becomes
-  **Recheck service**, and the worklist follows whichever set the check
-  selects. Pictaria sends at most one prediction at a time across Enrich, lab
-  passes and **Test connection**; Enrich goes first and takes the service back
-  from a lab pass. Server shutdown cancels passes, and nothing is written after
-  that. The defaults come from a first calibration of `ViT-B-32__openai` on
-  real groups. Individual filters join a photo to a group when its average
-  similarity to the group's photos reaches 0.800 (requiring every pair, the
-  earlier rule, remains a choice). Combined evidence treats ≥ 0.900 as very
-  similar and ≤ 0.750 as clearly different, and clearly different embeddings
-  separate a pair on their own unless both photos show the same recognized
-  people. The similarity table shows every row. Production grouping is
-  unchanged.
-
-- Added **Embed enriched photos** to Settings → Enrich → Image embeddings
-  (PIC-391). One press embeds every enriched photo that has no current
-  embedding for the selected model, newest capture first and one at a time.
-  Enrich runs go first; the job waits for them and then continues. **Stop**
-  keeps completed photos, and pressing again continues with what is still
-  missing. Settings also lists every stored embedding set with its photo
-  counts and the one in use (PIC-390).
-- Added optional image embeddings to Enrich (off by default). Settings →
-  Enrich → Image embeddings points Pictaria at the machine-learning container
-  that comes with Immich (`IMMICH_ML_URL`) and chooses a model, defaulting to
-  Immich's own `ViT-B-32__openai`. Each photo an Enrich run analyzes also has
-  its Immich preview embedded, beside the vision call, and the vector is kept
-  permanently in `enrichment.sqlite`. The step never fails, re-runs or
-  noticeably delays enrichment: one request at a time, a wait of at most five
-  seconds after each photo before its request (and any preview download) is
-  aborted, a run-wide wait budget of 10% of the run plus 3 seconds (a service
-  that answers but more slowly than the vision calls pauses the step instead of
-  setting Enrich's pace), a pause after repeated service failures or late
-  answers, and photos left without a vector while a model downloads. Photo
-  vectors are stored as unit-length float16, about 1.5 KB per photo with the
-  default model. Database errors are reported
-  as storage problems rather than hidden. A synthetic calibration image
-  separates embedding spaces, so a changed model or changed Immich
-  preprocessing never mixes incompatible vectors. Vectors record the exact
-  preview bytes plus the photo's checksum and thumbhash, so edited photos read
-  as out of date and changed previews are re-embedded. **Test connection** checks unsaved values with a synthetic image and, when
-  the address cannot be reached, explains that it must work from the Pictaria
-  server itself; the docs cover connecting through Immich's Docker network when
-  both run on one machine.
-  The home page shows the machine-learning connection and Enrich shows
-  coverage. The service has no authentication, and the docs say to publish it
-  only on a trusted network. Enrichment schema 22 / persistent-state contract
-  27 / settings version 9, with the standard pre-upgrade recovery snapshot;
-  upgrading enables nothing and backfills nothing. Nothing consumes the
-  embeddings yet.
-
-- Connected the Stack Referee worker to background group discovery, bounded
-  preview preparation and saved partitions. Applicable results survive restart
-  and are reused by split children; open comparisons retain their membership.
-  Unsupported model/size status is derived without per-stack database records.
-  Temporary preview failures allow one retry, with a shared three-minute pause
-  covering queued downloads and restarts; unusable previews stop immediately.
-  Human decisions, changed inputs, streaming byte limits and shared request
-  allowances remain enforced. Both referees stay unavailable until supported
-  model acceptance and final UI status integration are complete; this does not
-  activate model calls or require a database migration. See
-  [Stack Referee implementation](docs/CURATE-STACK-REFEREE.md).
-
-- Started the Stack Referee request contract: a grouping-only prompt, explicit
-  model/image limits, bounded prepared-image inputs and exhaustive partition
-  validation. Synthetic transport and lifecycle tests cover alias mapping,
-  bounded retries, role-off preparation and human changes during inference.
-  Oversized logical comparisons return explicit limits before preparation
-  instead of throwing or looking stale; full human comparisons remain usable.
-  Explanations are instructed to avoid internal photo IDs.
-  No worker is activated, no background calls are added and current stacks are
-  unchanged. See [Stack Referee implementation](docs/CURATE-STACK-REFEREE.md).
-
-- Added the shared changing-input lifecycle for the forthcoming Stack and Photo
-  Referees: 30-second settling, latest overlapping work, authoritative checks
-  before submission/acceptance, and protected cleanup of obsolete accounting
-  references. Human decisions invalidate old answers; a settings toggle alone
-  does not discard applicable work already submitted or reset its allowance.
-  Upcoming comparisons receive bounded priority without starving older work;
-  repeated offers preserve settling time and revisions preserve priority unless
-  explicitly changed. Dense input limits are distinguished from stale inputs
-  so future workers can leave those comparisons manual without a retry loop.
-  Enrichment schema 21 / persistent-state contract 26 adds compact input
-  references and a pre-upgrade recovery snapshot. Both roles remain unavailable
-  until their request/advice adapters are connected; this adds no paid calls.
+- Keep Curate at `/curate.html` with its existing Stacks and optional gold-star
+  referee. Server 1.3 removes the development preview, stacking lab, background
+  grouping, extra referee settings and optional image embeddings (PIC-562).
+  The upgrade preserves your existing referee choices. No new AI work is enabled.
+  Restore the complete pre-migration snapshot to roll back. See
+  [Upgrading to v1.3](docs/UPGRADING.md#upgrading-to-v13-unreleased).
 
 - Connected shared AI failure protection to server-managed Enrich and the
   existing Curate referee. Shared failures stop repeated queue-wide requests;
@@ -220,282 +85,40 @@ All notable changes to Pictaria Server are documented here. This project follows
   Settings → AI Providers shows connection status and
   offers an explicit synthetic-image verification call. Startup recovers
   interrupted work only after claiming
-  exclusive database ownership, without resetting spent attempts. Both new
-  referees remain unavailable pending the remaining lifecycle/worker integration.
+  exclusive database ownership.
 
-- Added shared AI scheduling groundwork: up to ten Enrich calls or five
+- Shared AI scheduling gives Enrich up to ten calls or five
   minutes, then one waiting Curate call. Active requests finish before switching,
   retry waits release the service, and independent services can run concurrently.
-  The existing-page referee still waits for Enrich to finish, avoiding extra
-  paid judgments on partially enriched stacks. Both preview referees remain
-  unavailable pending lifecycle and worker integration. Once enabled, their
-  shared-service turns will make long Enrich runs slower while Curate has ready
-  work, especially on slow local models, in exchange for Curate making progress.
-  The longer turns favor Enrich throughput without adding remaining-queue checks
-  to predict complete stacks; some repeated judgments remain acceptable within
-  existing AI allowances.
-
-- Curate AI groundwork now persists a three-comparison per-actionable-photo/referee allowance,
-  settles limited inputs without a repair loop, and pauses a failing provider
-  with a delayed recovery request and longer cooldowns after repeated temporary
-  failures. Shared read-only reference photos do not consume unrelated stacks'
-  allowances, but still count toward request
-  size limits. An interrupted ordinary request gets its one recovery opportunity;
-  an interrupted recovery enters the longer cooldown. Interrupted verification
-  preserves an existing authentication/configuration pause. Older terminal
-  interrupted records still require verification because their prior reason was
-  not retained. Dispatched attempts remain charged.
-  Schema 20 / persistent-state contract 25 preserve this state across restart
-  and restore. Preview referees remain unavailable pending scheduler/worker wiring.
-
-- Shared execution groundwork for the optional Stack Referee and Photo Referee
-  remembers up to two request attempts per exact input across restart, rechecks
-  role controls before submission, and accepts current results atomically.
-  Asynchronous validation/acceptance callbacks report an integration error,
-  separate from an invalid model answer, without refunding dispatched work.
-  Both preview workers remain unavailable while provider safeguards, churn
-  budgets and scheduling are integrated. Enrichment schema 19 / persistent-state
-  contract 24 uses the standard pre-migration recovery point. See
-  [Curate AI](docs/CURATE-AI.md).
+  The Curate referee still waits for Enrich to finish, avoiding extra
+  paid judgments on partially enriched stacks.
 
 - Password prompts reliably appear even when a page receives an immediate
   authentication response during startup. The shared gate now loads before
   page callers and builds its dialog only when needed, including early calls
   before the page body exists.
-- Curate's optional Stack Referee scope accepts blank, spaced and mixed-case
-  environment values. Invalid values log a short warning and use **Uncertain
-  stacks** without preventing startup or enabling AI. Unavailable-role notes
-  distinguish saved on preferences from off defaults; an unsaved opt-out can
-  be reversed without reloading Settings.
-
-- Settings → Curate separates optional Stack Referee and Photo Referee
-  preferences, with **Uncertain stacks** (recommended) or **All stacks** scope
-  for the Stack Referee. Preview AI workers are not connected yet: controls
-  show their availability and cannot newly enable an unavailable role. The
-  existing-page referee remains separate. Both new roles default off; upgrades
-  preserve the previously effective keeper preference without activating a
-  dormant legacy switch. Stacks off preserves dependent preferences. Settings
-  version 8 / persistent-state contract 23 create the standard recovery point;
-  older-build rollback requires restoring it. See [Curate AI](docs/CURATE-AI.md).
-
 - Curate's existing AI referee stops preparing new work when Stacks, the
   referee or Enrich is disabled, when paused, or during shutdown. It rechecks
   those controls between photo downloads and before submitting to the provider;
-  already-submitted calls may finish. Shared provider selection now lives in one
-  job-start resolver for the upcoming Stack and Photo Referees. This groundwork
-  preserves the current prompt, saved settings and legacy Enrich dependency.
+  already-submitted calls may finish. The current prompt and model choices
+  are preserved.
 
-- Curate Preview places All/Stacks/Singles on the left and date, category and
-  Search filters on the right, with Search last. Shown counts and active progress
-  share the right side of the status row; the header checkbox appears in Singles
-  and Decided. Finished incomplete checks keep their per-stack explanations
-  without leaving an aggregate warning in the header. Search stays focused and
-  editable while results load; typing during a slow request applies the latest
-  text next, and failed requests preserve the search draft.
-  A red notice beside the header spinner warns while Enrich is running that
-  stacks may change as photos arrive. It keeps a fixed lower line when update
-  text appears above it, with shorter fully visible wording on phones. Reserved
-  scrollbar space prevents sideways movement between long and short views.
-  Card check progress temporarily replaces
-  the capture date on the same line, then restores it without resizing cards.
-  The lightbox briefly shows **Saved — press Z to undo** after saving, without
-  shortening the existing Undo window. The last-action bar has a dismiss button;
-  dismissing it leaves Undo available and the next saved action shows it again.
-  **Z** also undoes the last save from the grid, except while editing a field.
-  Stack status is simplified to a working spinner, quiet readiness, or a muted
-  **i** labeled **Grouped with limited evidence**. Hover and **Why?** retain the
-  specific reason, including whether searches failed or finished inconclusively.
-  Normal comparisons keep **Why?** without a completion checkmark.
-  Explanations show useful details together without a nested dropdown or duplicate
-  raw wording; the algorithm version remains in a small muted footer.
-
-- Curate Preview settles failed similarity checks after one retry instead of
-  keeping a long-term repair queue. Incomplete groupings remain ready for human
-  curation, and healthy stacks continue processing. Finished outcomes survive
-  restart; partial-pass checkpoints and retry deadlines are removed. Refresh
-  reloads the view without restarting checks. Failed and inconclusive checks use
-  the same muted information indicator, with distinct explanations. Saving one stack now
-  preserves its checked/incomplete neighbours across restart. Upcoming comparisons
-  and visible cards get priority; open comparisons no longer prompt users to
-  close them for routine grouping updates. Enrich schema 18 /
-  persistent-state contract 22 retains the normal pre-migration snapshot and
-  discards retry checkpoints from the earlier unreleased preview.
-
-- Curate Preview now distinguishes saved outcomes (including Fav) from drafts
-  and checked batches. Stack keyboard choices advance without saving; **Save &
-  next** continues with the latest grouping in the chosen date order. Undo is
-  available inside the next stack; Enter cannot save an untouched comparison.
-  Stack cards gain member previews and capture times, completed status is quieter, and Why
-  uses plain-language explanations. Mobile filters collapse, bulk actions stay
-  fixed below the grid, and comparisons retain the full uncropped images.
-  Decided cards subtly shade the current decision button instead of putting a
-  duplicate label over the photo; the lightbox uses the same shading.
-  Selected stack draft buttons use those same subtle fills for all four choices,
-  both beneath comparison photos and in the lightbox.
-  Stack comparisons combine the title and photo count, omit the instruction
-  paragraph, and place the check-status icon beside the checkbox controls.
-  They align decision buttons beneath equal-height uncropped photo
-  areas, and keep counts, Undo and Save actions in a slimmer footer.
-  Single-photo navigation and decisions retain the lightbox through loading,
-  preload adjacent images, and swap photos only when ready, avoiding the white
-  comparison-window flash. Open in Immich is compact and vertically centered;
-  the stack action now reads **Save** alongside **Save & next**.
-  **Save & next** stays the primary action regardless of the chosen outcomes.
-  Card captions stay on one line with an ellipsis, keeping decision buttons
-  aligned; single-photo checkboxes have even padding. Background progress shows
-  how many checks remain across all pending photos, including outside the view.
-  The page header uses stable view, filter and results rows: Refresh and More
-  sit beside Pending/Decided, shared controls stay anchored when optional
-  filters disappear, and the selection slot remains reserved in Stacks.
-
-- Curate checks now run in the background with Stacks enabled, including after
-  server startup and new Enrich arrivals. Opening the page or Load more is no
-  longer required. Complete checks survive restarts; active slots turn over to
-  process the whole backlog, and failed searches retry with bounded backoff.
-  Existing pacing and grouping rules are unchanged. A spinner beside Refresh
-  and short inline progress show activity without moving the grid. Counts
-  distinguish stacks and single photos, **Pending** replaces To curate, and
-  clicking a stack opens it without a separate Compare button.
-  Enrich schema **16** / persistent-state contract **19** adds the bounded
-  completed-evidence cache, with the normal complete recovery snapshot before
-  migration. See [Curate algorithm](docs/CURATE-ALGORITHM.md).
-
-- Curate Preview combines **Pending / Decided**, category and date filters,
-  compact card actions, and explicit bulk selection of single photos. Clicking
-  a photo opens a production-style full-screen lightbox with tags and details
-  beside it. Singles regain keyboard decisions, automatic advance and Undo;
-  **Yes / Skip / Fav / No** appear under photos and in their lightboxes. Stack
-  choices remain drafts until Save choices; independent checkboxes expose the
-  same four actions for a batch. The footer counts every outcome. Long filenames
-  are omitted, and the grey Why? explanation overlays photos on hover, focus or
-  tap. The shared Settings gear opens the current feature’s settings; stacking
-  wording now describes similar photos rather than just the same moment.
-  Already-kept references remain read-only, and uncertain responses retain exact
-  safe retry.
-  Stacks are now just a comparison aid: Remove from stack, Split into singles and
-  Stack corrections controls are removed; existing saved corrections remain intact.
-  Background updates appear at idle boundaries while open comparisons and selected
-  batches stay fixed. Loaded pages and scroll position are preserved. One Refresh
-  button handles manual updates/recovery independently of background processing.
-  Open comparisons clearly show unfinished checks; the More menu is aligned.
-  This iteration remains at `/curate-preview.html`; AI referee integration and
-  the default-page cutover are still pending. [Review flow](docs/CURATE-PREVIEW.md).
-
-- Curate Preview now tries a versioned candidate stacking algorithm: wider time
-  candidates, contextual people evidence, positive ThumbHash and reciprocal
-  Immich search ranks. Selective background searches are paced and cached; new
-  results appear automatically when idle, preserving open comparisons and selections.
-  Cards show waiting/checking progress and highlight ready updates. Search results
-  are applied only after all required references have been checked; completed
-  evidence stays saved for unchanged pending candidates, preventing timed cache expiry
-  from repeatedly splitting and rejoining an unchanged stack.
-  Compatible uncertain photos stay together provisionally while
-  searches are pending, unavailable or missing results. Enrich Group separates
-  from None/One (Group vs Couple remains ambiguous). Searches skip references
-  that cannot resolve uncertainty or support core recovery; rank counts use the original
-  time group. Completed inconclusive checks are explicitly labeled uncertain.
-  Candidate 3 uses repeated rank contrast between internally close subgroups to
-  separate different compositions despite similar ThumbHashes. Larger hash-only
-  groups get bounded verification searches; isolated missing results, failed
-  checks and partial passes cannot trigger the contrast rule. Search size stays
-  at 50; comparisons remain fixed throughout the open comparison.
-  Healthy searches now start two seconds apart (up to 30 automatic requests per
-  minute), with extra delay on slow responses. Open comparisons and visible
-  cards take priority; cached evidence avoids network waits. Small queued/checking
-  spinners and amber attention markers make progress visible
-  without relying on color alone. Diagnostic counters expose request/latency and
-  queue-completion measurements; grouping rules and search coverage are unchanged.
-  Comparisons include **Why this stack?**, and unconfirmed time groups are labeled.
-  Exact rules, bounds and change history live in [the algorithm guide](docs/CURATE-ALGORITHM.md).
-  The released Curate page and AI keeper recommendations are unchanged.
-
-- The stacking lab now compares directional Immich search ranks from multiple
-  reference photos, with request estimates, progress, cancellation and explicit
-  partial coverage. Each pass makes at most eight new paced searches; the matrix
-  supports up to 40 photos. A separate **Combine evidence** mode combines
-  ThumbHash, people evidence and reciprocal ranks, explaining supported,
-  provisional and separated groups. Rules and cutoffs remain experimental;
-  neither production Curate nor AI referees change. Combined mode now places
-  supported pairs before uncertain attachments, adjusts ranks for other photos
-  in the candidate group, and uses three ThumbHash bands. People
-  differences and returned-rank contrast can separate shared-backdrop compositions;
-  missing ranks stay unknown. Raw ranks and adjusted counts remain visible.
-  Lab controls now sit beside the photos, with a bounded, collapsible settings
-  panel on mobile. Rank tables and longer explanations expand below the photos.
-
-- Added a testing-only **Stacking lab** linked from the Curate preview. Start
-  with time-only groups, then try time/span, ThumbHash and Enrich people-category
-  rules while keeping every photo visible in labelled proposed groups. Click a
-  photo to highlight its group and inspect distances. Experiments combine local
-  Enrich evidence with selected-photo Immich reads and do not save settings,
-  make curation decisions or call AI.
-  The people experiment separates None, One, Couple and Group without requiring
-  matching Immich recognition. Cards display those two evidence sources separately.
-  **Same recognized people** splits on any change in observed Immich identities
-  in either lab mode, including partial overlaps and empty versus nonempty lists.
-  Missing or failed recognition stays unknown. Hash/rank similarity cannot
-  override this enabled rule; ordering and repeated IDs do not affect matches.
-  Person 1 / 2 labels help explain the evidence within each experiment.
-  Opening a group now refreshes recognition through Curate's shared metadata
-  service. A Refresh from Immich button repeats the read; loading, missing,
-  empty and failed results are distinct, with check times and fixed evidence
-  while experimenting. Reads are bounded and cancellable, with no re-enrichment.
-  An on-demand **Check similarity ranking** searches Immich from the group's
-  earliest photo and shows other members' ranks among the first 50 timeline
-  photo results (excluding the reference), plus search time. It reuses results,
-  makes one bounded search at a time and does not apply a new grouping rule.
-  See [lab rules and limits](docs/CURATE-STACKING-LAB.md).
-- The Curate preview now offers **Date taken → Oldest first / Newest first**,
-  remembered per browser. Sorting applies across the full result set before
-  pagination, using each stack's earliest photo and placing unknown dates last.
-  Stack membership, keeper choices and photo order inside comparisons are unchanged.
-- Added an opt-in human-only Curate comparison preview at `/curate-preview.html`:
-  stable complete stacks, multiple keeper selection, explicit reviewed remainder,
-  conditional Undo and saved-versus-synced feedback. Earlier saved manual stack
-  separations remain respected; their editing controls have since been removed. Interrupted actions can be retried safely
-  after a reload. This is an implementation preview, not the v1.3 default-page or
-  AI cutover. Photos toggle Keep directly; large comparisons default to a compact
-  grid, and the large viewer supports Keep (K), Favorite and Never show. Singles
-  have simpler controls; zero-keeper saves are neutral; Undo and conflict messages
-  explain the current state. Enrichment schema 15 / persistent-state contract 18
-  retains earlier correction action history and requires checkpoint restoration
-  for rollback. See
-  [preview scope and testing](docs/CURATE-PREVIEW.md).
-- Added coherent Curate keeper/remainder operations, exact retry receipts,
-  conditional Undo and synchronization status. The existing Keep best and Undo
-  controls use atomic/conditional operations without changing their layout;
-  the new multi-keeper comparison preview is described above.
-- Curate and Frame Favorite/Hide now share durable decision-tag intent. Delayed
+- Keep best now saves the keeper and the rest of the Stack in one step.
+  Undo restores the affected tags together unless a later human decision
+  changed a member. A repeated Undo request returns its original receipt.
+- Curate and Pictaria Frame Favorite/Hide now share durable decision-tag intent. Delayed
   retries respect newer choices, and failed Frame writes remain recoverable.
   Frame replies after the remote mutation while verification/repair continues in
   the background. Decision verification releases the shared write lane during its
-  settle delays, so consecutive Frame actions can proceed; stale verification
+  settle delays, so consecutive Frame actions can proceed. Overlapping Frame
+  actions on one photo apply the latest choice for each tag. Stale verification
   cannot repair over newer human decisions or AI tags. Unavailable photos become
   individually retryable failed jobs, allowing healthy photos from the same
-  decision to finish synchronizing.
-  Enrichment schema 14 / persistent-state contract 17 preserves existing decisions
-  and adopts pending jobs from current local intent. See
+  decision to finish synchronizing. If a saved trash or offline flag would
+  block a decision, the Server rechecks just those photos in Immich so a
+  restored photo can be reviewed again. Sync retries use their usual read.
+  Pending jobs adopt the latest local choices at upgrade. See
   [Curate decisions](docs/CURATE-DECISIONS.md) for API, ownership and rollback details.
-
-- Added the first Curate v1.3 foundation: conservative standard grouping,
-  producing-configuration evidence, persistent separation constraints and bounded
-  comparison APIs. The current Curate page and keeper recommendations are unchanged;
-  the UI and decision cutover follow separately. See [Curate foundation](docs/CURATE-FOUNDATION.md).
-- Curate foundation views share compact stable snapshots and replace comparisons
-  as users browse. Separation retries retain their receipts after scope expiry.
-  Unchanged discovery updates skip Curate recalculation; extra evidence is stored
-  only for review-listed photos.
-- Saved Curate foundation views now trigger bounded background Immich metadata
-  refresh, with durable freshness/retry state and protection against stale responses.
-  Pending photos and requested kept context receive available people/edit evidence
-  without blocking page reads. This becomes user-facing with the later UI cutover.
-- Enrichment schema 13 / persistent-state contract 16 adds Curate records without
-  rewriting decisions or tags. Upgrade creates the normal recovery snapshot;
-  rollback requires restoring that snapshot.
-- Curate's foundation API can explicitly replace a previous view during refresh
-  or filtering, releasing its snapshot budget while preserving other tabs' views.
-  Retrying after a lost replacement response resolves the current successor,
-  including after restart, so abandoned views do not retain obsolete snapshots.
 
 ### Fixed
 
@@ -517,12 +140,6 @@ All notable changes to Pictaria Server are documented here. This project follows
   Stored rules don't change. A refused album is tried again at its next scheduled
   run, or sooner with **Run**, and updates if it stays within these limits. See
   [How large a rule can be](docs/ALBUMS.md#how-large-a-rule-can-be).
-
-- The stacking lab's **Check selected group** pass no longer stops early with
-  "Please wait 1 seconds before another similarity search." Its wait between
-  searches could end a fraction of a millisecond before the next search was
-  allowed, most often after an Immich search took two seconds or more. The
-  pass now waits until the search is allowed.
 
 - Immich metadata ingestion now clears cached thumbnail and duplicate-group
   fields when Immich explicitly returns `null`, preventing stale grouping evidence.

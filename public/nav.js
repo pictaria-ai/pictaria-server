@@ -7,7 +7,7 @@
     if (!topbar || !nav) return;
     // Keep the one Settings entry point, landing in the current feature's section.
     const section = {
-      '/curate.html': 'curate', '/curate-preview.html': 'curate', '/curate-stacking-lab.html': 'curate',
+      '/curate.html': 'curate',
       '/enrich.html': 'enrich', '/enrich-performance.html': 'enrich',
       '/insights.html': 'insights', '/metrics.html': 'devices', '/remote.html': 'devices',
     }[location.pathname];

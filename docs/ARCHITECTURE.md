@@ -33,10 +33,7 @@ src/
   immich.mjs        the one shared Immich API client (union of all feature needs)
   routes/           one router file per feature (thin: parse/validate → service)
   enrich/           enrichment pipeline + current review service
-  curate/           v1.3 grouping/evidence foundation, read-only worker and
-                    leased comparisons; see CURATE-FOUNDATION.md
-  embeddings/       optional Enrich image embeddings: Immich machine-learning
-                    client, calibration, embedding-space store, run sessions
+  ai/               shared request scheduling, provider protection and ownership
   activity/         fail-open structured operational events + merged read model;
                     operational events retained for 90 days
   albums/           smart-album jobs, store (JSON file), scheduler; Best-of
@@ -68,11 +65,11 @@ data/               all persistent state (gitignored): enrichment.sqlite,
                     insights.sqlite, wake-word-models/, backups/
 ```
 
-The staged Curate v1.3 replacement is described in [Curate foundation](CURATE-FOUNDATION.md).
-Its API and schema can be reviewed before the decision and comparison UI cutover.
+The [Curate referee](CURATE-AI.md) consumes the same annotated review rows as
+the page. Enrich and the referee share one scheduler and provider pause state.
 The [shared decision layer](CURATE-DECISIONS.md) now records Curate/Frame intent,
 operation receipts and conditional Undo in the same SQLite transaction as the
-existing durable sync queue. The multi-keeper comparison UI follows separately.
+existing durable sync queue.
 
 ## Conventions
 
@@ -113,10 +110,7 @@ existing durable sync queue. The multi-keeper comparison UI follows separately.
   passed to `writeHead`; both keep it.
 - **Errors**: JSON `{ "error": { "code", "message" } }` everywhere.
 - **Immich client**: `src/immich.mjs` is the only place that talks to
-  Immich's public API. Binary responses are `{ data, contentType }`. The one
-  exception is optional image embeddings: `src/embeddings/client.mjs` reaches
-  Immich's internal, unauthenticated machine-learning service (`/ping`,
-  `/predict`) and nothing else.
+  Immich's public API. Binary responses are `{ data, contentType }`.
 - **No runtime npm dependencies** — `node:` builtins only. Keep it that way.
 - **State**: each feature owns one file (or directory) under `data/`, path
   overridable per feature (`DATABASE_PATH`, `FRAME_DB_PATH`,
@@ -251,36 +245,6 @@ existing durable sync queue. The multi-keeper comparison UI follows separately.
   favorite/never-show tag work, prioritizing human requests; AI retries have
   separate storage and do not fill or sleep inside the decision queue. Enrich
   exposes status and retry. See [Enrich](ENRICH.md#the-pipeline).
-- **Image embeddings** (optional, PIC-381): `embeddings/service.mjs` gives
-  each Enrich run one session, created when the run starts and closed in the
-  run's `finally`, so it shares the run's cancellation signal and shutdown
-  drain. The runner starts the photo's embedding beside the vision call and,
-  outside photo timing, waits at most `settleMs` for it. Anything still running
-  then, including a preview download, is aborted, and nothing is stored once a
-  photo's window or the run has closed. Sessions never throw into a run. They
-  skip photos while the model loads and pause after repeated service failures
-  or late answers. A service-wide `PredictionLane` admits one prediction at a
-  time across Enrich sessions, stacking-lab passes (`curate/lab-embeddings.mjs`),
-  the enriched-photo backfill (`embeddings/backfill.mjs`) and connection tests.
-  It serves them by priority (Enrich, test, then lab or backfill), then by
-  arrival, and releases only after the request settles. A new Enrich session
-  preempts a lab pass or backfill pass; the backfill waits for the run and then
-  continues. Only one of a lab pass and a backfill runs at a time. Curate
-  shutdown cancels and drains lab passes, and server shutdown the backfill. The
-  backfill keeps no state: vectors are saved as it goes, so starting again
-  continues with what is missing. Database errors stop a
-  session as storage failures in the run and server logs, never as
-  machine-learning failures. `embeddings/store.mjs` owns schema 22 /
-  persistent-state contract 27: `embedding_spaces` (backend, model, dimensions,
-  calibration vector) and `asset_embeddings` (unit-length float16 vector, the
-  embedded bytes' SHA-256, and the photo's checksum/thumbhash at that time).
-  Reads re-check exact byte lengths and currency, and also accept float32
-  rows written before float16. A synthetic calibration image
-  (`embeddings/calibration.mjs`) decides which space a session writes to, so
-  changed service output never mixes with stored vectors. The client
-  (`embeddings/client.mjs`) treats responses as untrusted: bounded body, strict
-  JSON, known model dimensions, finite values, non-zero norm. Settings v9 adds
-  the switch, URL and model. See [Image embeddings](ENRICH.md#image-embeddings).
 - **Enrich timing**: `enrich/timing.mjs` owns compact execution/request records
   and their schema, appended to the base enrichment schema by the repository.
   Schema 10 / persistent-state contract 12 adds timing tables and a nullable

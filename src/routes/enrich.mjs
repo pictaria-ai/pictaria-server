@@ -7,6 +7,7 @@ import { reviewConfig } from '../enrich/reviewBuckets.mjs';
 import { loadPrompts } from '../enrich/runner.mjs';
 import { normalizeSliceFilters, resolveSliceAssetIds } from './insights.mjs';
 import { TraversalLimitError } from '../pagination.mjs';
+import { CurateError } from '../enrich/decisions.mjs';
 import { AssetBatchError, validateAssetBatch } from '../enrich/assetBatch.mjs';
 import {
   ENRICH_QUEUE_DEFAULT_PAGE_SIZE,
@@ -306,6 +307,22 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
       return true;
     }
 
+    // Preserve the Undo URL already used by /curate.html. Never accept a
+    // comparison, advice or arbitrary set of outcomes through this endpoint.
+    if (request.method === 'POST' && url.pathname === '/api/review/curate/operations/apply') {
+      response.setHeader('Cache-Control', 'no-store');
+      try {
+        const body = await readJsonBody(request, { maxBytes: 256 * 1024 });
+        const receipt = await review.applyUndo(body);
+        sendJson(response, 200, receipt);
+      } catch (error) {
+        if (!(error instanceof CurateError || error instanceof HttpBodyError || error instanceof AssetBatchError ||
+            error?.code === 'review_sync_backlog_full')) throw error;
+        sendError(response, error.status ?? 400, error.code, error.message);
+      }
+      return true;
+    }
+
     if (request.method === 'POST' && url.pathname === '/api/review/decision') {
       const body = await readJsonBody(request);
       if (typeof body?.action !== 'string' || !Array.isArray(body?.asset_ids)) {
@@ -313,7 +330,7 @@ export function createEnrichRoutes({ review, aiTagSync = null, enrichRunner, tax
       }
       try {
         const assetIds = validateAssetBatch(body.asset_ids, { code: 'invalid_decision_request' });
-        sendJson(response, 200, review.applyDecision({ action: body.action, assetIds, keepers: body.keepers }));
+        sendJson(response, 200, await review.applyUserDecision({ action: body.action, assetIds, keepers: body.keepers }));
       } catch (error) {
         if (error instanceof AssetBatchError || error?.code?.startsWith('curate_') || error?.code === 'review_sync_backlog_full') {
           sendError(response, error.status ?? 400, error.code, error.message);
