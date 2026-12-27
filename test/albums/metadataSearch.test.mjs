@@ -206,7 +206,7 @@ test('the shared budget bounds work across calls, partitions and retries', async
   const shared = albumReadConfig(config);
   await assert.rejects(async () => {
     for (let i = 0; i < 300; i++) await readMetadataAssets({ immich, config: shared, filters: { visibility: 'timeline' } });
-  }, /request or time limit/);
+  }, /stopped at 500 Immich requests/);
   assert.ok(immich.calls.length <= 500);
 });
 
@@ -279,5 +279,5 @@ test('legacy missing dates, ignored bounds and unexpectedly changing timestamps 
 test('elapsed-time limits are checked after a request as well as before it', async t => {
   let clock = 0;
   t.mock.method(performance, 'now', () => clock += 200_000);
-  await assert.rejects(readMetadataAssets({ immich: mockLibrary([]), config, filters: {} }), /time limit/);
+  await assert.rejects(readMetadataAssets({ immich: mockLibrary([]), config, filters: {} }), /stopped after 5 minutes/);
 });

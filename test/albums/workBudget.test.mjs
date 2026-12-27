@@ -172,14 +172,6 @@ test('an album that passes the search count still stops at 500 real requests, be
   await assert.rejects(runSmartAlbumJob({ immich, store, config, jobId: 'rule' }), { message });
   assert.deepEqual(immich.calls, { reads: 500, writes: 0, created: 0 });
   assert.deepEqual(describeJobUpdates(await store.getJob('rule')), { notUpdating: true, refusedByLimit: true });
-
-  // Preview has no saved album to talk about, and the same limit.
-  const previewed = fakeImmich({ photosPerSearch: 24_900 });
-  await assert.rejects(previewSearch({ immich: previewed, config, filters, includeAllResults: true }), (error) => {
-    assert.doesNotMatch(error.message, /this album stay|Create a new album/);
-    return true;
-  });
-  assert.equal(previewed.calls.reads, 500);
 });
 
 test('the time and photo limits stop an update with their own text and no write', async (t) => {
@@ -208,6 +200,36 @@ test('the time and photo limits stop an update with their own text and no write'
     assert.equal(immich.calls.writes, 0);
     assert.equal(describeJobUpdates(await store.getJob('rule')).refusedByLimit, true);
   });
+});
+
+test('a limit that stops preview or create partway has its own text and creates nothing', async (t) => {
+  const filters = { cities: names('City', 25), excludeTags: [HIDDEN] };
+  const input = { query: '', albumName: 'Too large', smart: true, intervalDays: 7, includeAllResults: true, filters };
+  const cases = [
+    { photosPerSearch: 24_900, reads: 500,
+      message: 'Reading stopped at 500 Immich requests, the most one update can make. Use fewer people, tags, cities or countries.' },
+    { msPerRead: 30_000, reads: 10,
+      message: 'Reading stopped after 5 minutes, the longest one update can take. Immich may be busy, so try again. '
+        + 'If it happens again, use fewer people, tags, cities or countries.' },
+    { photosPerSearch: 40_000, searchPageSize: 5000,
+      message: 'Reading stopped at 500,000 photos, the most one update can read. '
+        + 'Use fewer people, tags, cities or countries, or a shorter date range.' },
+  ];
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  const { store } = await savedAlbum(t, SEVENTEEN_CITIES);
+  for (const { message, photosPerSearch = 22, msPerRead = 0, searchPageSize = 1000, reads } of cases) {
+    for (const start of [
+      (immich, albums) => previewSearch({ immich, config: albums, filters, includeAllResults: true }),
+      (immich, albums) => createSmartAlbumJob({ immich, store, config: albums, input }),
+    ]) {
+      const immich = fakeImmich({ photosPerSearch, onRead: () => { clock += msPerRead; } });
+      await assert.rejects(start(immich, { ...config, searchPageSize }), { message });
+      if (reads) assert.equal(immich.calls.reads, reads);
+      assert.equal(immich.calls.created + immich.calls.writes, 0);
+    }
+  }
+  assert.equal((await store.listJobs()).length, 1);
 });
 
 test('only scheduled albums count as not updating', () => {

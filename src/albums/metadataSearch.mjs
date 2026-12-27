@@ -23,9 +23,12 @@ const SAVED_ALBUM_LIMIT_MESSAGES = {
 };
 // Preview and create: there is no saved album yet.
 const LIMIT_MESSAGES = {
-  requests: 'Smart Album reading reached its request or time limit.',
-  time: 'Smart Album reading reached its request or time limit.',
-  items: 'Smart Album reading reached its response-item limit.',
+  requests: 'Reading stopped at 500 Immich requests, the most one update can make. '
+    + 'Use fewer people, tags, cities or countries.',
+  time: 'Reading stopped after 5 minutes, the longest one update can take. '
+    + 'Immich may be busy, so try again. If it happens again, use fewer people, tags, cities or countries.',
+  items: 'Reading stopped at 500,000 photos, the most one update can read. '
+    + 'Use fewer people, tags, cities or countries, or a shorter date range.',
 };
 
 class ReadLimitError extends UpstreamPaginationError {}
