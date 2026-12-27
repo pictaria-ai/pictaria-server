@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { sanitizeDiagnostic } from '../diagnostics.mjs';
 import { UpstreamPaginationError } from '../pagination.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
-import { albumReadConfig, albumRead, readMetadataAssets, MAX_ALBUM_READ_REQUESTS } from './metadataSearch.mjs';
+import { albumReadConfig, albumRead, readMetadataAssets, MAX_ALBUM_READ_REQUESTS, SAVED_ALBUM_KEPT } from './metadataSearch.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ADD_BATCH_SIZE = 50;
@@ -327,7 +327,7 @@ function albumUpdateHold({ job, heldAt, existingIds, desiredIds, removalCount, c
 }
 
 async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, updateAnyway }) {
-  config = albumReadConfig(config);
+  config = albumReadConfig(config, { savedAlbum: true });
   const jobId = job.id;
   const startedAt = new Date();
   let writesStarted = false;
@@ -345,7 +345,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
       includeAllResults: job.includeAllResults,
       maxResults: job.maxResults || DEFAULT_MAX_RESULTS,
       bestOf: job.bestOf,
-      includeAlbumRead: true,
+      savedAlbum: true,
     });
     const existingIds = await searchAlbumAssetIds({ immich, config, albumId: job.albumId });
     const matchedIds = resolved.assetIds;
@@ -443,14 +443,19 @@ async function resolveAlbumAssets({
   includeAllResults,
   maxResults,
   bestOf,
-  includeAlbumRead = false,
+  savedAlbum = false,
 }) {
   config = albumReadConfig(config);
   const normalizedFilters = normalizeFilters(filters);
   const normalizedQuery = String(query || '').trim();
   assertBoundedString(normalizedQuery, 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
-  assertSmartAlbumWorkBudget({ config, query: normalizedQuery, filters: normalizedFilters, includeAlbumRead });
-  const excluded = await searchExcludedAssetIds({ immich, config, filters: normalizedFilters });
+  const budget = { config, query: normalizedQuery, filters: normalizedFilters, savedAlbum };
+  assertSmartAlbumWorkBudget(budget);
+  const exclusions = await resolveExclusionTagIds(immich, normalizedFilters, config);
+  // Only now is it known how many tags the exclusions are: values can name a
+  // saved ID, or another tag when the first was renamed. Count again.
+  assertSmartAlbumWorkBudget({ ...budget, exclusionTags: exclusions.tagIds.length });
+  const excluded = await searchExcludedAssetIds({ immich, config, exclusions });
 
   if (bestOf && normalizedQuery) {
     if (!enrichRepo) {
@@ -995,8 +1000,7 @@ async function searchAlbumAssetIds({ immich, config, albumId }) {
 
 // Deliberately no visibility filter here: blanket-excluded assets should be
 // found and excluded/removed regardless of archive/hidden status.
-async function searchExcludedAssetIds({ immich, config, filters }) {
-  const { tagIds, unresolvedValues } = await resolveExclusionTagIds(immich, filters, config);
+async function searchExcludedAssetIds({ immich, config, exclusions: { tagIds, unresolvedValues } }) {
   const warnings = unresolvedValues.map(
     (value) => `Blanket exclusion tag not found in Immich, so it is not excluding anything: ${value}`,
   );
@@ -1240,12 +1244,28 @@ export function computeNextRunAt(fromDate, intervalDays) {
 
 export function jobIsDue(job, now = new Date()) {
   return Boolean(
-    job.smart &&
-    job.enabled &&
-    !job.scheduleQuarantined &&
+    jobIsScheduled(job) &&
     job.nextRunAt &&
     new Date(job.nextRunAt).getTime() <= now.getTime(),
   );
+}
+
+function jobIsScheduled(job) {
+  return Boolean(job.smart && job.enabled && !job.scheduleQuarantined);
+}
+
+// How two more stored errors end that a limit caused: too many pages for one
+// search, and too many or too long values in a saved filter.
+const OTHER_LIMIT_ERROR = /(?: traversal limit| is limited to \d+ (?:entries|characters))\.$/;
+
+// Derived for the home and Albums pages, never stored, so that both show the
+// same number. A paused album isn't expected to update, so it doesn't count.
+export function describeJobUpdates(job) {
+  return {
+    notUpdating: jobIsScheduled(job) && Boolean(job.lastError || job.lastHold),
+    refusedByLimit: typeof job.lastError === 'string'
+      && (job.lastError.endsWith(SAVED_ALBUM_KEPT) || OTHER_LIMIT_ERROR.test(job.lastError)),
+  };
 }
 
 function toSearchResult(assetMap, truncated, reconciliationComplete = true) {
@@ -1352,7 +1372,12 @@ function normalizeExcludeTags(excludeTags, excludeTagIds, excludeTagValues) {
   return [...tagsByKey.values()];
 }
 
-export function assertSmartAlbumWorkBudget({ config, query = '', filters, includeAlbumRead = false }) {
+// The up-front limit counts searches, not the pages they might return: how
+// much a search returns is unknown before it runs. Each search takes at least
+// one request, so a rule above the limit cannot be read to the end. (A rule
+// with a result limit may stop sooner, but is held to the same count.)
+// albumRead bounds the real requests, time and photos while an update runs.
+export function assertSmartAlbumWorkBudget({ config, query = '', filters, savedAlbum = false, exclusionTags }) {
   const pages = Number(config?.maxSearchPages);
   if (!Number.isSafeInteger(pages) || pages < 1) {
     throw new SmartAlbumValidationError('Smart Album search page configuration is invalid.');
@@ -1368,21 +1393,43 @@ export function assertSmartAlbumWorkBudget({ config, query = '', filters, includ
     ? 1
     : peopleVariants * cityVariants * countryVariants * tagVariants;
 
-  const exclusionValues = filters.excludeTagsConfigured ? filters.excludeTagValues.length : 1;
-  const exclusionTags = filters.excludeTagsConfigured
-    ? filters.excludeTagIds.length + filters.excludeTagValues.length
-    : 1;
-  const plannedRequests = searchVariants * pages
-    + exclusionTags * pages
-    + (exclusionValues > 0 ? 1 : 0)
-    + (includeAlbumRead ? pages : 0);
+  const exclusions = countExclusionSearches(filters);
+  // Preview and create count the album read too, although only an update makes
+  // it. A new album then passes the same count on its first update.
+  const otherSearches = searchVariants + (exclusions.listsTags ? 1 : 0) + 1;
+  const plannedSearches = otherSearches + (exclusionTags ?? exclusions.tags);
+  // Until the tags are looked up, only the saved IDs are certain to be
+  // searched. Refuse on those, and leave a closer case to the second count.
+  const certainSearches = otherSearches + (exclusionTags ?? exclusions.ids);
 
-  if (!Number.isSafeInteger(plannedRequests) || plannedRequests > MAX_SMART_ALBUM_UPSTREAM_REQUESTS) {
+  if (!Number.isSafeInteger(plannedSearches) || certainSearches > MAX_SMART_ALBUM_UPSTREAM_REQUESTS) {
     throw new SmartAlbumValidationError(
-      `Smart Album filters could require ${plannedRequests} upstream requests; the limit is ${MAX_SMART_ALBUM_UPSTREAM_REQUESTS}. Reduce people, tags, cities, or countries.`,
+      `This album needs up to ${plannedSearches.toLocaleString('en-US')} searches in Immich, `
+      + `and one update can make ${MAX_SMART_ALBUM_UPSTREAM_REQUESTS}. `
+      + (savedAlbum
+        ? `Create a new album with fewer people, tags, cities or countries. ${SAVED_ALBUM_KEPT}`
+        : 'Use fewer people, tags, cities or countries.'),
     );
   }
-  return { plannedRequests, searchVariants };
+  return { plannedSearches, searchVariants };
+}
+
+// The page saves one exclusion tag with both its ID and its value, and Immich
+// tags are matched without regard to case. resolveExclusionTagIds turns each of
+// those into a single search, so count it once.
+function countExclusionSearches(filters) {
+  if (!filters.excludeTagsConfigured) {
+    return { ids: 0, tags: 1, listsTags: true };
+  }
+  const valuesWithoutId = new Set(filters.excludeTagValues.map((value) => value.toLowerCase()));
+  for (const tag of filters.excludeTags) {
+    if (tag.id) valuesWithoutId.delete((tag.value || tag.name).toLowerCase());
+  }
+  return {
+    ids: filters.excludeTagIds.length,
+    tags: filters.excludeTagIds.length + valuesWithoutId.size,
+    listsTags: filters.excludeTagValues.length > 0,
+  };
 }
 
 function validateFilterInput(filters) {

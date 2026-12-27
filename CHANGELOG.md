@@ -476,6 +476,25 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
+- Smart Albums with many people, tags, cities or countries are no longer refused
+  although they need only a few Immich requests (PIC-558). The check before an
+  update multiplied every search by the most pages it could return, 25 by default,
+  and counted one exclusion tag twice. A rule with one tag, 17 cities and the
+  default exclusion was counted as 501 requests when an update needs about 21. Now:
+  - the check counts searches, up to 500, and that rule counts as 20. Preview,
+    create and update use the same count. Before, an album could be created and
+    then be refused on every update;
+  - the limits while reading are unchanged: 500 requests, 5 minutes and 500,000
+    photos. An album that reaches one stops before anything is changed;
+  - an album that isn't updating says so in its row, with the date of the last
+    successful update and the reason. A line above the list names all of them, and
+    the Albums card on the home page counts them, including albums that a size
+    check left unchanged.
+
+  Stored rules don't change. A refused album is tried again at its next scheduled
+  run, or sooner with **Run**, and updates if it stays within these limits. See
+  [How large a rule can be](docs/ALBUMS.md#how-large-a-rule-can-be).
+
 - The stacking lab's **Check selected group** pass no longer stops early with
   "Please wait 1 seconds before another similarity search." Its wait between
   searches could end a fraction of a millisecond before the next search was

@@ -4,6 +4,7 @@ import {
   MAX_RESULTS_LIMIT,
   computeNextRunAt,
   createSmartAlbumJob,
+  describeJobUpdates,
   getSearchValidationError,
   hasFilters,
   normalizeFilters,
@@ -31,7 +32,8 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
     }
 
     if (request.method === 'GET' && url.pathname === '/api/albums/jobs') {
-      sendJson(response, 200, { jobs: await store.listJobs() });
+      const jobs = await store.listJobs();
+      sendJson(response, 200, { jobs: jobs.map((job) => ({ ...job, ...describeJobUpdates(job) })) });
       return true;
     }
 

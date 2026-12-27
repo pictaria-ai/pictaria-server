@@ -1,4 +1,4 @@
-import { UpstreamPaginationError } from '../pagination.mjs';
+import { TraversalLimitError, UpstreamPaginationError } from '../pagination.mjs';
 import { parseImmichVersion } from '../immichCompatibility.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
 import { legacyMetadataWindows, legacyVisibilityFilters, needsLegacyMetadataTraversal } from './legacyMetadataTraversal.mjs';
@@ -9,11 +9,37 @@ const MAX_REQUESTS = MAX_ALBUM_READ_REQUESTS;
 const MAX_ITEMS = 500_000;
 const DEADLINE_MS = 5 * 60_000;
 
-class ReadLimitError extends UpstreamPaginationError {}
+// Ends every message about a saved album that a limit refused or stopped.
+// All reading finishes before the first write, so its photos stay.
+export const SAVED_ALBUM_KEPT = 'Photos already in this album stay.';
+const SAVED_ALBUM_LIMIT_MESSAGES = {
+  requests: 'The update stopped at 500 Immich requests, the most one update can make. '
+    + `Create a new album with fewer people, tags, cities or countries. ${SAVED_ALBUM_KEPT}`,
+  time: 'The update stopped after 5 minutes, the longest one update can take. '
+    + 'Immich may be busy, so choose Run to try again. If it happens again, '
+    + `create a new album with fewer people, tags, cities or countries. ${SAVED_ALBUM_KEPT}`,
+  items: 'The update stopped at 500,000 photos, the most one update can read. '
+    + `Create a new album with fewer people, tags, cities or countries, or a shorter date range. ${SAVED_ALBUM_KEPT}`,
+};
+// Preview and create: there is no saved album yet.
+const LIMIT_MESSAGES = {
+  requests: 'Reading stopped at 500 Immich requests, the most one update can make. '
+    + 'Use fewer people, tags, cities or countries.',
+  time: 'Reading stopped after 5 minutes, the longest one update can take. '
+    + 'Immich may be busy, so try again. If it happens again, use fewer people, tags, cities or countries.',
+  items: 'Reading stopped at 500,000 photos, the most one update can read. '
+    + 'Use fewer people, tags, cities or countries, or a shorter date range.',
+};
 
-export function albumReadConfig(config) {
+export function albumReadConfig(config, { savedAlbum = false } = {}) {
   if (config[CONTEXT]) return config;
-  return { ...config, [CONTEXT]: { requests: 0, items: 0, started: performance.now(), versions: new WeakMap() } };
+  return { ...config, [CONTEXT]: { savedAlbum, requests: 0, items: 0, started: performance.now(), versions: new WeakMap() } };
+}
+
+// Not a TraversalLimitError: that one ends a single search, which may keep what
+// it found. After these, nothing more can be read, so no result is complete.
+function readLimitError(state, limit) {
+  return new UpstreamPaginationError((state.savedAlbum ? SAVED_ALBUM_LIMIT_MESSAGES : LIMIT_MESSAGES)[limit]);
 }
 
 function context(config) {
@@ -23,19 +49,18 @@ function context(config) {
 
 export async function albumRead(config, read) {
   const state = context(config);
-  if (state.requests >= MAX_REQUESTS || performance.now() - state.started >= DEADLINE_MS) {
-    throw new ReadLimitError('Smart Album reading reached its request or time limit.');
-  }
+  if (state.requests >= MAX_REQUESTS) throw readLimitError(state, 'requests');
+  if (performance.now() - state.started >= DEADLINE_MS) throw readLimitError(state, 'time');
   state.requests++;
   const response = await read();
-  if (performance.now() - state.started >= DEADLINE_MS) throw new ReadLimitError('Smart Album reading reached its time limit.');
+  if (performance.now() - state.started >= DEADLINE_MS) throw readLimitError(state, 'time');
   return response;
 }
 
 function recordItems(config, count) {
   const state = context(config);
   state.items += count;
-  if (state.items > MAX_ITEMS) throw new ReadLimitError('Smart Album reading reached its response-item limit.');
+  if (state.items > MAX_ITEMS) throw readLimitError(state, 'items');
 }
 
 async function serverVersion(immich, config) {
@@ -118,7 +143,7 @@ async function readLegacy({ immich, config, filters, limit, accept, requirePeopl
   const maxRequests = Math.min(MAX_REQUESTS, config.maxSearchPages * 4 + 4);
   let requests = 0;
   async function localRead(fn) {
-    if (requests >= maxRequests) throw new ReadLimitError(`${label} reached its ${maxRequests}-request legacy traversal limit.`);
+    if (requests >= maxRequests) throw new TraversalLimitError(`${label} reached its ${maxRequests}-request legacy traversal limit.`);
     requests++;
     return fn();
   }
@@ -144,7 +169,7 @@ async function readLegacy({ immich, config, filters, limit, accept, requirePeopl
     } catch (error) {
       // Only completed matching windows may be useful for add-only results.
       // Exclusion/membership callers never permit partial traversal.
-      if (attempt === 0 && allowPartial && error instanceof ReadLimitError && assets.length) {
+      if (attempt === 0 && allowPartial && error instanceof TraversalLimitError && assets.length) {
         return { assets, truncated: true, complete: false };
       }
       throw error;

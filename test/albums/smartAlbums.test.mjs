@@ -141,15 +141,17 @@ test('normalization deduplicates in linear first-seen order', () => {
   assert.deepEqual(normalized.cities, ['Tokyo', 'Paris']);
 });
 
+const TOO_MANY_SEARCHES = {
+  peopleMatchMode: 'any',
+  personIds: Array.from({ length: 25 }, (_, index) => `person-${index}`),
+  cities: Array.from({ length: 20 }, (_, index) => `City ${index}`),
+};
+
 test('calculated Smart Album work is rejected before expansion', () => {
-  const filters = normalizeFilters({
-    peopleMatchMode: 'any',
-    personIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-    cities: ['A', 'B', 'C', 'D', 'E'],
-  });
+  const filters = normalizeFilters(TOO_MANY_SEARCHES);
   assert.throws(
     () => assertSmartAlbumWorkBudget({ config: { maxSearchPages: 25 }, filters }),
-    new RegExp(`limit is ${MAX_SMART_ALBUM_UPSTREAM_REQUESTS}`),
+    new RegExp(`one update can make ${MAX_SMART_ALBUM_UPSTREAM_REQUESTS}`),
   );
 });
 
@@ -177,14 +179,10 @@ test('excessive calculated work reaches neither Immich nor persistence', async (
         intervalDays: 7,
         includeAllResults: true,
         maxResults: null,
-        filters: {
-          peopleMatchMode: 'any',
-          personIds: ['p1', 'p2', 'p3', 'p4', 'p5'],
-          cities: ['A', 'B', 'C', 'D', 'E'],
-        },
+        filters: TOO_MANY_SEARCHES,
       },
     }),
-    /upstream requests/,
+    /^SmartAlbumValidationError: This album needs up to 503 searches in Immich, and one update can make 500\. Use fewer people, tags, cities or countries\.$/,
   );
   assert.equal(immichCalls, 0);
   assert.deepEqual(store.jobs, []);

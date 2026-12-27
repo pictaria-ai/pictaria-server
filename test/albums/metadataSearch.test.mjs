@@ -206,8 +206,30 @@ test('the shared budget bounds work across calls, partitions and retries', async
   const shared = albumReadConfig(config);
   await assert.rejects(async () => {
     for (let i = 0; i < 300; i++) await readMetadataAssets({ immich, config: shared, filters: { visibility: 'timeline' } });
-  }, /request or time limit/);
+  }, /stopped at 500 Immich requests/);
   assert.ok(immich.calls.length <= 500);
+});
+
+test('the shared limits never turn a legacy read into a partial result', async t => {
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  const filters = { visibility: 'timeline' };
+  const large = mockLibrary(Array.from({ length: 2500 }, (_, i) => makeAsset(i)));
+
+  const requests = albumReadConfig(config);
+  const empty = mockLibrary([]);
+  // One version lookup, then a page and a count each: 495 requests. The 5 that
+  // are left are enough for the large read's first window, not for all of them.
+  for (let i = 0; i < 247; i++) await readMetadataAssets({ immich: empty, config: requests, filters });
+  await assert.rejects(readMetadataAssets({ immich: large, config: requests, filters, allowPartial: true }),
+    /stopped at 500 Immich requests/);
+
+  const time = albumReadConfig(config);
+  const slow = mockLibrary(large.assets);
+  const searchMetadata = slow.searchMetadata;
+  slow.searchMetadata = async body => { clock += 140_000; return searchMetadata(body); };
+  await assert.rejects(readMetadataAssets({ immich: slow, config: time, filters, allowPartial: true }),
+    /stopped after 5 minutes/);
 });
 
 test('partial matching adds verified candidates but preserves existing nonmatching members', async () => {
@@ -279,5 +301,5 @@ test('legacy missing dates, ignored bounds and unexpectedly changing timestamps 
 test('elapsed-time limits are checked after a request as well as before it', async t => {
   let clock = 0;
   t.mock.method(performance, 'now', () => clock += 200_000);
-  await assert.rejects(readMetadataAssets({ immich: mockLibrary([]), config, filters: {} }), /time limit/);
+  await assert.rejects(readMetadataAssets({ immich: mockLibrary([]), config, filters: {} }), /stopped after 5 minutes/);
 });

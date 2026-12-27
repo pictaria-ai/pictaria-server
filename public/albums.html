@@ -145,6 +145,19 @@
     .job-hold span { flex: 1 1 290px; overflow-wrap: anywhere; }
     .job-hold strong { color: var(--p-gold); }
     .job-hold .p-btn { border-color: var(--p-gold); }
+    .job-failed {
+      grid-column: 1 / -1; border: 1px solid var(--p-danger); border-radius: var(--p-radius-sm);
+      background: color-mix(in srgb, var(--p-danger) 7%, var(--p-panel));
+      padding: 10px 12px; font-size: 13px; overflow-wrap: anywhere;
+    }
+    .job-failed strong { color: var(--p-danger); }
+    .jobs-notice {
+      display: flex; align-items: baseline; gap: 8px; margin-top: 14px;
+      border: 1px solid var(--p-gold); border-radius: var(--p-radius-sm); padding: 9px 12px; font-size: 13px;
+    }
+    .jobs-notice .p-dot { flex: none; }
+    .jobs-notice a { color: var(--p-accent); font-weight: 600; text-underline-offset: 2px; overflow-wrap: anywhere; }
+    .job-row:focus { outline: 2px solid var(--p-accent); outline-offset: 1px; }
     .mini-input { width: 72px; }
     .mini-checkbox-label { min-height: 32px; }
 
@@ -378,6 +391,7 @@
         </select>
         <button id="refreshButton" class="p-btn" type="button" title="Refresh">Refresh</button>
       </div>
+      <div id="jobsNotice" class="jobs-notice" role="status" hidden></div>
       <div id="jobsList" class="jobs-list"></div>
     </section>
   </main>
