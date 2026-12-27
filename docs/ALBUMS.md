@@ -61,7 +61,8 @@ top:
 
 So a rule with one tag, 17 cities, and the default exclusion needs 20. Preview,
 create, and every update use this same count, before the first search. A
-rule above the limit is refused, also when its Result Size has a **Limit**.
+rule above the limit is refused, also when its Result Size has a **Limit**. If
+only the blanket-exclusion tags decide it, Pictaria first looks them up in Immich.
 
 How many photos each search returns isn't known in advance, so Pictaria also
 counts while it reads. For one preview, create, or update, reading can take up to
@@ -76,11 +77,12 @@ preview shows an error, create makes no album, and an update leaves the album as
 it is. Adding and removing photos afterwards takes extra requests and time, which
 these limits don't count.
 
-Each search also has its own limit of 25 pages (`ALBUMS_MAX_SEARCH_PAGES`), which
-is 25,000 photos by default. Several searches together can fill an album with
-more than that, but reading it back is one search, so the next update stops with
-"exceeded its 25-page traversal limit". Raise the setting if you want an album
-that large.
+With Immich 3.1 or later, each search also has its own limit of 25 pages
+(`ALBUMS_MAX_SEARCH_PAGES`), which is 25,000 photos by default. Several searches
+together can fill an album with more than that, but reading it back is one search,
+so the next update stops with "exceeded its 25-page traversal limit". Raise the
+setting if you want an album that large. Older versions are read in date windows
+with a [limit of their own](#configuration).
 
 ## Three kinds of rule
 
@@ -323,7 +325,7 @@ that slice, ready to preview and create — same pipeline, same rules.
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `ALBUMS_SEARCH_PAGE_SIZE` | `1000` | Page size for ordinary paging. Legacy metadata windows always request 1,000. |
-| `ALBUMS_MAX_SEARCH_PAGES` | `25` | Ordinary pages per search. A legacy metadata traversal/visibility partition instead allows up to `4 × value + 4` requests, including count checks and a retry, to accommodate window splitting. All reads still share the fixed 500-request run budget. The value doesn't change [how large a rule can be](#how-large-a-rule-can-be). |
+| `ALBUMS_MAX_SEARCH_PAGES` | `25` | Ordinary pages per search. A legacy metadata traversal/visibility partition instead allows up to `4 × value + 4` requests, including count checks and a retry, to accommodate window splitting. All reads still share the fixed 500-request run budget. The value doesn't change [how many searches a rule can need](#how-large-a-rule-can-be). |
 
 Result Size itself is per-rule (default 50, maximum 5000).
 

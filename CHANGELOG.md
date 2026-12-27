@@ -482,8 +482,8 @@ All notable changes to Pictaria Server are documented here. This project follows
   and counted one exclusion tag twice. A rule with one tag, 17 cities and the
   default exclusion was counted as 501 requests when an update needs about 21. Now:
   - the check counts searches, up to 500, and that rule counts as 20. Preview,
-    create and update use the same count, so an album that passes the check when
-    it is created also passes it on every update;
+    create and update use the same count. Before, an album could be created and
+    then be refused on every update;
   - the limits while reading are unchanged: 500 requests, 5 minutes and 500,000
     photos. An album that reaches one stops before anything is changed;
   - an album that isn't updating says so in its row, with the date of the last
@@ -491,8 +491,8 @@ All notable changes to Pictaria Server are documented here. This project follows
     the Albums card on the home page counts them, including albums that a size
     check left unchanged.
 
-  Stored rules don't change. A refused album that now fits updates at its next
-  scheduled run, or sooner with **Run**. See
+  Stored rules don't change. A refused album is tried again at its next scheduled
+  run, or sooner with **Run**, and updates if it stays within these limits. See
   [How large a rule can be](docs/ALBUMS.md#how-large-a-rule-can-be).
 
 - The stacking lab's **Check selected group** pass no longer stops early with

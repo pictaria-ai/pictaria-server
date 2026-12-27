@@ -121,6 +121,23 @@ test('an exclusion that turns out to be two tags is counted again before any sea
   assert.deepEqual(immich.calls, { reads: 1, writes: 0, created: 0 });
 });
 
+test('exclusions sent as separate IDs and values are not refused before the tags are known', async (t) => {
+  // The API accepts them without saying which value belongs to which ID.
+  const tags = [{ id: 'one', value: 'private' }, { id: 'two', value: 'work' }];
+  const combinations = { peopleMatchMode: 'any', personIds: names('person', 5), cities: names('City', 9), tagMatchMode: 'any', tagIds: names('tag', 11) };
+  const separate = { ...combinations, excludeTagIds: ['one', 'two'], excludeTagValues: ['private', 'work'] };
+  const immich = fakeImmich({ tags });
+  const { store } = await savedAlbum(t, separate);
+  await runSmartAlbumJob({ immich, store, config, jobId: 'rule' });
+  assert.equal(immich.calls.reads, 500); // 495 + 2 exclusions + the tag list, the album and the version
+  assert.equal(immich.members.size, 495 * 22);
+
+  // Four different tags really are too many: only the tag list is read.
+  const other = fakeImmich({ tags: [{ id: 'three', value: 'private' }, { id: 'four', value: 'work' }] });
+  await assert.rejects(previewSearch({ immich: other, config, filters: separate, includeAllResults: true }), /up to 501 searches/);
+  assert.equal(other.calls.reads, 1);
+});
+
 test('preview, create and update use the same count', async (t) => {
   const limits = { peopleMatchMode: 'any', personIds: names('person', 20), excludeTags: [HIDDEN] };
   const fits = { ...limits, cities: names('City', 24) }; // 480 + 3
@@ -269,6 +286,15 @@ test('an album that outgrew the pages of one search is refused by a limit too', 
   assert.equal(describeJobUpdates({ lastError: legacy }).refusedByLimit, true);
 });
 
+test('a saved album with too many filter values is refused by a limit too', async (t) => {
+  // Saved before the limit on filter values existed: it still loads.
+  const { store } = await savedAlbum(t, { cities: names('City', 26), excludeTags: [HIDDEN] });
+  const immich = fakeImmich();
+  await assert.rejects(runSmartAlbumJob({ immich, store, config, jobId: 'rule' }), { message: 'cities is limited to 25 entries.' });
+  assert.equal(immich.calls.reads, 0);
+  assert.equal(describeJobUpdates(await store.getJob('rule')).refusedByLimit, true);
+});
+
 test('only scheduled albums count as not updating', () => {
   const scheduled = { smart: true, enabled: true, lastError: null, lastHold: null };
   const count = (job) => describeJobUpdates({ ...scheduled, ...job }).notUpdating;
@@ -279,6 +305,8 @@ test('only scheduled albums count as not updating', () => {
   assert.equal(count({ lastError: 'Immich request failed', smart: false }), false);
   assert.equal(count({ lastError: 'Immich request failed', enabled: false, scheduleQuarantined: true }), false);
   assert.equal(describeJobUpdates({ ...scheduled, lastError: 'Immich request failed' }).refusedByLimit, false);
+  // A damaged value in one rule must not take the whole list down.
+  assert.deepEqual(describeJobUpdates({ ...scheduled, lastError: { message: 'x' } }), { notUpdating: true, refusedByLimit: false });
   // Refused before PIC-558: the next try can succeed, so the page may say so.
   assert.equal(describeJobUpdates({ ...scheduled, lastError: 'Smart Album filters could require 501 upstream requests; the limit is 500.' }).refusedByLimit, false);
 });

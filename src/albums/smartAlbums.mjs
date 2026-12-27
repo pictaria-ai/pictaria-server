@@ -452,8 +452,8 @@ async function resolveAlbumAssets({
   const budget = { config, query: normalizedQuery, filters: normalizedFilters, savedAlbum };
   assertSmartAlbumWorkBudget(budget);
   const exclusions = await resolveExclusionTagIds(immich, normalizedFilters, config);
-  // One saved exclusion becomes two searches when its tag was renamed and
-  // another tag took the old name, so count again with the real tags.
+  // Only now is it known how many tags the exclusions are: values can name a
+  // saved ID, or another tag when the first was renamed. Count again.
   assertSmartAlbumWorkBudget({ ...budget, exclusionTags: exclusions.tagIds.length });
   const excluded = await searchExcludedAssetIds({ immich, config, exclusions });
 
@@ -1254,13 +1254,17 @@ function jobIsScheduled(job) {
   return Boolean(job.smart && job.enabled && !job.scheduleQuarantined);
 }
 
+// How two more stored errors end that a limit caused: too many pages for one
+// search, and too many or too long values in a saved filter.
+const OTHER_LIMIT_ERROR = /(?: traversal limit| is limited to \d+ (?:entries|characters))\.$/;
+
 // Derived for the home and Albums pages, never stored, so that both show the
 // same number. A paused album isn't expected to update, so it doesn't count.
 export function describeJobUpdates(job) {
   return {
     notUpdating: jobIsScheduled(job) && Boolean(job.lastError || job.lastHold),
-    // The limits of a whole update, or of the pages one search can read.
-    refusedByLimit: Boolean(job.lastError?.endsWith(SAVED_ALBUM_KEPT) || job.lastError?.endsWith(' traversal limit.')),
+    refusedByLimit: typeof job.lastError === 'string'
+      && (job.lastError.endsWith(SAVED_ALBUM_KEPT) || OTHER_LIMIT_ERROR.test(job.lastError)),
   };
 }
 
@@ -1391,10 +1395,14 @@ export function assertSmartAlbumWorkBudget({ config, query = '', filters, savedA
 
   const exclusions = countExclusionSearches(filters);
   // Preview and create count the album read too, although only an update makes
-  // it. An album that can be created can then also be updated.
-  const plannedSearches = searchVariants + (exclusionTags ?? exclusions.tags) + (exclusions.listsTags ? 1 : 0) + 1;
+  // it. A new album then passes the same count on its first update.
+  const otherSearches = searchVariants + (exclusions.listsTags ? 1 : 0) + 1;
+  const plannedSearches = otherSearches + (exclusionTags ?? exclusions.tags);
+  // Until the tags are looked up, only the saved IDs are certain to be
+  // searched. Refuse on those, and leave a closer case to the second count.
+  const certainSearches = otherSearches + (exclusionTags ?? exclusions.ids);
 
-  if (!Number.isSafeInteger(plannedSearches) || plannedSearches > MAX_SMART_ALBUM_UPSTREAM_REQUESTS) {
+  if (!Number.isSafeInteger(plannedSearches) || certainSearches > MAX_SMART_ALBUM_UPSTREAM_REQUESTS) {
     throw new SmartAlbumValidationError(
       `This album needs up to ${plannedSearches.toLocaleString('en-US')} searches in Immich, `
       + `and one update can make ${MAX_SMART_ALBUM_UPSTREAM_REQUESTS}. `
@@ -1411,13 +1419,14 @@ export function assertSmartAlbumWorkBudget({ config, query = '', filters, savedA
 // those into a single search, so count it once.
 function countExclusionSearches(filters) {
   if (!filters.excludeTagsConfigured) {
-    return { tags: 1, listsTags: true };
+    return { ids: 0, tags: 1, listsTags: true };
   }
   const valuesWithoutId = new Set(filters.excludeTagValues.map((value) => value.toLowerCase()));
   for (const tag of filters.excludeTags) {
     if (tag.id) valuesWithoutId.delete((tag.value || tag.name).toLowerCase());
   }
   return {
+    ids: filters.excludeTagIds.length,
     tags: filters.excludeTagIds.length + valuesWithoutId.size,
     listsTags: filters.excludeTagValues.length > 0,
   };

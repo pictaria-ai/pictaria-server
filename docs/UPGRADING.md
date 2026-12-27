@@ -303,9 +303,10 @@ to know which upgrade caused it.
 group and the rule that each city can belong to only one group still apply.
 
 **Smart Albums** that were refused with "could require … upstream requests"
-update again at their next scheduled run if they need at most 500 searches, or
-sooner with **Run**. The home page and the Albums page now show which albums are
-not updating. See
+are tried again at their next scheduled run, or sooner with **Run**. They update
+if they need at most 500 searches and reading them stays within 500 requests; an
+Immich before 3.1 needs more requests for the same album. The home page and the
+Albums page now show which albums are not updating. See
 [When an album is not updating](ALBUMS.md#when-an-album-is-not-updating).
 
 **Rollback to v1.2.7 or earlier.** The upgrade to v1.3 migrates persistent
