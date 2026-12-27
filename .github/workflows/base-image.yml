@@ -1,0 +1,73 @@
+name: Base image
+
+# A weekly look at what the Dockerfile pins. It only reads. A failed run means
+# there is a pull request to make (a newer Node 24, or a rebuilt base image),
+# or that the check itself could not run. The log says which.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  base-image:
+    name: Newer Node or base image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the pinned Node version and digest
+        shell: bash
+        run: |
+          NODE="$(cat .node-version)"
+          read -r TAG PINNED < <(sed -nE 's/^FROM (node:[^@]+)@(sha256:[0-9a-f]{64})$/\1 \2/p' Dockerfile) || {
+            echo "::error::The Dockerfile has no 'FROM node:<tag>@sha256:<digest>' line."
+            exit 1
+          }
+          NEWEST="$(curl -fsSL --retry 3 https://nodejs.org/dist/index.json \
+            | jq -r --arg major "${NODE%%.*}" '
+                [.[].version | select(test("^v\($major)\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v") | split(".") | map(tonumber)]
+                | (max // []) | join(".")')"
+          CURRENT="$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}')"
+          if ! [[ "$NEWEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CURRENT" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Lookup failed: got Node '$NEWEST' and digest '$CURRENT'. Nothing was compared."
+            exit 1
+          fi
+          {
+            echo "- Node: pinned $NODE, newest ${NODE%%.*}.x is $NEWEST"
+            echo "- $TAG: pinned $PINNED, now $CURRENT"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          STATUS=0
+          if [ "$(printf '%s\n' "$NODE" "$NEWEST" | sort -V | tail -n 1)" != "$NODE" ]; then
+            echo "::error::Node $NEWEST is available. Update .node-version and the Dockerfile."
+            STATUS=1
+          elif [ "$NEWEST" != "$NODE" ]; then
+            echo "::error::Lookup failed: the Node release list ends at $NEWEST, older than our $NODE."
+            STATUS=1
+          fi
+          if [ "$CURRENT" != "$PINNED" ]; then
+            echo "::error::$TAG was rebuilt. Update the digest in the Dockerfile."
+            STATUS=1
+          fi
+          exit "$STATUS"
+      - name: List outstanding packages in the last published image
+        if: always()
+        shell: bash
+        run: |
+          IMAGE=ghcr.io/pictaria-ai/pictaria-server:latest
+          VERSION="$(docker run --rm --entrypoint node "$IMAGE" -p 'require("/app/package.json").version')"
+          PACKAGES="$(docker run --rm --user root --entrypoint sh "$IMAGE" \
+            -c 'apk update > /dev/null && apk version -l "<"')"
+          {
+            echo
+            echo "Packages in Pictaria Server $VERSION (amd64) with a newer version in Alpine."
+            echo "For information only; the next image picks them up."
+            echo
+            echo '```'
+            echo "$PACKAGES"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

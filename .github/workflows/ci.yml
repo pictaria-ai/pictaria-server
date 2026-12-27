@@ -96,6 +96,15 @@ jobs:
           docker run --rm --network none --entrypoint node \
             -e EXPECTED_NODE_VERSION="$(cat .node-version)" pictaria-server:ci \
             -e 'console.log(`Container Node: ${process.versions.node}`); if (process.versions.node !== process.env.EXPECTED_NODE_VERSION) throw new Error(`Unexpected Node version: ${process.versions.node}`)'
+      - name: Verify the image has Alpine's published fixes
+        run: |
+          PACKAGES="$(docker run --rm --user root --entrypoint sh pictaria-server:ci \
+            -c 'apk update > /dev/null && apk version -l "<"')"
+          if grep -q ' < ' <<< "$PACKAGES"; then
+            echo "Alpine has a newer version of these packages:"
+            echo "$PACKAGES"
+            exit 1
+          fi
       - name: Verify nested local files stay out of the image
         run: |
           docker run --rm --entrypoint sh pictaria-server:ci -c '
@@ -124,9 +133,39 @@ jobs:
           done
           docker logs pictaria
           exit 1
+      - name: Image built from a private checkout starts
+        shell: bash
+        run: |
+          # Owner-only files and folders, as an account with umask 077 has them.
+          PRIVATE_CHECKOUT="$(mktemp -d)"
+          git archive HEAD | tar -xf - -C "$PRIVATE_CHECKOUT"
+          chmod -R go-rwx "$PRIVATE_CHECKOUT"
+          docker build -t pictaria-server:ci-private "$PRIVATE_CHECKOUT"
+          UNREADABLE="$(docker run --rm --network none --user root \
+            --entrypoint sh pictaria-server:ci-private -c '
+              find /app -type d ! -perm -005
+              find /app -type f ! -perm -004
+            ')"
+          if [ -n "$UNREADABLE" ]; then
+            echo "The Server's user cannot read these paths in the image:"
+            echo "$UNREADABLE"
+            exit 1
+          fi
+          docker run -d --name pictaria-private -p 4081:4080 \
+            -e APP_PASSWORD=ci-secret pictaria-server:ci-private
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:4081/api/health \
+              | jq -e '.ok == true and .service == "pictaria-server"' > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
       - name: Show container logs on failure
         if: failure()
-        run: docker logs pictaria || true
-      - name: Stop smoke-test container
+        run: |
+          docker logs pictaria || true
+          docker logs pictaria-private || true
+      - name: Stop smoke-test containers
         if: always()
-        run: docker rm -f pictaria pictaria-refuses-open || true
+        run: docker rm -f pictaria pictaria-private pictaria-refuses-open || true
