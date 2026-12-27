@@ -374,10 +374,11 @@ test('a rule whose months cannot be read stops alone and never takes the whole y
 });
 
 test('months next to a text search or Best of in a saved file stop that rule too', async (t) => {
-  for (const bestOf of [false, true]) {
+  // The last one is no rule Pictaria saves: Best of needs a text search.
+  for (const [query, bestOf] of [['snow', false], ['snow', true], ['', true]]) {
     const { call, app, edit, immich } = await fixture(t, library(4, 80));
     const { body: { job } } = await call('POST', '/jobs', { ...RULE, filters: { months: [12] } });
-    edit(([saved]) => Object.assign(saved, { query: 'snow', bestOf }));
+    edit(([saved]) => Object.assign(saved, { query, bestOf }));
     immich.writes.length = 0;
     immich.searchSmart = async () => assert.fail('no search');
     const [listed] = (await call('GET', '/jobs')).body.jobs;

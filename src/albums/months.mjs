@@ -25,10 +25,11 @@ export function monthsWithSearch(query, filters) {
 }
 
 // For a saved rule, whose file can be damaged or edited by hand: a list that is
-// none, or months next to a text search, which Pictaria never saves.
+// none, or months next to a text search or Best of, which Pictaria never saves.
 export function hasUnreadableMonths(rule) {
   const months = rule?.filters?.months;
-  return months !== undefined && (parseMonths(months) === null || monthsWithSearch(rule.query, rule.filters));
+  return months !== undefined
+    && (parseMonths(months) === null || Boolean(rule.bestOf) || monthsWithSearch(rule.query, rule.filters));
 }
 
 export function describeMonths(months) {

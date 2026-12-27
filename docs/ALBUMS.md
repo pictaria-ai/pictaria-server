@@ -75,8 +75,8 @@ readable date, the update stops and the album stays as it is. Before 3.1, and
 when the version is unknown, Pictaria reads every photo that matches the other
 filters.
 
-If the saved months can't be read, or stand next to a text search, for example in
-a file that was edited by hand, that rule stops. Its row says so, and **Run** and
+If the saved months can't be read, or stand next to a text search or Best of, for
+example in a file that was edited by hand, that rule stops. Its row says so, and **Run** and
 **Review & enable** are refused. It never turns into a rule for the whole year,
 and other rules keep working.
 
@@ -111,12 +111,12 @@ it is. Adding and removing photos afterwards takes extra requests and time, whic
 these limits don't count.
 
 With Immich 3.1 or later, each search also has its own limit of 25 pages
-(`ALBUMS_MAX_SEARCH_PAGES`), which is 25,000 photos by default. Several searches
-together can fill an album with more than that, but reading it back is one search,
-so the next update stops with "exceeded its 25-page traversal limit". Raise the
-setting if you want an album that large. In a rule with months the 25 pages count
-again after each skip. Older versions are read in date windows with a
-[limit of their own](#configuration).
+(`ALBUMS_MAX_SEARCH_PAGES`), which is 25,000 photos by default. In a rule with
+months the 25 pages count again after each skip. So a rule with months, or several
+searches together, can fill an album with more than that, but reading it back is one
+search, and the next update stops with "exceeded its 25-page traversal limit".
+Raise the setting if you want an album that large. Older versions are read in date
+windows with a [limit of their own](#configuration).
 
 ## Three kinds of rule
 
