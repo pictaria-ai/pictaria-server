@@ -1,4 +1,5 @@
 import { readJsonBody, sendError, sendImage, sendJson } from '../http.mjs';
+import { parseImmichVersion } from '../immichCompatibility.mjs';
 import { SettingsError } from '../settings.mjs';
 import { MAX_INSIGHTS_TAG_ID_LENGTH } from '../insights/repository.mjs';
 import { createTraversalBudget, parseProgressingPage, TraversalLimitError, UpstreamPaginationError } from '../pagination.mjs';
@@ -10,6 +11,7 @@ import {
 } from '../insights/dates.mjs';
 
 const PHOTOS_MAX_PAGE_SIZE = 200;
+const GRID_PAGE_SIZE = 100;
 // The largest `size` Immich's metadata search accepts (search.dto.ts at
 // v2.7.5, v3.4.3 and v4.0.1).
 const IMMICH_MAX_PAGE_SIZE = 1_000;
@@ -155,15 +157,21 @@ export function createInsightsRoutes({ collector, repo, immich, config, settings
         sendError(response, 400, 'invalid_slice', 'At least one valid slice filter is required.');
         return true;
       }
-      const size = clampInt(body?.size, 1, PHOTOS_MAX_PAGE_SIZE, 100);
+      const size = clampInt(body?.size, 1, PHOTOS_MAX_PAGE_SIZE, GRID_PAGE_SIZE);
+      const cursor = body?.page;
+      const grid = { immich, filters, cursor, size };
+      if (size === GRID_PAGE_SIZE && (cursor ?? 1) === 1
+        && isValidCalendarDay(filters.takenAfter) && isValidCalendarDay(filters.takenBefore)
+        && filters.takenAfter < filters.takenBefore) {
+        // Keep the version check and searches on the same connection even if
+        // Settings changes the shared client's address while a grid opens.
+        grid.immich = immich.clone?.() ?? immich;
+        grid.batchOpening = await canBatchRangeOpening(grid.immich);
+      }
       // Multi-city slices (synthetic locations) page through the member
       // cities sequentially — Immich's search takes a single city.
-      if (Array.isArray(filters.cities)) {
-        const result = await searchCitiesPage({ immich, filters, cursor: body?.page, size });
-        sendJson(response, 200, result);
-        return true;
-      }
-      sendJson(response, 200, await searchSlicePage({ immich, filters, cursor: body?.page, size }));
+      const search = Array.isArray(filters.cities) ? searchCitiesPage : searchSlicePage;
+      sendJson(response, 200, await search(grid));
       return true;
     }
 
@@ -446,7 +454,7 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
 // pages, { ci, o, s } names a position (see readLocalDays()).
 // Exhausting one city hands the cursor to the next; empty cities are skipped
 // inline.
-export async function searchCitiesPage({ immich, filters, cursor, size, budget = null }) {
+export async function searchCitiesPage({ immich, filters, cursor, size, budget = null, batchOpening = false }) {
   const { cities } = filters;
   const { query: rest, localDays } = immichSliceQuery(filters);
   const traversal = budget ?? createTraversalBudget({
@@ -466,6 +474,7 @@ export async function searchCitiesPage({ immich, filters, cursor, size, budget =
         localDays,
         from,
         size,
+        batchOpening,
         budget: traversal,
         label: 'Immich multi-city search',
       });
@@ -711,7 +720,7 @@ function isInLocalDays(item, localDays) {
 // One page of a single-search slice for the photo grid. Without a local-day
 // bound the client's page is Immich's page. With one, the answer names the
 // position to resume at as { o, s } (see readLocalDays()).
-async function searchSlicePage({ immich, filters, cursor, size }) {
+async function searchSlicePage({ immich, filters, cursor, size, batchOpening }) {
   const { query, localDays } = immichSliceQuery(filters);
   if (!localDays) {
     const page = clampInt(cursor, 1, MAX_GRID_PAGE, 1);
@@ -730,6 +739,7 @@ async function searchSlicePage({ immich, filters, cursor, size }) {
     localDays,
     from,
     size,
+    batchOpening,
     budget: createTraversalBudget({
       label: 'Immich slice page',
       maxPages: SLICE_MAX_PAGES,
@@ -741,12 +751,26 @@ async function searchSlicePage({ immich, filters, cursor, size }) {
   return { items, page: { o: from.offset }, nextPage: next };
 }
 
+// Immich 4 orders metadata by instant and then ID (search.repository.ts,
+// v4.0.1). Only switch sizes where that tie-break has been checked for this
+// grid. A failed version probe should not prevent opening a working search.
+async function canBatchRangeOpening(immich) {
+  if (!immich.requestJson) return false;
+  try {
+    const result = await immich.requestJson('/server/version', { signal: AbortSignal.timeout(2_000) });
+    const version = parseImmichVersion(result);
+    return version?.major === 4 && version.prerelease === null;
+  } catch {
+    return false;
+  }
+}
+
 // Where a grid request resumes, and the size of the Immich pages it reads.
 //
 // A single day's window also holds most of a neighbouring day (the next one
 // east of UTC, the previous one west of it), so it is read in the largest
-// pages. A longer range is mostly its own photos and is read in grid-sized
-// ones. A grid keeps the size it began with (`s`): Immich before 3.1 can order
+// pages. Longer ranges resume on grid-sized pages, including after a batched
+// opening. A cursor keeps its size (`s`): Immich before 3.1 can order
 // equal capture times differently in pages of another size, so a change
 // halfway could lose a photo.
 //
@@ -770,15 +794,38 @@ function resumePosition(cursor, { size, localDays }) {
 // neighbouring day are read past here, so a caller never receives an empty
 // page with more to come. Nothing is kept between requests: `next` says where
 // the following one resumes, null at the end.
-async function readLocalDays({ immich, query, localDays, from: { offset, pageSize }, size, budget, label }) {
+async function readLocalDays({ immich, query, localDays, from: { offset, pageSize }, size, batchOpening, budget, label }) {
   let page = Math.floor(offset / pageSize) + 1;
   let start = offset % pageSize;
   while (true) {
     budget.beginPage();
-    const result = await immich.searchMetadata({ ...query, order: 'desc', page, size: pageSize, withExif: false });
+    const readSize = batchOpening ? IMMICH_MAX_PAGE_SIZE : pageSize;
+    const result = await immich.searchMetadata({ ...query, order: 'desc', page, size: readSize, withExif: false });
     const photos = mapPhotoItems(result);
     budget.recordItems(photos.length);
     const nextPage = parseProgressingPage(result?.assets?.nextPage, page, { label });
+    if (batchOpening) {
+      const base = (page - 1) * readSize;
+      // Only consecutive full batches (plus a final partial one) can stand
+      // in for ten ordinary pages. Otherwise retry here in the original size.
+      if (photos.length > readSize || (nextPage !== null && (photos.length !== readSize || nextPage !== page + 1))) {
+        batchOpening = false;
+        page = base / size + 1;
+        continue;
+      }
+      for (let i = 0; i < photos.length; i += size) {
+        const items = keepLocalDays(photos.slice(i, i + size), localDays);
+        if (!items.length) continue;
+        // Resume at the same raw boundary as a grid reading in 100s, even
+        // when the rest of the batch currently has no matching photos.
+        const end = i + size;
+        const more = end < photos.length || nextPage !== null;
+        return { items, next: more ? { o: base + end, s: size } : null };
+      }
+      if (nextPage === null) return { items: [], next: null };
+      page = nextPage;
+      continue;
+    }
     const matches = [];
     for (let index = start; index < photos.length; index += 1) {
       if (isInLocalDays(photos[index], localDays)) matches.push(index);
