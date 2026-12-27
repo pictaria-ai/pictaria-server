@@ -497,6 +497,37 @@ test('a tag Immich will not create costs only the photos that need it an attempt
   });
 });
 
+test('a refused tag lookup is not repeated for each photo, and photos that only lose tags do not need it', async () => {
+  for (const during of ['write', 'repair']) {
+    await fixture(async ({ seed, immich, sync, repo }) => {
+      const needTags = [seed(1), seed(2), seed(3)]; const onlyRemoval = seed(4, []);
+      immich.photos.get(onlyRemoval).add(OLD);
+      const { listTags, tagAssetsBulk } = immich; let lookups = 0;
+      const refuse = async () => { lookups += 1; throw new ImmichApiError('Cannot GET /api/tags', 404, 'GET /tags'); };
+      if (during === 'write') immich.listTags = refuse;
+      // Immich acknowledges the additions without applying them.
+      else immich.tagAssetsBulk = async () => { immich.listTags = refuse; };
+      await sync.tick();
+      assert.equal(lookups, 1, during);
+      assert.deepEqual(rowsOf(repo), { ...Object.fromEntries(needTags.map(photo => [photo, ['pending', 1]])), [onlyRemoval]: ['written', 0] }, during);
+      Object.assign(immich, { listTags, tagAssetsBulk });
+      repo.aiTagSync.defer(null, 0); await sync.tick();
+      assert.equal(repo.aiTagSync.status().written, 4, during);
+    });
+  }
+});
+
+test('when Immich refuses the repair of every photo, the round ends without another wait', async () => {
+  await fixture(async ({ seed, immich, sync, review, repo }) => {
+    const photos = [seed(1), seed(2)]; let waits = 0;
+    Object.defineProperty(review, 'verifyDelayMs', { get() { waits += 1; return 0; } });
+    immich.tagAssetsBulk = async () => { refuseWrites(immich, photos); };
+    await sync.tick();
+    assert.equal(waits, 1);
+    assert.deepEqual(rowsOf(repo), Object.fromEntries(photos.map(photo => [photo, ['pending', 1]])));
+  });
+});
+
 test('when Immich refuses every photo, each loses one attempt a round and the round ends', async () => {
   await fixture(async ({ seed, immich, sync, repo }) => {
     // Two writes each: a photo refused once is not asked about again.

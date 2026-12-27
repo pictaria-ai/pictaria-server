@@ -671,7 +671,7 @@ export class ReviewService {
       const verified = await runExclusive(() => this.#verifyAndRepairPass(job, {
         localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, refused, attempt,
       }));
-      if (verified) return;
+      if (verified || withoutRefused(job.assetIds, refused).length === 0) return;
     }
   }
 
@@ -845,8 +845,9 @@ async function sendTagWrite(assetIds, refused, send) {
     return;
   } catch (error) {
     if (!refused || isSystemicImmichError(error)) throw error;
-    if (ids.length === 1) {
-      refused.set(ids[0], error);
+    // The tag list is the same for every photo, so asking again tells nothing.
+    if (ids.length === 1 || error.request === 'GET /tags') {
+      for (const id of ids) refused.set(id, error);
       return;
     }
   }
