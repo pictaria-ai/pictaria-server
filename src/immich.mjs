@@ -34,6 +34,13 @@ export class ImmichApiError extends Error {
   }
 }
 
+// Caption and AI-tag queues pause the batch when there is no usable answer
+// or the error points to Immich as a whole, rather than one photo.
+export function isSystemicImmichError(error) {
+  return !(error instanceof ImmichApiError) || error.status == null
+    || [401, 403, 408, 429].includes(error.status) || error.status >= 500;
+}
+
 export class ImmichClient {
   constructor({ baseUrl, apiKey, timeoutMs = 60000, fetchImpl = fetch } = {}) {
     this.baseUrl = normalizeBaseUrl(baseUrl ?? '');
@@ -207,10 +214,10 @@ export class ImmichClient {
     return Array.isArray(response) ? response : [];
   }
 
-  async createAlbum({ albumName, assetIds = [], description = '' }) {
+  async createAlbum({ albumName, assetIds = [], description }) {
     return this.requestJson('/albums', {
       method: 'POST',
-      body: { albumName, assetIds, description },
+      body: { albumName, assetIds, ...(description ? { description } : {}) },
     });
   }
 
