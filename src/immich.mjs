@@ -135,24 +135,11 @@ export class ImmichClient {
   // Same endpoint the Immich web UI uses to edit an asset (e.g. its
   // description). Stored in Immich's database; original files are untouched.
   // PATCH and PUT take the same body and need the same asset.update
-  // permission; Immich 4 marks PUT for removal in Immich 5.
-  //
-  // method comes from assetUpdateMethod. Ask before reading what this call
-  // may overwrite, so that the question does not delay the write.
+  // permission; Immich 4 marks PUT for removal in Immich 5. method comes from
+  // assetUpdateMethod. Ask for it before reading what this call may overwrite,
+  // so that the question does not come between that read and the write.
   async updateAsset(assetId, body, { method }) {
-    const path = `/assets/${encodeURIComponent(assetId)}`;
-    if (method === 'PATCH') {
-      try {
-        return await this.requestJson(path, { method, body });
-      } catch (error) {
-        // 404 and 405 refuse the method, not the photo (Immich reports a
-        // missing one as 400), so nothing was written: Immich was replaced by
-        // a 2.x, or a proxy does not pass PATCH on. After any other failure
-        // the write may have happened, and the caller has to look first.
-        if (!(error instanceof ImmichApiError) || ![404, 405].includes(error.status)) throw error;
-      }
-    }
-    return this.requestJson(path, { method: 'PUT', body });
+    return this.requestJson(`/assets/${encodeURIComponent(assetId)}`, { method, body });
   }
 
   async getAssetMetadataByKey(assetId, key) {

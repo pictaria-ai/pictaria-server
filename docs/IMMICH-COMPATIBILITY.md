@@ -165,16 +165,15 @@ permission. Source-checked on December 26, 2026:
 | 3.0.0, 3.4.3 | Yes, published | Yes, but not in the published API specification |
 | 4.0.0, 4.0.1 | Yes, but unpublished and marked for removal in Immich 5 | Yes, published |
 
-Pictaria asks Immich for its version before each group of up to ten captions.
-An Immich upgrade needs no restart of Pictaria Server.
+Pictaria asks Immich for its version before each caption. An Immich upgrade
+needs no restart of Pictaria Server.
 
 - If Immich does not give a readable version, Pictaria uses `PUT`, which every
   supported version up to 4.x serves.
-- If `PATCH` is answered with 404 or 405, Pictaria sends the same description
-  once with `PUT`. This can happen behind a reverse proxy that does not pass
-  `PATCH` on.
-- Both requests together count as one of a caption's five attempts. After any
-  other failure, Pictaria reads the description again before it writes.
+- If `PATCH` is answered with 404 or 405, Pictaria reads the description again
+  and then sends the caption once with `PUT`. This can happen behind a reverse
+  proxy that does not pass `PATCH` on.
+- If both are refused, that counts as one of the caption's five attempts.
 
 Pictaria Server 1.2.7 and earlier always use `PUT`.
 

@@ -1,5 +1,6 @@
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
+import { ImmichApiError } from '../immich.mjs';
 import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto } from './missingPhoto.mjs';
 
 // Opt-in writeback of enrichment captions into Immich's description field,
@@ -21,6 +22,12 @@ const IDLE_POLL_MS = 5000;
 const ERROR_BACKOFF_MS = 15000;
 const BATCH_SIZE = 10;
 const MAX_ATTEMPTS = 5;
+
+// 404 and 405 refuse the method, not the photo, which Immich reports as 400 when
+// it is missing: a proxy may not pass PATCH on, or an older Immich took over.
+// The request decides, because reading the photo can fail with them, too.
+const refusesPatch = (error) => error instanceof ImmichApiError
+  && (error.status === 404 || error.status === 405) && Boolean(error.request?.startsWith('PATCH '));
 
 export class CaptionWritebackService {
   constructor({ repo, immich, config, log = () => {} }) {
@@ -109,17 +116,13 @@ export class CaptionWritebackService {
         await this.#sleep(IDLE_POLL_MS);
         continue;
       }
-      // Once per batch, so an Immich upgrade is noticed without a restart, and
-      // before any description is read: asking between that read and the write
-      // would leave more time for a person's edit to be overwritten.
-      const updateMethod = await this.immich.assetUpdateMethod();
       let hadError = false;
       for (const item of batch) {
         if (this._stopRequested || !this.config.enrichEnabled || !this.config.captionWriteback) {
           break;
         }
         try {
-          await this.pushOne(item, updateMethod);
+          await this.pushOne(item);
           this._lastError = null;
         } catch (error) {
           hadError = true;
@@ -140,14 +143,36 @@ export class CaptionWritebackService {
     }
   }
 
-  async pushOne(item, updateMethod) {
+  async pushOne(item) {
     if (!this.config.enrichEnabled || !this.config.captionWriteback) return;
     const caption = typeof item.caption === 'string' ? item.caption.trim() : '';
     if (!caption) {
       this.repo.captionWritebackMark(item.assetId, { status: 'skipped', note: 'no caption' });
       return;
     }
+
+    // Settings can point the client at another Immich at any moment. What this
+    // one answers must not decide a write to that one: the caption stays
+    // queued then, as it does when writing is paused or shutdown has started.
+    const { baseUrl, apiKey } = this.immich;
+    const mayWrite = () => this.config.enrichEnabled && this.config.captionWriteback && !this._stopRequested
+      && this.immich.baseUrl === baseUrl && this.immich.apiKey === apiKey;
+
+    const method = await this.immich.assetUpdateMethod();
+    try {
+      await this.#writeCaption(item, caption, method, mayWrite);
+    } catch (error) {
+      if (!refusesPatch(error)) throw error;
+      // Nothing was written. PUT is a new write, so it starts with a new look
+      // at the description.
+      await this.#writeCaption(item, caption, 'PUT', mayWrite);
+    }
+  }
+
+  async #writeCaption(item, caption, method, mayWrite) {
+    if (!mayWrite()) return;
     const { asset, missing } = await readPhoto(this.immich, item.assetId);
+    if (!mayWrite()) return;
     if (missing) {
       this.repo.captionWritebackMark(item.assetId, { status: 'skipped', note: PHOTO_NOT_SHOWN });
       return;
@@ -163,8 +188,7 @@ export class CaptionWritebackService {
       return;
     }
 
-    if (!this.config.enrichEnabled || !this.config.captionWriteback) return;
-    await this.immich.updateAsset(item.assetId, { description: caption }, { method: updateMethod });
+    await this.immich.updateAsset(item.assetId, { description: caption }, { method });
     this.repo.captionWritebackMark(item.assetId, { status: 'written', writtenDescription: caption });
     this._sessionWritten += 1;
     if (this._sessionWritten % 500 === 0) {

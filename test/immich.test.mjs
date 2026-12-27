@@ -325,7 +325,6 @@ function scriptedClient(answers) {
 }
 
 const PHOTO = '/api/assets/photo%201';
-const methodsSent = (requests) => requests.map(({ method }) => method);
 
 test('the update method follows the version Immich reports', async () => {
   // Payload shapes as in Immich's source: 2.7.5 has no prerelease field, and
@@ -373,30 +372,11 @@ test('PATCH and PUT send the same address, headers and body', async () => {
   }
 });
 
-test('a PATCH answered with 404 or 405 is sent once more as PUT', async () => {
-  for (const status of [404, 405]) {
-    const { client, requests } = scriptedClient({ [`PATCH ${PHOTO}`]: { status, body: '' }, [`PUT ${PHOTO}`]: {} });
-    assert.deepEqual(await client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PATCH' }), { id: 'photo 1' });
-    assert.deepEqual(methodsSent(requests), ['PATCH', 'PUT']);
-    assert.equal(requests[1].body, requests[0].body);
-  }
-
-  const { client, requests } = scriptedClient({});
-  await assert.rejects(client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PATCH' }),
-    (error) => error.status === 404 && error.request === 'PUT /assets/photo%201');
-  assert.deepEqual(methodsSent(requests), ['PATCH', 'PUT']);
-});
-
-test('no other failure of PATCH leads to a second request, and PUT never turns into PATCH', async () => {
-  for (const answer of [{ status: 400 }, { status: 401 }, { status: 403 }, { status: 500 }, { status: 502 },
-    { body: 'not JSON' }, new TypeError('fetch failed')]) {
-    const { client, requests } = scriptedClient({ [`PATCH ${PHOTO}`]: answer, [`PUT ${PHOTO}`]: {} });
-    await assert.rejects(client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PATCH' }));
-    assert.deepEqual(methodsSent(requests), ['PATCH'], JSON.stringify(answer));
-  }
-  for (const status of [404, 405]) {
-    const { client, requests } = scriptedClient({ [`PUT ${PHOTO}`]: { status }, [`PATCH ${PHOTO}`]: {} });
-    await assert.rejects(client.updateAsset('photo 1', { description: 'A lake.' }, { method: 'PUT' }), { status });
-    assert.deepEqual(methodsSent(requests), ['PUT']);
+test('an asset update is one request with the given method, and a refusal says which', async () => {
+  for (const [method, status] of [['PATCH', 404], ['PATCH', 405], ['PATCH', 403], ['PUT', 404], ['PUT', 405]]) {
+    const { client, requests } = scriptedClient({ [`${method} ${PHOTO}`]: { status, body: '' } });
+    await assert.rejects(client.updateAsset('photo 1', { description: 'A lake.' }, { method }),
+      { name: 'ImmichApiError', status, request: `${method} /assets/photo%201` });
+    assert.equal(requests.length, 1);
   }
 });

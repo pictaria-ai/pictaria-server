@@ -107,6 +107,7 @@ test('profile edits during selection cannot change a reserved run; latest result
   const writes = [];
   const writeback = new CaptionWritebackService({ repo: h.repo, config: h.config, immich: {
     getAsset: async id => ({ id, type: 'IMAGE', exifInfo: { description: '' } }),
+    assetUpdateMethod: async () => 'PATCH',
     updateAsset: async (id, body) => writes.push({ id, ...body }),
   } });
   await writeback.pushOne(h.repo.captionWritebackNext(1)[0]);
