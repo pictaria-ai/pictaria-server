@@ -128,7 +128,16 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
         sendError(response, 400, 'invalid_job_request', validation.error);
         return true;
       }
-      const job = await createSmartAlbumJob({ immich, store, config: albumsConfig, enrichRepo, input: validation.value });
+      let job;
+      try {
+        job = await createSmartAlbumJob({ immich, store, config: albumsConfig, enrichRepo, input: validation.value });
+      } catch (error) {
+        if (error?.code === 'photos_refused') {
+          sendError(response, error.status, error.code, error.message);
+          return true;
+        }
+        throw error;
+      }
       sendJson(response, 201, { job });
       return true;
     }
@@ -170,6 +179,10 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
         }
         if (error?.code === 'stale_album_update') {
           sendError(response, 409, error.code, error.message);
+          return true;
+        }
+        if (error?.code === 'photos_refused') {
+          sendError(response, error.status, error.code, error.message);
           return true;
         }
         throw error;

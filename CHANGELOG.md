@@ -25,6 +25,22 @@ All notable changes to Pictaria Server are documented here. This project follows
   has no `PATCH` and still gets `PUT`, and so does an Immich whose version
   cannot be read. See
   [Immich compatibility](docs/IMMICH-COMPATIBILITY.md#other-compatibility-caveat).
+- Caption writeback pauses without using up any of a caption's five attempts
+  when Immich is unavailable, rejects the API key, denies access or asks
+  Pictaria to slow down (PIC-538).
+- When creating an album without a description, Pictaria leaves the description
+  out of the request to Immich (PIC-496).
+- A Smart Album update no longer removes old photos when Immich refuses the new
+  ones (PIC-553). One old photo stays for each refused one. If Immich refuses all
+  of them, nothing is removed and the album shows as not updating. Before, such
+  an update could shrink or empty the album and still count as a success.
+- A Smart Album update that Immich does not answer is tried again after
+  15 minutes, then after 1, 4 and 12 more hours, instead of only at the next
+  normal update (PIC-537). Meanwhile the album says **Waiting for Immich**.
+- A ranked Smart Album of at least 10 photos stays unchanged when an update would
+  replace more than half of it with photos that were already in Immich, as a
+  Smart Search rebuild can do (PIC-552). **Update anyway** applies the change once.
+  See [When an album stays unchanged](docs/ALBUMS.md#when-an-album-stays-unchanged).
 
 ### Development
 

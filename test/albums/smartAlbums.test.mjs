@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { extractAssets } from '../../src/immich.mjs';
+import { ImmichClient, extractAssets } from '../../src/immich.mjs';
 import {
   MAX_SMART_ALBUM_FILTER_ITEMS,
   MAX_SMART_ALBUM_ID_LENGTH,
@@ -1008,6 +1008,32 @@ test('searchAllAssets applies structured filters to smart search', async () => {
   assert.deepEqual(calls[0].tagIds, ['tag-1']);
 });
 
+test('createAlbum omits an absent or empty description and preserves a supplied one', async () => {
+  const bodies = [];
+  const immich = new ImmichClient({
+    baseUrl: 'http://immich.test',
+    fetchImpl: async (url, { method, body }) => {
+      assert.equal(method, 'POST');
+      assert.equal(new URL(url).pathname, '/api/albums');
+      bodies.push(JSON.parse(body));
+      return Response.json({ id: 'album-1' });
+    },
+  });
+  const albumName = 'album-1';
+  const assetIds = ['asset-1'];
+  const description = '  A supplied description.  ';
+  await immich.createAlbum({ albumName });
+  await immich.createAlbum({ albumName, assetIds, description: '' });
+  await immich.createAlbum({ albumName, assetIds, description: null });
+  await immich.createAlbum({ albumName, assetIds, description });
+  assert.deepEqual(bodies, [
+    { albumName, assetIds: [] },
+    { albumName, assetIds },
+    { albumName, assetIds },
+    { albumName, assetIds, description },
+  ]);
+});
+
 test('createSmartAlbumJob adds all assets in conservative batches', async () => {
   const addCalls = [];
   const immich = { getServerVersion,
@@ -1022,7 +1048,8 @@ test('createSmartAlbumJob adds all assets in conservative batches', async () => 
         },
       };
     },
-    async createAlbum() {
+    async createAlbum({ description }) {
+      assert.equal(description, 'Managed by Pictaria Smart Albums. Query: landscapes. All results.');
       return { id: 'album-1' };
     },
     async addAssetsToAlbum(albumId, assetIds) {
