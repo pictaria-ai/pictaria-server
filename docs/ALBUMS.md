@@ -32,21 +32,7 @@ people mode.
 
 Each filter collection accepts up to 25 entries; identifiers are limited to
 200 characters, as are names and location/camera values. Ranked searches are
-limited to 1,000 characters and album names to 200. Before preview, creation,
-or any later run, Pictaria checks the people × location × tag × page plan
-and rejects plans exceeding 500 Immich requests.
-This preflight estimates ordinary offset pagination; it does not reserve the
-extra requests needed for legacy date windows and visibility partitions. An
-older Immich run can therefore pass preflight and still reach the runtime
-limit: incomplete matching may be add-only, while incomplete exclusions or
-membership stop the run without changes.
-This happens before variant expansion, album creation, or other Immich work;
-saved rules are checked again on every manual and scheduled run. Actual reads
-also share a hard 500-request budget, including version lookup, legacy date
-windows, visibility partitions, statistics checks, and retries. Metadata
-responses share a 500,000-entry bound (including repeated parent/boundary
-samples), and reads are checked against a five-minute deadline before and
-after each bounded network request.
+limited to 1,000 characters and album names to 200.
 
 **Result Size** defaults to **All Matching Photos**. Filtered and search rules
 read until Immich reports a complete result. If the configured reading bound is
@@ -60,6 +46,32 @@ the first results plus honest counts before anything is created.
 Creating the rule does the first fill immediately: the Immich album is
 created, the current matches are added, and the rule joins **Managed
 Albums** with its run stats.
+
+### How large a rule can be
+
+A rule can need at most **500 searches** in Immich. A text search is one
+search. A filter-only rule needs one search for every combination of its
+cities, its countries, its tags, and its people when they match **any**:
+17 cities is 17 searches, and 6 tags × 10 cities is 60. These are added on
+top:
+
+- one search for each blanket-exclusion tag;
+- one to look up the tags in Immich, unless the exclusion list is empty;
+- one to read the photos already in the album.
+
+So a rule with one tag, 17 cities, and the default exclusion needs 20. Preview,
+create, and every update use this same count, before any request to Immich. A
+rule above the limit is refused, also when its Result Size has a **Limit**.
+
+How many photos each search returns isn't known in advance, so Pictaria also
+counts while it reads. One preview, create, or update can make 500 requests,
+take 5 minutes, and read 500,000 photos. The 500 requests include every result
+page, the version lookup, and the extra date windows, visibility partitions,
+statistics checks, and retries that Immich before 3.1 needs, so a large rule
+reaches the limit sooner there. The 500,000 photos include photos returned more
+than once. Time is checked before and after each request. An update that
+reaches one of these limits stops before its first change and leaves the album
+as it is.
 
 ## Three kinds of rule
 
@@ -120,8 +132,8 @@ Scheduled and manual runs normally sync the album to the current matches.
   Best of stats — is stored on the rule and returned by the API.
 - Reconciliation is fail-closed. Malformed pagination records an error and
   changes no album membership. A trustworthy All-results traversal that reaches
-  its reading limit is safely additive: matching photos found so far can be added,
-  but no existing member is removed. A deliberate Top-N limit or Best-of cutoff
+  its page limit (`ALBUMS_MAX_SEARCH_PAGES`) is safely additive: matching photos
+  found so far can be added, but no existing member is removed. A deliberate Top-N limit or Best-of cutoff
   is still a complete selection, subject to the size check below.
 
 ### When an album stays unchanged
@@ -149,6 +161,29 @@ Wait until the rebuild finishes before running or resuming them. With the
 recommended permissions, Pictaria cannot tell when Immich is rebuilding.
 A partly rebuilt search can fill a fixed-size album with different photos
 without changing its size, so this check cannot catch that case.
+
+### When an album is not updating
+
+If an update fails, Pictaria shows it in three places:
+
+- the album's row under **Managed Albums** says **Not updated since** the date
+  of the last successful update, with the reason. An album whose first update
+  failed says **Never updated**;
+- a line above the list names every album that is not updating. Choose a name to
+  go to its row;
+- the **Albums** card on the home page shows an amber dot and the number, for
+  example "6 albums · 4 not updating".
+
+The line and the number also include albums that a size check left unchanged.
+They leave out paused albums, because nobody expects those to update. A paused
+album still shows its last error in its row.
+
+After most errors Pictaria tries again at the next scheduled update; choose
+**Run** to try sooner. If a rule is too large, trying again rarely helps, and the
+filters of a saved rule can't be changed. Create a new album with fewer people,
+tags, cities, or countries. That makes a new Immich album, so select it in
+Pictaria Frame if the old one was shown there. Then delete the old rule. Its
+Immich album and photos stay until you remove them in Immich.
 
 ### Search results and pagination
 
@@ -186,8 +221,8 @@ guarantee an atomic snapshot if the library changes concurrently.
 
 Exclusions and existing membership must be fully read before any additions or
 removals. On legacy versions these reads explicitly include timeline, archive,
-and hidden visibility. A limit affecting only matching may return completed
-windows for add-only synchronization, with a warning. More than 1,000 photos
+and hidden visibility. A per-search limit affecting only matching may return
+completed windows for add-only synchronization, with a warning. More than 1,000 photos
 in an indivisible millisecond interval cannot be read safely through this
 legacy API: the run reports that their capture times are too close together
 and leaves the album unchanged. Updating Immich to 3.1+ avoids that legacy
@@ -279,7 +314,7 @@ that slice, ready to preview and create — same pipeline, same rules.
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `ALBUMS_SEARCH_PAGE_SIZE` | `1000` | Page size for ordinary paging. Legacy metadata windows always request 1,000. |
-| `ALBUMS_MAX_SEARCH_PAGES` | `25` | Ordinary pages per search. A legacy metadata traversal/visibility partition instead allows up to `4 × value + 4` requests, including count checks and a retry, to accommodate window splitting. All reads still share the fixed 500-request run budget. |
+| `ALBUMS_MAX_SEARCH_PAGES` | `25` | Ordinary pages per search. A legacy metadata traversal/visibility partition instead allows up to `4 × value + 4` requests, including count checks and a retry, to accommodate window splitting. All reads still share the fixed 500-request run budget. The value doesn't change [how large a rule can be](#how-large-a-rule-can-be). |
 
 Result Size itself is per-rule (default 50, maximum 5000).
 
@@ -288,7 +323,10 @@ Result Size itself is per-rule (default 50, maximum 5000).
 Authentication follows the server-wide rule — required whenever
 `APP_PASSWORD` is set. Under `/api/albums`:
 
-- `GET /api/albums/jobs` — all rules with their stats.
+- `GET /api/albums/jobs` — all rules with their stats. `notUpdating` is true
+  for a scheduled rule whose last update failed or was held; `refusedByLimit`
+  is true when a limit on searches, requests, time, or photos was the reason.
+  Both are worked out for the response and are not stored.
 - `POST /api/albums/jobs` — create a rule (creates the album and does
   the first fill).
 - `PATCH /api/albums/jobs/:id` — edit schedule, pause/resume, Result

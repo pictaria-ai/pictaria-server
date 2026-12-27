@@ -345,8 +345,9 @@
       try {
         const { jobs } = await api('/api/albums/jobs');
         const scheduled = jobs.filter((job) => job.smart && job.enabled && !job.scheduleQuarantined).length;
-        setStatus('albums', jobs.length ? 'ok' : '', jobs.length
-          ? `${jobs.length} album${jobs.length === 1 ? '' : 's'} · ${scheduled} scheduled`
+        const notUpdating = jobs.filter((job) => job.notUpdating).length;
+        setStatus('albums', notUpdating ? 'warn' : jobs.length ? 'ok' : '', jobs.length
+          ? `${jobs.length} album${jobs.length === 1 ? '' : 's'} · ${notUpdating ? `${notUpdating} not updating` : `${scheduled} scheduled`}`
           : 'No smart albums yet');
       } catch (error) {
         if (!error.unauthorized) setStatus('albums', 'bad', 'Unavailable');

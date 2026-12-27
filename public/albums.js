@@ -38,6 +38,7 @@ const elements = {
   intervalInput: document.querySelector('#intervalInput'),
   jobCount: document.querySelector('#jobCount'),
   jobsList: document.querySelector('#jobsList'),
+  jobsNotice: document.querySelector('#jobsNotice'),
   makeInput: document.querySelector('#makeInput'),
   maxResultsInput: document.querySelector('#maxResultsInput'),
   modelInput: document.querySelector('#modelInput'),
@@ -301,7 +302,8 @@ async function runJob(jobId, updateAnyway = null) {
     );
     await loadJobs();
   } catch (error) {
-    if (error.status !== 401 && state.jobs?.some(job => job.id === jobId && job.lastHold)) {
+    // The failure is recorded on the rule: show it in the row right away.
+    if (error.status !== 401) {
       await loadJobs();
     }
     handleError(error);
@@ -401,6 +403,9 @@ function renderJobs(jobs) {
   state.jobs = jobs;
   elements.jobCount.textContent = String(jobs.length);
   elements.jobsList.textContent = '';
+  const sort = JOB_SORTS[document.querySelector('#jobSort')?.value] ?? JOB_SORTS.name;
+  const sortedJobs = jobs.toSorted(sort);
+  renderJobsNotice(sortedJobs.filter((job) => job.notUpdating));
 
   if (jobs.length === 0) {
     const empty = document.createElement('p');
@@ -410,16 +415,52 @@ function renderJobs(jobs) {
     return;
   }
 
-  const sort = JOB_SORTS[document.querySelector('#jobSort')?.value] ?? JOB_SORTS.name;
-  for (const job of jobs.toSorted(sort)) {
+  for (const job of sortedJobs) {
     elements.jobsList.append(renderJob(job));
   }
+}
+
+// Names every scheduled album whose last update failed or was held back. The
+// home page shows the same number.
+function renderJobsNotice(jobs) {
+  elements.jobsNotice.hidden = jobs.length === 0;
+  elements.jobsNotice.textContent = '';
+  if (jobs.length === 0) {
+    return;
+  }
+
+  const dot = document.createElement('span');
+  dot.className = 'p-dot warn';
+  const message = document.createElement('span');
+  const label = document.createElement('strong');
+  label.textContent = `${jobs.length} album${jobs.length === 1 ? ' is' : 's are'} not updating:`;
+  message.append(label, ' ');
+  for (const [index, job] of jobs.entries()) {
+    const link = document.createElement('a');
+    link.href = `#job-${encodeURIComponent(job.id)}`;
+    link.textContent = job.albumName;
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      showJobRow(job.id);
+    });
+    message.append(link, index < jobs.length - 1 ? ', ' : '.');
+  }
+  elements.jobsNotice.append(dot, message);
+}
+
+function showJobRow(jobId) {
+  const row = document.getElementById(`job-${jobId}`);
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  row?.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  row?.focus({ preventScroll: true });
 }
 document.querySelector('#jobSort')?.addEventListener('change', () => renderJobs(state.jobs ?? []));
 
 function renderJob(job) {
   const row = document.createElement('article');
   row.className = 'job-row';
+  row.id = `job-${job.id}`;
+  row.tabIndex = -1;
 
   const detail = document.createElement('div');
   const title = document.createElement('div');
@@ -444,7 +485,7 @@ function renderJob(job) {
   );
   meta.append(
     metaRow(
-      job.lastHold
+      job.lastHold || job.lastError
         ? `Last success: ${formatDate(job.lastSuccessAt)}`
         : `Last run: ${formatDate(job.lastSuccessAt || job.lastRunAt)}`,
       `Added: ${job.lastResult?.addedCount ?? 0}`,
@@ -464,11 +505,6 @@ function renderJob(job) {
     const warn = metaSpan(warning);
     warn.className = 'p-error';
     meta.append(warn);
-  }
-  if (job.lastError) {
-    const error = metaSpan(job.lastError);
-    error.className = 'p-error';
-    meta.append(error);
   }
 
   detail.append(title, query, meta);
@@ -522,6 +558,15 @@ function renderJob(job) {
   );
 
   row.append(detail, controls);
+  if (job.lastError) {
+    const failure = document.createElement('div');
+    failure.className = 'job-failed';
+    failure.setAttribute('role', 'status');
+    const label = document.createElement('strong');
+    label.textContent = job.lastSuccessAt ? `Not updated since ${formatDay(job.lastSuccessAt)}.` : 'Never updated.';
+    failure.append(label, ' ', describeJobFailure(job));
+    row.append(failure);
+  }
   if (job.lastHold) {
     const warning = document.createElement('div');
     warning.className = 'job-hold';
@@ -537,6 +582,15 @@ function renderJob(job) {
     row.append(warning);
   }
   return row;
+}
+
+function describeJobFailure(job) {
+  const reason = /[.!?]$/.test(job.lastError) ? job.lastError : `${job.lastError}.`;
+  // An album refused by a limit would most likely be refused again.
+  if (job.refusedByLimit || !job.notUpdating || !job.nextRunAt) {
+    return reason;
+  }
+  return `${reason} Pictaria tries again on ${formatDay(job.nextRunAt)}. Choose Run to try sooner.`;
 }
 
 async function schedulePeopleSearch() {
@@ -1391,6 +1445,13 @@ function formatDate(value) {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+// "August 14", with the year once the day alone would be ambiguous.
+function formatDay(value) {
+  const date = new Date(value);
+  const withYear = Math.abs(Date.now() - date.getTime()) > 330 * 24 * 60 * 60 * 1000;
+  return date.toLocaleDateString([], { month: 'long', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}) });
 }
 
 function formatFilterDate(value) {

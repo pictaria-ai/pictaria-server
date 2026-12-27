@@ -9,11 +9,34 @@ const MAX_REQUESTS = MAX_ALBUM_READ_REQUESTS;
 const MAX_ITEMS = 500_000;
 const DEADLINE_MS = 5 * 60_000;
 
+// Ends every message about a saved album that a limit refused or stopped.
+// All reading finishes before the first write, so its photos stay.
+export const SAVED_ALBUM_KEPT = 'Photos already in this album stay.';
+const SAVED_ALBUM_LIMIT_MESSAGES = {
+  requests: 'The update stopped at 500 Immich requests, the most one update can make. '
+    + `Create a new album with fewer people, tags, cities or countries. ${SAVED_ALBUM_KEPT}`,
+  time: 'The update stopped after 5 minutes, the longest one update can take. '
+    + 'Immich may be busy, so choose Run to try again. If it happens again, '
+    + `create a new album with fewer people, tags, cities or countries. ${SAVED_ALBUM_KEPT}`,
+  items: 'The update stopped at 500,000 photos, the most one update can read. '
+    + `Create a new album with fewer people, tags, cities or countries, or a shorter date range. ${SAVED_ALBUM_KEPT}`,
+};
+// Preview and create: there is no saved album yet.
+const LIMIT_MESSAGES = {
+  requests: 'Smart Album reading reached its request or time limit.',
+  time: 'Smart Album reading reached its request or time limit.',
+  items: 'Smart Album reading reached its response-item limit.',
+};
+
 class ReadLimitError extends UpstreamPaginationError {}
 
-export function albumReadConfig(config) {
+export function albumReadConfig(config, { savedAlbum = false } = {}) {
   if (config[CONTEXT]) return config;
-  return { ...config, [CONTEXT]: { requests: 0, items: 0, started: performance.now(), versions: new WeakMap() } };
+  return { ...config, [CONTEXT]: { savedAlbum, requests: 0, items: 0, started: performance.now(), versions: new WeakMap() } };
+}
+
+function readLimitError(state, limit) {
+  return new ReadLimitError((state.savedAlbum ? SAVED_ALBUM_LIMIT_MESSAGES : LIMIT_MESSAGES)[limit]);
 }
 
 function context(config) {
@@ -23,19 +46,18 @@ function context(config) {
 
 export async function albumRead(config, read) {
   const state = context(config);
-  if (state.requests >= MAX_REQUESTS || performance.now() - state.started >= DEADLINE_MS) {
-    throw new ReadLimitError('Smart Album reading reached its request or time limit.');
-  }
+  if (state.requests >= MAX_REQUESTS) throw readLimitError(state, 'requests');
+  if (performance.now() - state.started >= DEADLINE_MS) throw readLimitError(state, 'time');
   state.requests++;
   const response = await read();
-  if (performance.now() - state.started >= DEADLINE_MS) throw new ReadLimitError('Smart Album reading reached its time limit.');
+  if (performance.now() - state.started >= DEADLINE_MS) throw readLimitError(state, 'time');
   return response;
 }
 
 function recordItems(config, count) {
   const state = context(config);
   state.items += count;
-  if (state.items > MAX_ITEMS) throw new ReadLimitError('Smart Album reading reached its response-item limit.');
+  if (state.items > MAX_ITEMS) throw readLimitError(state, 'items');
 }
 
 async function serverVersion(immich, config) {
