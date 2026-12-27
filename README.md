@@ -262,7 +262,7 @@ purposes. The license does not grant trademark rights in the Pictaria name or
 logos, or permission to present a derived product as official or endorsed by
 Pictaria.
 
-## Curate development preview
+## Curate
 
 Use [Curate](docs/ENRICH.md#review-data-model-curate) at `/curate.html` to
 review photos and Stacks. [Keep best and Undo](docs/CURATE-DECISIONS.md)

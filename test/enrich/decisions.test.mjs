@@ -370,6 +370,27 @@ test('Keep best has one receipt and two jobs, and only its exact Undo replays ac
   });
 });
 
+test('Undo preserves later AI tags and its receipt replays after expiry and a newer Frame Hide', async () => {
+  await fixture(async f => {
+    f.seed();
+    const { receipt } = f.review.applyDecision({ action: 'selection', assetIds: IDS, keepers: [IDS[0]] });
+    const payload = undoPayload(receipt);
+    f.repo.db.prepare("INSERT INTO asset_tags(asset_id,tag,source,created_at) VALUES(?,'ai/scene/new','ai','now')").run(IDS[0]);
+    const restored = f.repo.decisions.applyUndo(payload);
+    assert.deepEqual(local(f, IDS[0]), ['ai/scene/new']);
+
+    await f.review.frameDecision(IDS[1], 'frame_hide');
+    await f.restart();
+    const jobs = f.repo.pendingSyncJobCount();
+    assert.deepEqual(f.repo.decisions.applyUndo(payload, receipt.undo.expiresAt + 1), restored);
+    assert.equal(f.repo.pendingSyncJobCount(), jobs);
+    assert.deepEqual(local(f, IDS[0]), ['ai/scene/new']);
+    assert.deepEqual(local(f, IDS[1]), ['frame/never-show']);
+    await f.drain();
+    assert.deepEqual([...f.immich.assets.get(IDS[1])], ['frame/never-show']);
+  });
+});
+
 test('unredeemed Undo expires at 30 minutes and later human edits veto the whole selection', async () => {
   for (const later of ['expired', 'frame_favorite', 'frame_hide']) await fixture(async f => {
     f.seed();
