@@ -1,4 +1,4 @@
-import { ImmichApiError } from '../immich.mjs';
+import { ImmichApiError, isSystemicImmichError } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto, reportsPhotoMissing } from './missingPhoto.mjs';
@@ -102,11 +102,7 @@ export class AiTagSyncService {
         settle();
       } catch (error) {
         const message = this.diagnostic(error);
-        // Permission, connectivity, overload and server errors pause the lane
-        // without burning retries on thousands of individual photos.
-        const systemic = error.code !== 'immich_tag_inconsistent' && (
-          !(error instanceof ImmichApiError) || error.status == null
-          || [401, 403, 408, 429].includes(error.status) || error.status >= 500);
+        const systemic = error.code !== 'immich_tag_inconsistent' && isSystemicImmichError(error);
         if (!systemic) {
           for (const item of stage === 'read' ? (attempted ? [attempted] : []) : active) {
             if (error.code === 'immich_tag_inconsistent' && !error.assetIds.includes(item.assetId)) {

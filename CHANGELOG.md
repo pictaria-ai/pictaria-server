@@ -25,6 +25,11 @@ All notable changes to Pictaria Server are documented here. This project follows
   has no `PATCH` and still gets `PUT`, and so does an Immich whose version
   cannot be read. See
   [Immich compatibility](docs/IMMICH-COMPATIBILITY.md#other-compatibility-caveat).
+- Caption writeback pauses without using up any of a caption's five attempts
+  when Immich is unavailable, rejects the API key, denies access or asks
+  Pictaria to slow down (PIC-538).
+- When creating an album without a description, Pictaria leaves the description
+  out of the request to Immich (PIC-496).
 - A Smart Album update no longer removes old photos when Immich refuses the new
   ones (PIC-553). One old photo stays for each refused one. If Immich refuses all
   of them, nothing is removed and the album shows as not updating. Before, such
