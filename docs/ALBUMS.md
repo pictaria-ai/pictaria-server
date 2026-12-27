@@ -19,11 +19,12 @@ A rule needs an album name and at least one match criterion:
   or **any**, or **Only this person** to keep photos where the chosen
   person appears alone), tags (**all** or **any**), city/neighborhood,
   state/region, country (cities and countries accept several values,
-  matched as OR), camera make and model, and a taken-date range.
+  matched as OR), camera make and model, a taken-date range, and
+  [months of every year](#months-of-every-year).
 
 The two combine (text search AND filters), with restrictions the
 builder rejects with clear messages: the **any**/OR match modes for
-multiple people or tags, multiple cities, multiple countries, and
+multiple people or tags, multiple cities, multiple countries, months, and
 **Only this person** all work only in filter-only rules — no text
 search alongside them. Multiple countries also can't be combined with
 a city or state (which country would the city belong to?), and **Only
@@ -46,6 +47,38 @@ the first results plus honest counts before anything is created.
 Creating the rule does the first fill immediately: the Immich album is
 created, the current matches are added, and the rule joins **Managed
 Albums** with its run stats.
+
+### Months of every year
+
+**Months, every year** limits a filter-only rule to some months, whatever the
+year: tick December for "every December". Any mix works. Four buttons tick a
+season of three months each, and a second click takes them away again. Only the
+months are saved, so Dec–Feb is winter in the north and summer in the south.
+Tick none for the whole year. With **Taken From** or **Taken To**, both must
+match.
+
+The month is the one on the calendar where the photo was taken, as Immich and
+Insights show it. A photo taken in California at 11 PM on December 31 counts as
+December, although it was already January in other places. Immich gives every
+photo a date: a scan without a capture date has the date of its file until you
+correct it in Immich, and the next update then moves the photo.
+
+The album's row shows the months as "Every year: Dec–Feb". They can't be changed
+later; create a new album instead.
+
+Immich can't search by month. With Immich 3.1 or later, Pictaria reads the
+newest photos first and skips from one chosen month to the end of the next
+earlier one, so it reads only part of the library. That includes versions newer
+than the ones Pictaria was checked with. It skips only while Immich returns the
+photos in that order. If the order changes after a skip, or a photo has no
+readable date, the update stops and the album stays as it is. Before 3.1, and
+when the version is unknown, Pictaria reads every photo that matches the other
+filters.
+
+If the saved months can't be read, or stand next to a text search or Best of, for
+example in a file that was edited by hand, that rule stops. Its row says so, and **Run** and
+**Review & enable** are refused. It never turns into a rule for the whole year,
+and other rules keep working.
 
 ### How large a rule can be
 
@@ -78,11 +111,12 @@ it is. Adding and removing photos afterwards takes extra requests and time, whic
 these limits don't count.
 
 With Immich 3.1 or later, each search also has its own limit of 25 pages
-(`ALBUMS_MAX_SEARCH_PAGES`), which is 25,000 photos by default. Several searches
-together can fill an album with more than that, but reading it back is one search,
-so the next update stops with "exceeded its 25-page traversal limit". Raise the
-setting if you want an album that large. Older versions are read in date windows
-with a [limit of their own](#configuration).
+(`ALBUMS_MAX_SEARCH_PAGES`), which is 25,000 photos by default. In a rule with
+months the 25 pages count again after each skip. So a rule with months, or several
+searches together, can fill an album with more than that, but reading it back is one
+search, and the next update stops with "exceeded its 25-page traversal limit".
+Raise the setting if you want an album that large. Older versions are read in date
+windows with a [limit of their own](#configuration).
 
 ## Three kinds of rule
 
@@ -383,9 +417,12 @@ Authentication follows the server-wide rule — required whenever
   refused some photos: how many it refused, and how many old ones stayed.
 - `POST /api/albums/jobs` — create a rule (creates the album and does
   the first fill). `502 photos_refused` if Immich refused every photo; the rule
-  and its empty album stay.
+  and its empty album stay. `filters.months` is a list of whole numbers from 1
+  to 12, for every year; leave it out for the whole year. Any other list, or
+  months together with a text search or Best of, is refused.
 - `PATCH /api/albums/jobs/:id` — edit schedule, pause/resume, Result
-  Size; shortening an interval reschedules from the last run.
+  Size; shortening an interval reschedules from the last run. Enabling a rule
+  whose saved months can't be read returns `409 months_unreadable`.
 - `DELETE /api/albums/jobs/:id` — delete the rule record (the Immich
   album stays).
 - `POST /api/albums/jobs/:id/run` — run now (`409 job_running` if it
