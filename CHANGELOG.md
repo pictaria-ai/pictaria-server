@@ -150,6 +150,9 @@ All notable changes to Pictaria Server are documented here. This project follows
   fields when Immich explicitly returns `null`, preventing stale grouping evidence.
   Fields absent from a partial response still preserve their cached values.
 
+- When Immich refuses to change the AI tags of one photo, the other photos in
+  the same batch no longer lose a sync attempt or miss their tags (PIC-548).
+
 ## 1.2.7 - 2026-12-26
 
 This patch makes Smart Albums, Enrich, Curate and Insights work better with
