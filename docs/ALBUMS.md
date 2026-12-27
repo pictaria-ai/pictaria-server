@@ -137,6 +137,9 @@ Scheduled and manual runs normally sync the album to the current matches.
   metadata or tags changed, photos that fell below a ranked cap, and
   photos added to the album **by hand in Immich** — the album belongs to
   its rule.
+- If Immich refuses a new photo, one old photo stays in its place, so the
+  album keeps its size. See
+  [When Immich refuses photos](#when-immich-refuses-photos).
 - The rule's card shows the matched, added, and removed counts plus a
   Best of summary (confirmed, unconfirmed dropped, not yet enriched);
   the full run record — skipped counts, warnings, and the complete
@@ -145,33 +148,54 @@ Scheduled and manual runs normally sync the album to the current matches.
   changes no album membership. A trustworthy All-results traversal that reaches
   its page limit (`ALBUMS_MAX_SEARCH_PAGES`) is safely additive: matching photos
   found so far can be added, but no existing member is removed. A deliberate Top-N limit or Best-of cutoff
-  is still a complete selection, subject to the size check below.
+  is still a complete selection, subject to the checks below.
 
 ### When an album stays unchanged
 
-For **ranked text search** and **Best of**, Pictaria compares the final
-selection after exclusions with the current album size, before adding or
-removing anything. If fewer than half as many photos would remain, Pictaria
-leaves the entire album alone. A 120-photo album can update to 60 or 100
-photos, but an update to 40 waits. This checks the final size even when new
-photos replace old ones. Filter-only rules skip this check.
+Before adding or removing anything, Pictaria checks the final selection after
+exclusions. If one of these two checks stops the update, the entire album stays
+as it is. Filter-only rules skip both checks.
+
+- **Size**, for **ranked text search** and **Best of**: fewer than half as many
+  photos would remain. A 120-photo album can update to 60 or 100 photos, but an
+  update to 40 waits. This checks the final size even when new photos replace
+  old ones.
+- **Swap**, for **ranked text search** in an album of at least 10 photos: more
+  than half of the album would be replaced by photos that were already in Immich
+  at the last successful update. That is what a partly rebuilt Smart Search looks
+  like: the album stays full, but with other photos. Photos added to Immich since
+  that update don't count, so a large new import can still change the album.
+  Best of skips this check, because your own tags and captions confirm its photos.
 
 **Managed Albums** shows the reason under the rule. The server log records
 it too. The counts from the last successful run stay visible, and the next
-scheduled run still checks the size. Use **Run** to check again sooner.
+scheduled run checks again. Use **Run** to check again sooner.
 
 - If no photos match, wait for search to recover or check the rule. You
   cannot approve an empty result.
-- If the smaller selection is intentional, for example after lowering
-  **Limit**, choose **Update anyway**. Pictaria checks the photos again
-  and applies only that change, once. If the album or selection changed,
-  review the new result first.
+- If you expect the change, for example after lowering **Limit** or after
+  choosing another Immich search model, choose **Update anyway**. Pictaria
+  checks the photos again and applies only that change, once. If the album or
+  selection changed, review the new result first.
 
 **Before rebuilding Immich Smart Search**, pause ranked and Best of rules.
 Wait until the rebuild finishes before running or resuming them. With the
-recommended permissions, Pictaria cannot tell when Immich is rebuilding.
-A partly rebuilt search can fill a fixed-size album with different photos
-without changing its size, so this check cannot catch that case.
+recommended permissions, Pictaria cannot tell when Immich is rebuilding. The
+checks catch the big changes, but a search that is missing only some photos can
+still change up to half of an album.
+
+### When Immich refuses photos
+
+Immich answers for each photo that Pictaria adds. If it refuses some, the update
+still counts: for each refused photo, one photo that would have been removed
+stays, the newest first. The row says **Partly updated** with the numbers. In an
+album without a limit, a photo that no longer matches can therefore stay until
+the next update. A photo with a blanket-exclusion tag never stays this way, and
+neither does one that you marked "never show" in Pictaria.
+
+If Immich refuses every new photo, nothing is removed and the album shows as not
+updating. Pictaria tries again at the next scheduled update; choose **Run** to
+try sooner. A photo that is already in the album is not a refusal.
 
 ### When an album is not updating
 
@@ -185,16 +209,29 @@ If an update fails, Pictaria shows it in three places:
 - the **Albums** card on the home page shows an amber dot and the number, for
   example "6 albums · 4 not updating".
 
-The line and the number also include albums that a size check left unchanged.
+The line and the number also include albums that a
+[check](#when-an-album-stays-unchanged) left unchanged.
 They leave out paused albums, because nobody expects those to update. A paused
 album still shows its last error in its row.
 
-After most errors Pictaria tries again at the next scheduled update; choose
-**Run** to try sooner. If a limit was the reason, trying again rarely helps, and the
-filters of a saved rule can't be changed. Create a new album with fewer people,
-tags, cities, or countries. That makes a new Immich album, so select it in
-Pictaria Frame if the old one was shown there. Then delete the old rule. Its
-Immich album and photos stay until you remove them in Immich.
+If Immich gave no usable answer, Pictaria first tries again by itself after
+15 minutes, then after 1, 4, and 12 more hours. Until the last of these tries
+the row says **Waiting for Immich** with the reason and the time of the next
+one, and the album isn't counted as not updating. This covers a timeout or lost
+connection, maintenance mode, searches that Immich doesn't offer at the moment
+(404), too many requests (429), a request timeout (408), and server errors (5xx).
+If the last try fails too, the album shows as not updating, and the next update
+comes one normal interval after the first one that failed. If you choose **Run**
+and that run fails too, the waits start again from 15 minutes. Changing the
+interval or pausing the rule ends them.
+
+After other errors, for example a rejected API key, Pictaria tries again at the
+next scheduled update; choose **Run** to try sooner. If a limit was the reason,
+trying again rarely helps, and the filters of a saved rule can't be changed.
+Create a new album with fewer people, tags, cities, or countries. That makes a
+new Immich album, so select it in Pictaria Frame if the old one was shown there.
+Then delete the old rule. Its Immich album and photos stay until you remove them
+in Immich.
 
 ### Search results and pagination
 
@@ -248,11 +285,11 @@ reader.
 ### Scheduling
 
 A rule can refresh itself every 1–365 days (default 7).
-The scheduler checks every minute for due rules; a failed run records
-its error on the card and stays on schedule, so a flaky night doesn't
-stop future refreshes. Rules can be paused and resumed, and each rule's
-**Run** button starts a sync immediately — a rule already running
-(either path) is not started twice.
+The scheduler checks every minute for due rules. A failed run records
+its error on the card and stays on schedule; if Immich didn't answer, a few
+[earlier tries](#when-an-album-is-not-updating) come first. Rules can be
+paused and resumed, and each rule's **Run** button starts a sync
+immediately — a rule already running (either path) is not started twice.
 
 Schedules are confirmed for the Pictaria installation that created them.
 After the upgrade that introduces this safeguard, all previously enabled
@@ -279,7 +316,8 @@ for the complete display behavior.
 
 Smart Albums remove photos carrying blanket-exclusion tags on the next
 complete update and never re-add them while they remain excluded. When a
-size check holds an update, even those photos stay in the Immich album.
+check holds an update, or Immich refuses every new photo, even those photos
+stay in the Immich album.
 Pictaria Frame still enforces `frame/never-show` independently.
 
 **Blanket Exclusion** in the rule builder replaces that default with
@@ -300,7 +338,8 @@ while the list was never configured.
 - **A failed first fill self-heals.** The rule record is saved before
   photos are added, so if Immich hiccups partway through the initial
   add, the rule and album stay with the error on the card — and the
-  next run (scheduled or **Run**) reconciles membership to the rule.
+  next run (scheduled, an earlier try, or **Run**) reconciles membership to
+  the rule.
 - **Deleting a rule deletes only Pictaria's rule record.** The Immich
   album — and every photo in it — stays. Remove the album in Immich if
   you no longer want it.
@@ -335,11 +374,16 @@ Authentication follows the server-wide rule — required whenever
 `APP_PASSWORD` is set. Under `/api/albums`:
 
 - `GET /api/albums/jobs` — all rules with their stats. `notUpdating` is true
-  for a scheduled rule whose last update failed or was held; `refusedByLimit`
+  for a scheduled rule whose last update failed or was held; `waitingForImmich`
+  is true while a failed update waits for one of its earlier tries, and then
+  `notUpdating` is true only if the album is also held; `refusedByLimit`
   is true when a limit on searches, requests, time, or photos was the reason.
-  Both are worked out for the response and are not stored.
+  All three are worked out for the response and are not stored.
+  `lastResult.refusedCount` and `lastResult.keptCount` appear only when Immich
+  refused some photos: how many it refused, and how many old ones stayed.
 - `POST /api/albums/jobs` — create a rule (creates the album and does
-  the first fill).
+  the first fill). `502 photos_refused` if Immich refused every photo; the rule
+  and its empty album stay.
 - `PATCH /api/albums/jobs/:id` — edit schedule, pause/resume, Result
   Size; shortening an interval reschedules from the last run.
 - `DELETE /api/albums/jobs/:id` — delete the rule record (the Immich
@@ -349,7 +393,8 @@ Authentication follows the server-wide rule — required whenever
   proposed change. When `job.lastHold.confirmation` contains a string,
   send it as `{"updateAnyway":"…"}` to approve that change once. A changed
   selection returns a new hold for review. An expired confirmation returns
-  `409 stale_album_update`.
+  `409 stale_album_update`. `502 photos_refused` means that Immich refused every
+  new photo and nothing was removed.
 - `POST /api/albums/preview` — dry-run a search without creating
   anything.
 - `GET /api/albums/people?name=` / `GET /api/albums/tags` — pickers for

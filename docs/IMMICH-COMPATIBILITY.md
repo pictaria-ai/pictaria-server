@@ -284,7 +284,8 @@ photos from Immich 2.7.5 and 3.4.3 to 4.0.1 in place. Photo IDs, albums, tags
 and API keys survived the move from Postgres 14 to 19. Immich 4.0.1 also ran
 on Postgres 14 with VectorChord 0.4.3. While the database was offline, Smart
 Album runs failed without changing the albums. The next attempt was a full
-interval later (seven days by default).
+interval later (seven days by default). From Pictaria Server 1.3, the
+[first new try](ALBUMS.md#when-an-album-is-not-updating) comes after 15 minutes.
 
 ### Rebuilding Smart Search
 
@@ -301,14 +302,18 @@ than half its current size. A 120-photo album can update to 60 photos, but
 an update to 40 waits. **Managed Albums** explains why. **Update anyway**
 approves one nonempty selection. Use it only if you expect that drop.
 
+From Pictaria Server 1.3, a ranked album of at least 10 photos also waits when
+an update would replace more than half of it with photos that were already in
+Immich. Best of albums do not have this second check.
+
 A held update leaves even newly excluded photos in the Immich album.
 Pictaria Frame still enforces `frame/never-show` independently.
 See [what a Smart Album run does](ALBUMS.md#what-a-run-does).
 
 The [recommended API key](#api-key-permissions) cannot read Immich's
 administrative queue, so Pictaria cannot wait for a rebuild automatically.
-A partly rebuilt search can still fill a 50-photo album with 50 different
-photos. Keep these rules paused until the whole library is searchable.
+A partly rebuilt search can still replace up to half of a ranked album, or more
+of a Best of album. Keep these rules paused until the whole library is searchable.
 
 ## Before upgrading Immich
 

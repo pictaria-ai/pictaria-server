@@ -73,6 +73,11 @@ export class SmartAlbumScheduler {
         return; // shutting down — remaining due jobs run on the next boot
       }
       try {
+        // A Run or a change can have come first while other albums updated.
+        const current = await this.store.getJob(job.id);
+        if (!current || !jobIsDue(current, now)) {
+          continue;
+        }
         // Single-flight lives in runSmartAlbumJob itself, shared with manual
         // API runs — a job already running (either path) throws job_running.
         await runSmartAlbumJob({
@@ -81,6 +86,7 @@ export class SmartAlbumScheduler {
           config: this.config,
           enrichRepo: this.enrichRepo,
           jobId: job.id,
+          scheduled: true,
         });
       } catch (error) {
         if (error?.code === 'job_running') {
