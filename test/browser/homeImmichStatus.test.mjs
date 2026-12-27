@@ -55,7 +55,7 @@ const FIXTURE_FETCH = `
       '/api/session': { authenticated: true },
       '/api/support/status': {},
       '/api/enrich/status': { enabled: true, library: { enrichedTotal: 1240, curatedTotal: 312 } },
-      '/api/albums/jobs': { jobs: [] },
+      '/api/albums/jobs': { jobs: Array.from({ length: 6 }, (_, i) => ({ notUpdating: i < 4 })) },
       '/api/insights': {},
       '/api/frame/status': { frameConnected: false },
       '/api/frame/stats': { ledgerAvailable: false },
@@ -91,7 +91,7 @@ async function openHome(page, base, fixture) {
   })`);
 }
 
-test('the home page names the permissions an Immich key is missing', { timeout: 60000 }, async (t) => {
+test('the home page distinguishes Immich warnings, missing permissions and incompatibilities', { timeout: 60000 }, async (t) => {
   if (!findChrome()) return t.skip('Chrome required');
   const track = cleanupAfter(t);
   const fixture = track(await startFixtureServer());
@@ -131,11 +131,23 @@ test('the home page names the permissions an Immich key is missing', { timeout: 
   for (const [status, text, dot] of [
     ['unauthorized', 'Immich rejected the API key', 'p-dot bad'],
     ['unreachable', 'Immich unreachable', 'p-dot bad'],
+    ['incompatible_api', 'Immich v2.1.0 has an incompatible API', 'p-dot bad'],
     ['not_configured', 'Immich not configured', 'p-dot warn'],
     ['connected', 'Immich connected · v2.1.0', 'p-dot ok'],
   ]) {
     assert.deepEqual(await openHome(page, fixture.base, health(status, stray)), { text, dot }, status);
   }
+
+  assert.deepEqual(await openHome(page, fixture.base, health('incompatible_version', { immichVersion: '1.132.3' })), {
+    text: 'Immich v1.132.3 is unsupported — requires 2.0 or newer',
+    dot: 'p-dot bad',
+  });
+  assert.deepEqual(await openHome(page, fixture.base, health('maintenance', { immichVersion: '4.0.1' })), {
+    text: 'Immich is in maintenance mode. Pictaria will reconnect when Immich is back.',
+    dot: 'p-dot warn',
+  });
+  await page.waitFor('document.getElementById("albumsStatus").textContent === "6 albums · 4 not updating"');
+  assert.equal(await page.evaluate('document.getElementById("albumsDot").className'), 'p-dot warn');
 });
 
 test('a long missing-permission list wraps inside the status panel at phone width', { timeout: 60000 }, async (t) => {

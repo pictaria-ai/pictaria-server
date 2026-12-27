@@ -620,7 +620,7 @@ async function routeRequest(request, response) {
       minAppProtocol: MIN_APP_PROTOCOL,
       capabilities: SERVER_CAPABILITIES,
       immichConfigured: missingImmichSettings(config).length === 0,
-      // status: connected | unreachable | unauthorized | missing_permissions
+      // status: connected | maintenance | unreachable | unauthorized | missing_permissions
       // | incompatible_version | incompatible_api | not_configured. The list names the permissions a
       // missing_permissions key lacks, so the UI can say which boxes to tick.
       immich: immich.status,
@@ -1057,6 +1057,7 @@ async function immichStatus() {
     return { ...emptyImmichStatus(), status: 'not_configured' };
   }
   if (Date.now() - immichPing.at > IMMICH_PING_TTL_MS) {
+    const previous = immichPing;
     let version;
     try {
       const response = await immichPingClient.requestJson('/server/version');
@@ -1079,19 +1080,7 @@ async function immichStatus() {
         };
         return immichPing;
       }
-    } catch (error) {
-      const incompatible = error instanceof SyntaxError
-        || (error instanceof ImmichApiError && (error.status === 400 || error.status === 404));
-      immichPing = {
-        at: Date.now(),
-        status: incompatible ? 'incompatible_api' : 'unreachable',
-        missing: [],
-        version: null,
-      };
-      return immichPing;
-    }
 
-    try {
       const key = await immichPingClient.requestJson('/api-keys/me');
       if (!Array.isArray(key?.permissions) || !key.permissions.every((permission) => typeof permission === 'string')) {
         immichPing = {
@@ -1111,16 +1100,26 @@ async function immichStatus() {
         version: version.display,
       };
     } catch (error) {
-      // 401/403 mean Immich answered and rejected the key — a very
-      // different problem (and fix) than an unreachable host.
-      const rejected = error instanceof ImmichApiError && (error.status === 401 || error.status === 403);
+      // Only a 401/403 from the key route means Immich rejected the key.
+      const rejected = version && error instanceof ImmichApiError && (error.status === 401 || error.status === 403);
       const incompatible = error instanceof SyntaxError
         || (error instanceof ImmichApiError && (error.status === 400 || error.status === 404));
+      let status = rejected ? 'unauthorized' : incompatible ? 'incompatible_api' : 'unreachable';
+      // Immich's maintenance worker has no key route. In 2.3 and 2.4
+      // it also lacks the version route. Neither 404 alone is conclusive.
+      if (error instanceof ImmichApiError && error.status === 404) {
+        try {
+          const settings = await immichPingClient.requestJson('/server/config');
+          if (settings?.maintenanceMode === true) status = 'maintenance';
+        } catch { /* no positive confirmation, keep the original diagnosis */ }
+        // Settings can reset this cache while the extra request is in flight.
+        if (immichPing !== previous) return immichStatus();
+      }
       immichPing = {
         at: Date.now(),
-        status: rejected ? 'unauthorized' : incompatible ? 'incompatible_api' : 'unreachable',
+        status,
         missing: [],
-        version: version.display,
+        version: version?.display ?? null,
       };
     }
   }

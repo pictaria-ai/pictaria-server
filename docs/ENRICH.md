@@ -1795,7 +1795,9 @@ and expect the queue to breathe a little while enrichment is running.
   photos may be left. Returns
   `{ total, added, alreadyListed, truncated, incomplete }`, where `total` is
   `added` plus `alreadyListed`. Photos already on the list keep their
-  decisions; a changed path or capture time is taken over.
+  decisions; a changed path or capture time is taken over. If a read limit
+  is reached before any new photo is found, the response is
+  `502 slice_read_limit` and the review list is unchanged.
 - `POST /api/review/coverage` — `{ assetIds }` → per-photo
   `{ enriched, curated }` flags (local reads; powers the Insights grid
   marks).

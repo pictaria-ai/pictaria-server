@@ -1707,11 +1707,34 @@ test('health validates the Immich version, key, and required permissions', async
     'good-key': { permissions: ['all'] },
     'limited-key': { permissions: ['asset.read', 'tag.read'] },
     'missing-capability-key': { permissions: ['all'], missingCapability: true },
+    'malformed-permissions-key': { permissions: 'all' },
   };
+  const configRequests = [];
+  const configPending = Promise.withResolvers();
+  const configReplies = new Map([
+    ['maintenance', '{"maintenanceMode":true}'],
+    ['maintenance-no-version', '{"maintenanceMode":true}'],
+    ['no-version', '{"maintenanceMode":false}'],
+    ['normal', '{"maintenanceMode":false}'],
+    ['wrong-type', '{"maintenanceMode":"true"}'],
+    ['missing-flag', '{}'],
+    ['malformed', '<html>'],
+    ['slow', '{"maintenanceMode":true}'],
+  ]);
   const fakeImmich = createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const keyName = request.headers['x-api-key'];
     if (url.pathname === '/api/server/version') {
+      if (keyName === 'version-denied') {
+        response.writeHead(401);
+        response.end();
+        return;
+      }
+      if (keyName === 'maintenance-no-version' || keyName === 'no-version') {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
       response.writeHead(200, { 'content-type': 'application/json' });
       if (keyName === 'v1-key') {
         response.end('{"major":1,"minor":132,"patch":3,"prerelease":null}');
@@ -1724,9 +1747,14 @@ test('health validates the Immich version, key, and required permissions', async
     }
     if (url.pathname === '/api/api-keys/me') {
       const key = keys[keyName];
-      if (key?.missingCapability) {
+      if (key?.missingCapability || configReplies.has(keyName)) {
         response.writeHead(404, { 'content-type': 'application/json' });
         response.end('{"message":"not found"}');
+        return;
+      }
+      if (keyName === 'bad-request') {
+        response.writeHead(400);
+        response.end();
         return;
       }
       if (!key) {
@@ -1737,6 +1765,18 @@ test('health validates the Immich version, key, and required permissions', async
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ id: 'k1', name: 'test', permissions: key.permissions }));
       return;
+    }
+    if (url.pathname === '/api/server/config') {
+      configRequests.push(keyName);
+      if (configReplies.has(keyName)) {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        if (keyName === 'slow') {
+          configPending.resolve(() => response.end(configReplies.get(keyName)));
+          return;
+        }
+        response.end(configReplies.get(keyName));
+        return;
+      }
     }
     response.writeHead(404, { 'content-type': 'application/json' });
     response.end('{"message":"not found"}');
@@ -1801,11 +1841,59 @@ test('health validates the Immich version, key, and required permissions', async
     assert.equal(body.immichVersion, null);
   });
 
-  await t.test('a missing 2.0 capability is incompatible rather than unreachable', async () => {
-    await patchSettings({ immichApiKey: 'missing-capability-key' });
+  await t.test('only a missing route prompts a maintenance check', async () => {
+    await patchSettings({ immichApiKey: 'version-denied' });
+    assert.equal((await health()).immich, 'unreachable');
+    for (const immichApiKey of ['malformed-permissions-key', 'bad-request']) {
+      await patchSettings({ immichApiKey });
+      assert.equal((await health()).immich, 'incompatible_api');
+    }
+    assert.deepEqual(configRequests, []);
+  });
+
+  await t.test('a missing key route stays incompatible unless Immich confirms maintenance', async () => {
+    const cases = ['missing-capability-key', 'normal', 'wrong-type', 'missing-flag', 'malformed'];
+    for (const immichApiKey of cases) {
+      await patchSettings({ immichApiKey });
+      const body = await health();
+      assert.equal(body.immich, 'incompatible_api', immichApiKey);
+      assert.equal(body.immichVersion, '3.1.0');
+    }
+    assert.deepEqual(configRequests, cases);
+  });
+
+  await t.test('a missing version route needs explicit maintenance confirmation too', async () => {
+    for (const [immichApiKey, status] of [['no-version', 'incompatible_api'], ['maintenance-no-version', 'maintenance']]) {
+      await patchSettings({ immichApiKey });
+      const body = await health();
+      assert.equal(body.immich, status);
+      assert.equal(body.immichVersion, null);
+      assert.deepEqual(body.immichMissingPermissions, []);
+    }
+  });
+
+  await t.test('maintenance is cached until a fresh check can confirm the connection', async () => {
+    await patchSettings({ immichApiKey: 'maintenance' });
     const body = await health();
-    assert.equal(body.immich, 'incompatible_api');
+    assert.equal(body.immich, 'maintenance');
     assert.equal(body.immichVersion, '3.1.0');
+    assert.deepEqual(body.immichMissingPermissions, []);
+    assert.equal((await health()).immich, 'maintenance');
+    assert.equal(configRequests.filter((key) => key === 'maintenance').length, 1);
+    await patchSettings({ immichApiKey: 'good-key' });
+    assert.equal((await health()).immich, 'connected');
+  });
+
+  await t.test('an old maintenance check cannot overwrite the status after a settings change', async () => {
+    await patchSettings({ immichApiKey: 'slow' });
+    const pending = health();
+    const finish = await Promise.race([configPending.promise, pending]);
+    assert.equal(typeof finish, 'function', 'the probe reached the config endpoint');
+    await patchSettings({ immichApiKey: 'good-key' });
+    assert.equal((await health()).immich, 'connected');
+    finish();
+    assert.equal((await pending).immich, 'connected');
+    assert.equal((await health()).immich, 'connected');
   });
 
   await t.test('a dead host is unreachable', async () => {

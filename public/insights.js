@@ -65,10 +65,32 @@ function toast(message) {
   toast.timer = setTimeout(() => node.classList.remove('visible'), 2600);
 }
 
-// The answer to a slice's Send button. It can arrive after that slice was
-// closed or replaced, and then says which one it is about.
-function sliceToast(slice, message) {
-  toast(state.browser?.slice === slice ? message : `${slice.title}: ${message}`);
+// Opening even the same slice again creates a new browser. Only the
+// original opening owns the button, but its result still deserves a toast.
+function sliceToast(browser, message) {
+  toast(state.browser === browser ? message : `${browser.slice.title}: ${message}`);
+}
+
+function finishSend(browser, button, label) {
+  if (state.browser !== browser) return;
+  if (!label) {
+    button.disabled = false;
+    return;
+  }
+  // Stay disabled and keep the shorter label from shifting the row.
+  button.style.minWidth = `${button.offsetWidth}px`;
+  button.textContent = label;
+}
+
+function showCurateNotice(slice, message, failed = false) {
+  const notice = el('curateNotice').content.firstElementChild.cloneNode(true);
+  notice.classList.toggle('error', failed);
+  notice.querySelector('strong').textContent = slice.title;
+  notice.querySelector('span').textContent = message;
+  notice.querySelector('button').onclick = () => notice.remove();
+  const notices = el('curateNotices');
+  notices.prepend(notice);
+  notices.scrollTop = 0;
 }
 
 function showLogin() {
@@ -354,7 +376,7 @@ async function loadGridPage() {
     toast(`Could not load photos: ${error.message}`);
   } finally {
     browser.loading = false;
-    el('gridMore').disabled = false;
+    if (state.browser === browser) el('gridMore').disabled = false;
   }
 }
 
@@ -1364,16 +1386,16 @@ async function openPersonCard(personId, { push = false } = {}) {
     card.stack.push(detail);
     renderPersonCard(detail);
   } catch (error) {
+    if (state.personCard !== card || card.seq !== seq) return;
     if (error.unauthorized) { showLogin(); return; }
-    const current = state.personCard === card && card.seq === seq;
-    if (current) closePersonCard();
+    closePersonCard();
     // A server that predates the person endpoint (static files go live
     // before a restart) or a transient failure: fall back to the person's
     // photos rather than a dead end.
     const name = personNameFromSnapshot(personId);
     if (name) {
       openSlice(personSliceFor({ id: personId, name }));
-    } else if (current) {
+    } else {
       toast(`Could not load person: ${error.message}`);
     }
   }
@@ -1595,8 +1617,9 @@ async function openPlaceCard(label) {
     if (state.placeCard !== card) return;
     renderPlaceCard(detail);
   } catch (error) {
+    if (state.placeCard !== card) return;
     if (error.unauthorized) { showLogin(); return; }
-    if (state.placeCard === card) closePlaceCard();
+    closePlaceCard();
     // Server without the place endpoint yet (static files go live before a
     // restart): fall back to the photos rather than a dead end.
     openSlice({ title: label, count: null, filters: placeFilters(label) });
@@ -2904,10 +2927,11 @@ fetch('/api/health').then((r) => r.json())
   .then((health) => { state.enrichEnabled = health.enrichEnabled === true; })
   .catch(() => {});
 
-el('modalEnrichBtn').addEventListener('click', async () => {
-  const slice = state.browser?.slice;
-  if (!slice) return;
-  el('modalEnrichBtn').disabled = true;
+el('modalEnrichBtn').addEventListener('click', async ({ currentTarget: button }) => {
+  const browser = state.browser;
+  if (!browser) return;
+  const { slice } = browser;
+  button.disabled = true;
   try {
     const response = await fetch('/api/enrich/queue', {
       method: 'POST',
@@ -2917,31 +2941,28 @@ el('modalEnrichBtn').addEventListener('click', async () => {
     if (response.status === 401) { showLogin(); return; }
     const body = await response.json().catch(() => null);
     if (!response.ok) {
-      sliceToast(slice, body?.error?.message ?? 'Could not queue enrichment');
-      el('modalEnrichBtn').disabled = false;
+      sliceToast(browser, body?.error?.message ?? 'Could not queue enrichment');
+      finishSend(browser, button);
       return;
     }
-    // Stay disabled with a visible state change so a second press can't
-    // double-queue (the server dedupes identical slices as a backstop).
-    // Freeze the width first so the shorter label doesn't shift the row.
-    el('modalEnrichBtn').style.minWidth = `${el('modalEnrichBtn').offsetWidth}px`;
-    el('modalEnrichBtn').textContent = 'Queued ✓';
     toast(body.duplicate
       ? `"${slice.title}" is already queued on the Enrich page`
       : `Queued "${slice.title}" — run it from the Enrich page`);
+    finishSend(browser, button, 'Queued ✓');
   } catch {
-    sliceToast(slice, 'Could not queue enrichment');
-    el('modalEnrichBtn').disabled = false;
+    sliceToast(browser, 'Could not queue enrichment');
+    finishSend(browser, button);
   }
 });
 
 // Insights → Curate funnel: put this slice straight into the review queue,
 // no AI involved. Photos already decided stay decided (the server only
 // lists them; decisions are never reset from here).
-el('modalCurateBtn').addEventListener('click', async () => {
-  const slice = state.browser?.slice;
-  if (!slice) return;
-  el('modalCurateBtn').disabled = true;
+el('modalCurateBtn').addEventListener('click', async ({ currentTarget: button }) => {
+  const browser = state.browser;
+  if (!browser) return;
+  const { slice } = browser;
+  button.disabled = true;
   try {
     const response = await fetch('/api/review/send', {
       method: 'POST',
@@ -2950,22 +2971,33 @@ el('modalCurateBtn').addEventListener('click', async () => {
     });
     if (response.status === 401) { showLogin(); return; }
     const body = await response.json().catch(() => null);
-    if (!response.ok) {
-      sliceToast(slice, body?.error?.message ?? 'Could not send to Curate');
-      el('modalCurateBtn').disabled = false;
+    // A concurrent send can list every candidate between the read and
+    // the write. That incomplete result is a 200 but still added nothing.
+    if (body?.error?.code === 'slice_read_limit' || (body?.incomplete && body.added === 0)) {
+      showCurateNotice(slice, body.error?.message ??
+        'No photos added to Curate. This slice is too large to read in one go. Choose a smaller slice and try again.', true);
+      finishSend(browser, button);
       return;
     }
-    el('modalCurateBtn').style.minWidth = `${el('modalCurateBtn').offsetWidth}px`;
-    el('modalCurateBtn').textContent = 'Sent ✓';
+    if (!response.ok) {
+      sliceToast(browser, body?.error?.message ?? 'Could not send to Curate');
+      finishSend(browser, button);
+      return;
+    }
     const extras = [
       body.alreadyListed ? `${body.alreadyListed.toLocaleString()} already there` : null,
       body.truncated ? 'capped at 1,000 — send again for the rest' : null,
-      body.incomplete ? 'the slice could not be read to its end, so some photos may be missing' : null,
     ].filter(Boolean).join('; ');
-    sliceToast(slice, `${body.added.toLocaleString()} photo${body.added === 1 ? '' : 's'} added to Curate${extras ? ` (${extras})` : ''}`);
+    const counts = `${body.added.toLocaleString()} photo${body.added === 1 ? '' : 's'} added to Curate${extras ? ` (${extras})` : ''}`;
+    if (body.incomplete) {
+      showCurateNotice(slice, `${counts}. Pictaria couldn’t read the whole slice, so some photos may be missing from Curate.`);
+    } else {
+      sliceToast(browser, counts);
+    }
+    finishSend(browser, button, 'Sent ✓');
   } catch {
-    sliceToast(slice, 'Could not send to Curate');
-    el('modalCurateBtn').disabled = false;
+    sliceToast(browser, 'Could not send to Curate');
+    finishSend(browser, button);
   }
 });
 

@@ -20,11 +20,21 @@ key's own permission metadata. Its authenticated home-page status distinguishes
 among:
 
 - a working connection, including the detected Immich version;
+- Immich in maintenance mode;
 - an API key that Immich rejects;
 - a key missing permissions Pictaria needs, naming each missing permission;
 - an Immich version below 2.0;
 - an endpoint response that does not provide the compatible API contract; and
 - a server that cannot be reached.
+
+During maintenance the API key endpoint is missing. In Immich 2.3 and 2.4
+the version endpoint is missing too. Only a 404 from one of these checks
+prompts Pictaria to ask `/server/config` for `maintenanceMode: true`.
+If confirmed, the authenticated `/api/health` response reports
+`immich: "maintenance"`. Otherwise the missing endpoint
+still counts as an incompatible API. Saving Server settings during maintenance
+works, but the key cannot be verified yet. Once Immich is back, allow up to
+a minute for the cached result to expire and reload the home page.
 
 An incompatible Immich connection does not prevent Pictaria Server from
 starting. This keeps Settings, backups, Activity, and support information

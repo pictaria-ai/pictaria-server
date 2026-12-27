@@ -209,6 +209,13 @@ Videos and photos excluded by the run's filters do not count toward it.
 Sending a larger slice to Curate again continues with the photos that are not
 on the review list yet, until none is left.
 
+If Send to Curate reaches a read limit before it can check the whole slice,
+Pictaria adds any new photos it found and warns that some may be missing.
+If none were added, try a smaller slice. The message names the slice and
+stays on the Insights page until you choose **Dismiss**, even if you close
+the grid. Other send results still appear briefly. A late result can change
+the Send button only in the grid you sent from.
+
 Selecting a year opens its month histogram, people, places, cameras, and
 busiest day. Selecting a month scopes the year panel and its photo actions to
 that month. Records cover the busiest day and month, longest lull, oldest
@@ -256,6 +263,8 @@ with. Connection rows navigate: the name chains to *that* person's card
 While a card is open the constellation spotlights that person's node and
 edges. All data comes from local SQL through
 `GET /api/insights/person/:id`.
+If a person or place fails to load, Insights can open its photos instead.
+Closing the card before the request finishes cancels that fallback.
 
 ## Location groups and place cards
 

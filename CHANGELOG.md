@@ -28,6 +28,10 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Development
 
+- Home and Settings explain when Immich is in maintenance mode (PIC-540).
+- Late Insights replies no longer mark a different grid as sent or open photos after a card closes (PIC-543).
+- Insights keeps incomplete Send to Curate results visible until dismissed and suggests a smaller slice if nothing was added (PIC-547).
+
 - Raise the limit in Settings → Location Groups from 50 to 500 (PIC-559).
   Older Servers refuse settings with more than 50 groups. See the
   [v1.3 rollback instructions](docs/UPGRADING.md#upgrading-to-v13-unreleased).

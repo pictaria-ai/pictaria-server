@@ -98,6 +98,7 @@
     .save-row .p-btn { flex-shrink: 0; }
     .save-note { font-size: 12px; color: var(--p-muted); flex: 1; min-width: 0; }
     .save-note.bad { color: var(--p-danger); }
+    .save-note.warn { color: var(--p-gold); }
     .save-note.ok { color: var(--p-ok); }
     .caption-wb-status { padding: 0 0 9px; }
     .caption-wb-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
@@ -1838,7 +1839,7 @@
       }
       el(`save-${section}`).disabled = true;
       const note = el(`note-${section}`);
-      note.classList.remove('bad');
+      note.classList.remove('bad', 'warn');
       note.textContent = 'Saving…';
       try {
         const response = await fetch('/api/settings', {
@@ -1861,6 +1862,9 @@
             if (health.immich === 'connected') {
               const version = health.immichVersion ? ` v${health.immichVersion}` : '';
               note.textContent = `Saved — Immich${version} connected ✓`;
+            } else if (health.immich === 'maintenance') {
+              note.classList.add('warn');
+              note.textContent = 'Saved. Immich is in maintenance mode. Check the connection on the home page when Immich is back.';
             } else if (health.immich === 'unreachable') {
               note.classList.add('bad');
               note.textContent = 'Saved, but Immich is not answering — check the server URL.';
@@ -1890,7 +1894,7 @@
       } finally {
         el(`save-${section}`).disabled = false;
         // Warnings stay put until the next action; happy notes fade.
-        setTimeout(() => { if (!note.classList.contains('bad')) note.textContent = ''; }, 4000);
+        setTimeout(() => { if (!note.matches('.bad, .warn')) note.textContent = ''; }, 4000);
       }
     }
 
