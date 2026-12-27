@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Repository } from '../../src/enrich/repository.mjs';
-import { ReviewService } from '../../src/enrich/reviewService.mjs';
+import { MAX_STACK_MEMBERS, ReviewService } from '../../src/enrich/reviewService.mjs';
 import { TagWriteCoordinator } from '../../src/enrich/tagWriteCoordinator.mjs';
 import { RECEIPT_MS, TOMBSTONE_MS } from '../../src/enrich/decisions.mjs';
 import { SYNC_ACTION_RULES } from '../../src/enrich/reviewActions.mjs';
@@ -187,7 +187,12 @@ test('unavailable photos are isolated; healthy siblings sync, and ordinary faile
   let broken=true, readCount=0, writeStarted=false;
   if(mode==='local')f.repo.upsertAsset({id:IDS[1],isOffline:true});
   f.immich.getAsset=async assetId=>{
-   if(assetId!==IDS[1]||!broken||mode==='local')return get(assetId);
+   if(assetId!==IDS[1])return get(assetId);
+   if(mode==='local'){
+    readCount++;
+    return {...await get(assetId),isOffline:broken,isTrashed:false};
+   }
+   if(!broken)return get(assetId);
    if(mode==='verification'&&++readCount===1)return get(assetId);
    if(mode==='bulk-race'&&!writeStarted)return get(assetId);
    if(['404','410','bulk-race'].includes(mode))throw Object.assign(Error('Photo gone'),{status:Number(mode==='bulk-race'?404:mode)});
@@ -208,8 +213,12 @@ test('unavailable photos are isolated; healthy siblings sync, and ordinary faile
   const calls=f.immich.calls.length;
   f.review.retryDeadSyncJobs(failed.id);f.review.startSyncWorker();await waitFor(()=>f.repo.pendingSyncJobCount()===0);await f.review.stopSyncWorker();
   assert.equal(f.immich.calls.length,calls);assert.equal(f.repo.deadSyncJobCount(),1);
-  broken=false;if(mode==='local')f.repo.upsertAsset({id:IDS[1],isOffline:false});
+  broken=false;
   f.repo.decisions.retry(receipt.operationId);await f.drain();
+  if(mode==='local'){
+   assert.equal(readCount,4,'two refusals, then the usual sync read and verification');
+   f.repo.decisions.assertAvailable([IDS[1]]);
+  }
   assert.equal(f.repo.decisions.status(receipt.operationId).sync,'synced');assert.equal(f.repo.deadSyncJobCount(),0);
   assert.deepEqual(IDS.map(assetId=>f.repo.decisions.humanId(assetId)),human);
  });
@@ -351,12 +360,17 @@ test('Keep best has one receipt and two jobs, and only its exact Undo replays ac
       assert.equal(count('decision_sync_links'), 2);
       assert.equal(count('pending_sync_jobs'), 2);
       const payload = undoPayload(receipt);
+      f.repo.upsertAsset({ id: IDS[2], isOffline: true });
+      const reads = [];
+      f.immich.getAsset = async id => { reads.push(id); return back(id); };
       await f.restart();
       assert.equal((await undo({ ...payload, kind: 'decision', mode: 'manual' })).status, 400);
       assert.equal((await undo({ ...payload, outcomes: {} })).status, 400);
       assert.equal((await undo({ ...payload, targetOperationId: 'wrong' })).status, 409);
+      assert.deepEqual(reads, [], 'invalid Undo never triggers a read');
       const restored = await undo(payload);
       assert.equal(restored.status, 200);
+      assert.deepEqual(reads, [IDS[2]]);
       const result = await restored.json();
       assert.equal(result.undo, null);
       IDS.forEach(id => assert.deepEqual(local(f, id), []));
@@ -428,5 +442,247 @@ test('availability is review-scoped, atomic and independent of partial visual de
     assert.equal(f.repo.pendingSyncJobCount(), 0);
     f.repo.db.prepare('DELETE FROM review_list WHERE asset_id=?').run(id);
     assert.equal(f.repo.db.prepare('SELECT count(*) n FROM decision_availability').get().n, 0);
+  });
+});
+
+const back = id => ({ id, isTrashed: false, isOffline: false, tags: [] });
+const unavailable = { code: 'curate_unavailable', status: 409 };
+const selection = { action: 'selection', assetIds: IDS, keepers: [IDS[0]] };
+
+test('Approve, Keep best and Undo stay local unless a flag would block them', async () => {
+  await fixture(async f => {
+    f.seed();
+    const reads = [];
+    f.immich.getAsset = async id => { reads.push(id); return back(id); };
+    const first = await f.review.applyUserDecision(selection);
+    await f.review.applyUndo(undoPayload(first.receipt));
+    assert.deepEqual(reads, []);
+    f.repo.upsertAsset({ id: IDS[1], isOffline: true });
+    f.repo.upsertAsset({ id: IDS[2], isTrashed: true });
+    const { receipt } = await f.review.applyUserDecision(selection);
+    assert.deepEqual(reads, IDS.slice(1));
+    assert.equal(receipt.assetCount, 3);
+    f.repo.decisions.assertAvailable(IDS);
+    const payload = undoPayload(receipt);
+    f.repo.upsertAsset({ id: IDS[0], isTrashed: true });
+    await f.restart();
+    const restored = await f.review.applyUndo(payload);
+    assert.deepEqual(reads, [...IDS.slice(1), IDS[0]]);
+    IDS.forEach(id => assert.deepEqual(local(f, id), []));
+    f.repo.upsertAsset({ id: IDS[0], isOffline: true });
+    await f.restart();
+    assert.deepEqual(await f.review.applyUndo(payload), restored);
+    assert.equal(reads.length, 3, 'replay ignores newer flags');
+    assert.throws(() => f.repo.decisions.assertAvailable(IDS), unavailable);
+    const approve = { action: 'approve', assetIds: [IDS[0]] };
+    await f.review.applyUserDecision(approve);
+    await f.review.applyUserDecision(approve);
+    assert.equal(reads.length, 4, 'only the first approval needs a check');
+    assert.deepEqual(local(f, IDS[0]), ['frame/eligible']);
+  });
+});
+
+test('only explicit false for both flags on the requested photo permits a retry', async () => {
+  await fixture(async f => {
+    f.seed();
+    const id = IDS[0];
+    f.repo.upsertAsset({ id, isTrashed: true });
+    f.repo.upsertAsset({ id: IDS[1], isOffline: true });
+    for (const answer of [
+      { ...back(IDS[1]), isTrashed: true }, { ...back(IDS[1]), isOffline: true },
+      { id: IDS[1], isTrashed: false }, { id: IDS[1], isOffline: false },
+      { ...back(IDS[1]), isTrashed: 0 }, { ...back(IDS[1]), isOffline: null },
+      back(IDS[2]), null, Object.assign(new Error('gone'), { status: 404 }), new Error('timeout'),
+    ]) {
+      const reads = [];
+      f.immich.getAsset = async (photo, { signal }) => {
+        reads.push(photo);
+        assert.ok(signal instanceof AbortSignal);
+        if (photo === id) return back(id);
+        if (answer instanceof Error) throw answer;
+        return answer;
+      };
+      await assert.rejects(f.review.applyUserDecision(selection), unavailable);
+      assert.deepEqual(reads, IDS.slice(0, 2));
+      assert.equal(f.repo.decisions.unavailableMembers(IDS).length, 2);
+      IDS.forEach(photo => assert.deepEqual(local(f, photo), []));
+      assert.equal(f.repo.pendingSyncJobCount(), 0);
+    }
+  });
+});
+
+test('missing members, invalid selections and over-limit requests never start an availability read', async () => {
+  await fixture(async f => {
+    const ids = Array.from({ length: MAX_STACK_MEMBERS + 1 }, (_, i) => id(i + 1));
+    f.seed(ids);
+    const reads = [];
+    f.immich.getAsset = async id => { reads.push(id); return back(id); };
+    f.repo.upsertAsset({ id: IDS[0], isOffline: true });
+    f.repo.markAssetsMissing([IDS[2]]);
+    await assert.rejects(f.review.applyUserDecision(selection), unavailable);
+    await assert.rejects(f.review.frameDecision(IDS[2], 'frame_favorite'), unavailable);
+    await assert.rejects(f.review.applyUserDecision({ ...selection, keepers: [id(100)] }), /Keeper IDs/);
+    for (const id of ids) f.repo.upsertAsset({ id, isOffline: true });
+    await assert.rejects(f.review.applyUserDecision({ action: 'approve', assetIds: ids }), unavailable);
+    assert.deepEqual(reads, []);
+    assert.equal(f.repo.decisions.unavailableMembers(ids).length, ids.length);
+    await f.review.applyUserDecision({ action: 'approve', assetIds: ids.slice(1) });
+    assert.deepEqual(reads, ids.slice(1));
+  });
+});
+
+test('a single five-second deadline covers all flagged members and a late reply cannot save the Stack', async t => {
+  await fixture(async f => {
+    f.seed();
+    for (const id of IDS) f.repo.upsertAsset({ id, isOffline: true });
+    const controller = new AbortController();
+    const timeout = t.mock.method(AbortSignal, 'timeout', () => controller.signal);
+    const reads = [];
+    f.immich.getAsset = async (id, { signal }) => {
+      reads.push([id, signal]);
+      if (id === IDS[1]) controller.abort();
+      return back(id);
+    };
+    await assert.rejects(f.review.applyUserDecision(selection), unavailable);
+    assert.deepEqual(timeout.mock.calls.map(call => call.arguments), [[5000]]);
+    assert.deepEqual(reads, IDS.slice(0, 2).map(id => [id, controller.signal]));
+    assert.equal(f.repo.pendingSyncJobCount(), 0);
+    assert.equal(f.repo.decisions.unavailableMembers(IDS).length, 3);
+  });
+});
+
+test('Keep best retries once, revalidating the full selection and preserving newer observations', async () => {
+  for (const change of ['missing', 'removed', 'new-flag', 'changed-flag', 'decision', 'connection']) {
+    await fixture(async f => {
+      f.seed();
+      f.repo.upsertAsset({ id: IDS[0], isTrashed: true });
+      let reads = 0;
+      f.immich.getAsset = async id => {
+        reads++;
+        if (change === 'missing') f.repo.markAssetsMissing([IDS[1]]);
+        if (change === 'removed') f.repo.db.prepare('DELETE FROM review_list WHERE asset_id=?').run(IDS[1]);
+        if (change === 'new-flag') f.repo.upsertAsset({ id: IDS[1], isTrashed: true });
+        if (change === 'changed-flag') f.repo.upsertAsset({ id, isOffline: true });
+        if (change === 'decision') f.accept('frame_hide', IDS[1]);
+        if (change === 'connection') f.immich.baseUrl = 'https://changed.invalid';
+        return back(id);
+      };
+      await assert.rejects(f.review.applyUserDecision(selection), { status: 409 });
+      assert.equal(reads, 1, change);
+      assert.throws(() => f.repo.decisions.assertAvailable([IDS[0]]), unavailable);
+      assert.deepEqual(local(f, IDS[0]), []);
+      assert.deepEqual(local(f, IDS[1]), change === 'decision' ? ['frame/never-show'] : []);
+      assert.deepEqual(local(f, IDS[2]), []);
+    });
+  }
+});
+
+test('Undo rechecks its expiry and every member after a flagged photo returns', async () => {
+  for (const change of ['expiry', 'decision']) await fixture(async f => {
+    f.seed();
+    const { receipt } = f.review.applyDecision(selection);
+    const undo = () => f.review.applyUndo(undoPayload(receipt));
+    f.repo.upsertAsset({ id: IDS[0], isOffline: true });
+    f.immich.getAsset = async id => ({ ...back(id), isOffline: true });
+    await assert.rejects(undo(), unavailable);
+    f.immich.getAsset = async id => {
+      if (change === 'expiry') {
+        f.repo.db.prepare("UPDATE decision_operations SET receipt_json=json_set(receipt_json,'$.undo.expiresAt',0) WHERE id=?")
+          .run(receipt.operationId);
+      } else f.accept('frame_favorite', IDS[1]);
+      return back(id);
+    };
+    await assert.rejects(undo(), change === 'expiry' ? /expired/ : /newer human/);
+    assert.deepEqual(local(f, IDS[0]), ['frame/eligible']);
+    assert.throws(() => f.repo.decisions.assertAvailable([IDS[0]]), unavailable);
+  });
+});
+
+test('Frame Favorite and Never show refuse uncertain flags before recording intent and recover on demand', async () => {
+  for (const action of ['frame_favorite', 'frame_hide']) await fixture(async f => {
+    f.seed();
+    const id = IDS[0];
+    const reads = [];
+    let answer = { ...back(id), isTrashed: true };
+    f.immich.getAsset = async photo => { reads.push(photo); return answer; };
+    f.repo.upsertAsset({ id, isTrashed: true });
+    await assert.rejects(f.review.frameDecision(id, action), unavailable);
+    assert.equal(f.repo.pendingSyncJobCount(), 0);
+    assert.deepEqual(local(f, id), []);
+    assert.equal(f.immich.calls.length, 0);
+    assert.throws(() => f.repo.decisions.assertAvailable([id]), unavailable);
+    answer = back(id);
+    await f.review.frameDecision(id, action);
+    assert.deepEqual(reads, [id, id, id], 'one refusal, one recheck and the ordinary mutation read');
+    f.repo.decisions.assertAvailable([id]);
+    assert.deepEqual(local(f, id), SYNC_ACTION_RULES[action].add);
+    await f.review.frameDecision(id, action);
+    assert.equal(reads.length, 4, 'no extra read after recovery');
+  });
+});
+
+test('a later human decision wins while Frame is checking an offline photo', async () => {
+  await fixture(async f => {
+    f.seed();
+    const id = IDS[0];
+    f.repo.upsertAsset({ id, isOffline: true });
+    f.immich.getAsset = async photo => {
+      f.accept('frame_hide', photo);
+      return back(photo);
+    };
+    await assert.rejects(f.review.frameDecision(id, 'frame_favorite'), { code: 'curate_conflict' });
+    assert.deepEqual(local(f, id), ['frame/never-show']);
+    assert.equal(f.repo.pendingSyncJobCount(), 1);
+    assert.equal(f.immich.calls.length, 0);
+  });
+});
+
+test('a flagged sync retry fails closed on errors and incomplete replies, without an extra read', async () => {
+  await fixture(async f => {
+    f.seed();
+    const id = IDS[0];
+    f.review.applyDecision({ action: 'approve', assetIds: [id] });
+    const job = f.repo.nextSyncJob();
+    f.repo.upsertAsset({ id, isOffline: true });
+    for (const response of [null, { id, isOffline: false }, new Error('timeout')]) {
+      let reads = 0;
+      f.immich.getAsset = async () => {
+        reads++;
+        if (response instanceof Error) throw response;
+        return response;
+      };
+      await assert.rejects(f.review.pushDecisionToImmich(job), { code: 'decision_asset_unavailable' });
+      assert.equal(reads, 1);
+      assert.equal(f.immich.calls.length, 0);
+      assert.throws(() => f.repo.decisions.assertAvailable([id]), unavailable);
+    }
+  });
+});
+
+test('a sync retry checks earlier members again before writing the batch', async () => {
+  await fixture(async f => {
+    f.seed();
+    f.review.applyDecision({ action: 'approve', assetIds: IDS });
+    f.repo.upsertAsset({ id: IDS[0], isOffline: true });
+    f.immich.getAsset = async id => {
+      if (id === IDS[1]) f.repo.upsertAsset({ id: IDS[0], isTrashed: true });
+      return back(id);
+    };
+    await assert.rejects(f.review.pushDecisionToImmich(f.repo.nextSyncJob()),
+      { code: 'decision_asset_unavailable', assetIds: [IDS[0]] });
+    assert.equal(f.immich.calls.length, 0);
+    assert.throws(() => f.repo.decisions.assertAvailable([IDS[0]]), unavailable);
+  });
+});
+
+test('a failed availability observation rolls back the asset update', async () => {
+  await fixture(async f => {
+    f.seed();
+    const id = IDS[0];
+    f.repo.upsertAsset({ id, isOffline: true, thumbhash: 'old' });
+    f.repo.db.exec("CREATE TRIGGER fail_flag BEFORE UPDATE ON decision_availability BEGIN SELECT RAISE(ABORT,'flag fault'); END;");
+    assert.throws(() => f.repo.upsertAsset({ id, isOffline: false, thumbhash: 'new' }), /flag fault/);
+    assert.equal(f.repo.db.prepare('SELECT thumbhash FROM assets WHERE asset_id=?').get(id).thumbhash, 'old');
+    assert.throws(() => f.repo.decisions.assertAvailable([id]), unavailable);
   });
 });

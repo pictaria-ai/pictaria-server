@@ -5,12 +5,13 @@ import { tagId, tagValue } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { AssetBatchError, validateAssetBatch } from './assetBatch.mjs';
+import { CurateError, FlaggedPhotosError } from './decisions.mjs';
 import { ACTION_RULES, SYNC_ACTION_RULES } from './reviewActions.mjs';
 
 // Review workflow: serve the three-bucket queue, record human decisions
 // locally (source of truth), and push tag changes to Immich from a durable
-// background worker. Immich tag mutations cost ~0.4s per asset server-side,
-// so decisions never wait on Immich.
+// background worker. Curate saves locally unless a stored availability
+// flag needs confirmation from Immich.
 
 export { ACTION_RULES } from './reviewActions.mjs';
 
@@ -24,6 +25,11 @@ const SYNC_BACKOFF_CAP_MS = 60000;
 const SYNC_MAX_ATTEMPTS = 10;
 const REMOTE_FETCH_CONCURRENCY = 8;
 const SYNC_ASSET_BATCH_SIZE = 50;
+const AVAILABILITY_CHECK_MS = 5000;
+
+function confirmsAvailable(asset, id) {
+  return asset?.id === id && asset.isOffline === false && asset.isTrashed === false;
+}
 
 export class ReviewService {
   constructor({ repo, immich, taxonomy, config = null, log = () => {}, verifyDelayMs = 1500, tagWrites = null }) {
@@ -257,6 +263,48 @@ export class ReviewService {
     };
   }
 
+  // Try the complete local action first. In particular, an accepted Undo
+  // replays without inspecting the availability of its former members.
+  async #retryFlagged(work, { undo = false } = {}) {
+    try {
+      return work();
+    } catch (error) {
+      if (!(error instanceof FlaggedPhotosError) || error.flags.length > MAX_STACK_MEMBERS) throw error;
+      const { decisions } = this.repo;
+      // Undo already guards against newer human edits and handles concurrent
+      // replays. Protect ordinary actions from overtaking a later edit too.
+      const revisions = undo ? null : error.assetIds.map(id => decisions.humanId(id));
+      const { baseUrl, apiKey } = this.immich;
+      const signal = AbortSignal.timeout(AVAILABILITY_CHECK_MS);
+      for (const { id } of error.flags) {
+        let asset;
+        try { asset = await this.immich.getAsset(id, { signal }); }
+        catch { throw error; }
+        if (signal.aborted || baseUrl !== this.immich.baseUrl || apiKey !== this.immich.apiKey ||
+            !confirmsAvailable(asset, id)) throw error;
+      }
+      // No transaction spans an Immich read. Retry once, from the beginning,
+      // so a stale selection or expired Undo rolls back the entire change.
+      return this.repo.transaction(() => {
+        if (revisions && error.assetIds.some((id, i) => decisions.humanId(id) !== revisions[i]))
+          throw new CurateError('A newer human decision changed the selection. Refresh Curate.');
+        decisions.clearConfirmedFlags(error.flags);
+        return work();
+      });
+    }
+  }
+
+  applyUserDecision(input) {
+    return this.#retryFlagged(() => this.applyDecision(input));
+  }
+
+  async applyUndo(input) {
+    const receipt = await this.#retryFlagged(() => this.repo.decisions.applyUndo(input), { undo: true });
+    this.wakeSyncWorker();
+    return receipt;
+  }
+
+  // Enrich's automatic reopen must remain local and synchronous.
   applyDecision({ action, assetIds, keepers = null }) {
     if (action !== 'selection' && !Object.hasOwn(ACTION_RULES, action)) {
       throw new AssetBatchError(`Unsupported action: ${action}`, { code: 'invalid_decision_request' });
@@ -273,8 +321,7 @@ export class ReviewService {
     if (action === 'selection') {
       if (!Array.isArray(keepers) || keepers.some(id=>!cleanIds.includes(id)) || new Set(keepers).size!==keepers.length)
         throw new AssetBatchError('Keeper IDs must be a unique subset of the selected photos.', {code:'invalid_decision_request'});
-      // The legacy shortcut cannot revisit already-decided members. The new
-      // comparison API additionally checks inspected inputs and membership.
+      // Keep best cannot revisit already-decided members.
       const tags = this.repo.loadAssetTagsFor(cleanIds);
       if (cleanIds.some(id=>(tags[id]??[]).some(tag=>['frame/eligible','frame/favorite','frame/never-show','frame/reviewed'].includes(tag))))
         throw new AssetBatchError('A selected photo has already been decided. Refresh Curate.', {code:'review_assets_not_current',status:409});
@@ -495,30 +542,42 @@ export class ReviewService {
       const humanIds = batch.assetIds.map(id => this.repo.decisions.humanId(id));
       batch.localTagsByAsset = includeAi ? this.repo.loadAiTagsForSync(batch.assetIds) : {};
       const aiSignature = JSON.stringify(batch.localTagsByAsset);
-      batch.assertCurrent = () => {
+      batch.assertCurrent = ({ beforeRead = false } = {}) => {
         if (batch.assetIds.some((id, i) => this.repo.decisions.humanId(id) !== humanIds[i]) ||
           (includeAi && JSON.stringify(this.repo.loadAiTagsForSync(batch.assetIds)) !== aiSignature)) {
           const error = new Error('Decision or AI tags changed while synchronization was settling.');
           error.code = 'decision_sync_changed';
           throw error;
         }
+        // Let the ordinary read confirm old flags first. Then guard the
+        // whole batch, including members checked before a later await.
+        if (!beforeRead) {
+          const blocked = this.repo.decisions.unavailableMembers(batch.assetIds);
+          if (blocked.length) throw unavailablePhotos(blocked.map(row => row.id));
+        }
       };
     }
     for (const batch of batches.values()) {
-      batch.assertCurrent();
+      batch.assertCurrent({ beforeRead: true });
       // Availability is an observation, not cross-system atomicity. Refuse a
       // known unavailable asset before mutations; failures after a partial
       // remote write leave durable intent pending for explicit recovery.
       const remoteAssets = await this.#readAvailableAssets(batch.assetIds);
+      batch.assertCurrent();
       const existingTagIds = batch.rows.length ? tagMap(await this.immich.listTags()) : {};
       const tagIds = { ...existingTagIds };
       if (batch.add.length) Object.assign(tagIds, await ensureImmichTagIds(this.immich, batch.add));
-      for (const tag of batch.remove) if (existingTagIds[tag])
+      batch.assertCurrent();
+      for (const tag of batch.remove) if (existingTagIds[tag]) {
         await this.immich.untagAssets({ tagId: existingTagIds[tag], assetIds: batch.assetIds });
+        batch.assertCurrent();
+      }
       if (batch.add.length) await this.immich.tagAssetsBulk({ assetIds: batch.assetIds, tagIds: batch.add.map(t=>tagIds[t]) });
       // Frame commands own only their decision patch. Curate also syncs
       // AI tags for photos with a successful local enrichment.
-      if (includeAi) await this.syncAiTagsForAssets(batch.assetIds, tagIds, { remoteAssets, localTagsByAsset:batch.localTagsByAsset });
+      if (includeAi) await this.syncAiTagsForAssets(batch.assetIds, tagIds, {
+        remoteAssets, localTagsByAsset: batch.localTagsByAsset, assertCurrent: batch.assertCurrent,
+      });
     }
     return [...batches.values()];
   }
@@ -539,8 +598,21 @@ export class ReviewService {
 
   async #readAvailableAsset(id) {
     try {
+      const flags = this.repo.decisions.unavailableMembers([id]);
+      if (flags[0]?.missing_since) throw unavailablePhotos([id]);
+      const { baseUrl, apiKey } = this.immich;
+      let asset;
+      try { asset = await this.immich.getAsset(id); }
+      catch (error) {
+        if (flags.length) throw unavailablePhotos([id]);
+        throw error;
+      }
+      if (flags.length) {
+        if (baseUrl !== this.immich.baseUrl || apiKey !== this.immich.apiKey || !confirmsAvailable(asset, id))
+          throw unavailablePhotos([id]);
+        this.repo.decisions.clearConfirmedFlags(flags);
+      }
       this.repo.decisions.assertAvailable([id]);
-      const asset = await this.immich.getAsset(id);
       if (asset?.isTrashed || asset?.isOffline) throw unavailablePhotos([id]);
       return asset;
     } catch (error) {
@@ -550,11 +622,13 @@ export class ReviewService {
   }
 
   async frameDecision(assetId, action) {
-    validateAssetBatch([assetId]);
-    if (!['frame_favorite','frame_hide'].includes(action)) throw new Error('Unsupported Frame action.');
     const rule = SYNC_ACTION_RULES[action];
-    this.repo.decisions.assertAvailable([assetId]);
-    const jobId = this.repo.recordDecision({ assetIds:[assetId], addTags:rule.add, removeTags:rule.remove, action });
+    const jobId = await this.#retryFlagged(() => {
+      validateAssetBatch([assetId]);
+      if (!['frame_favorite','frame_hide'].includes(action)) throw new Error('Unsupported Frame action.');
+      this.repo.decisions.assertAvailable([assetId]);
+      return this.repo.recordDecision({ assetIds:[assetId], addTags:rule.add, removeTags:rule.remove, action });
+    });
     try {
       // Frame success follows the remote mutation, not the settle/verification
       // sleep. Keep durable intent pending until the worker verifies it. Do not
@@ -596,7 +670,7 @@ export class ReviewService {
   }
 
   async #verifyAndRepairPass(job, { localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, attempt }) {
-    assertCurrent();
+    assertCurrent({ beforeRead: true });
     const expectedByAsset = new Map(
       job.assetIds.map(assetId => [assetId, [...(localTagsByAsset[assetId] ?? []), ...job.add]]),
     );
@@ -684,7 +758,9 @@ export class ReviewService {
 
   // Only assets with a successful local enrichment have a snapshot entry.
   // An empty entry still authorizes removal of stale ai/* tags.
-  async syncAiTagsForAssets(assetIds, knownTagIds, { localTagsByAsset = this.repo.loadAiTagsForSync(assetIds), remoteAssets = null } = {}) {
+  async syncAiTagsForAssets(assetIds, knownTagIds, {
+    localTagsByAsset = this.repo.loadAiTagsForSync(assetIds), remoteAssets = null, assertCurrent = () => {},
+  } = {}) {
     const allLocalTags = [...new Set(assetIds.flatMap((assetId) => localTagsByAsset[assetId] ?? []))].sort();
     const tagIds = { ...knownTagIds };
     if (allLocalTags.length > 0) {
@@ -721,6 +797,7 @@ export class ReviewService {
     });
 
     for (const [immichTagId, ids] of [...removalsByTagId.entries()].sort()) {
+      assertCurrent();
       await this.immich.untagAssets({ tagId: immichTagId, assetIds: ids });
     }
     // Group assets sharing the same addition set into one bulk call: fewer
@@ -730,6 +807,7 @@ export class ReviewService {
       push(assetsByAdditionSet, JSON.stringify(additions), assetId);
     }
     for (const [signature, ids] of [...assetsByAdditionSet.entries()].sort()) {
+      assertCurrent();
       await this.immich.tagAssetsBulk({ assetIds: ids, tagIds: JSON.parse(signature) });
     }
   }

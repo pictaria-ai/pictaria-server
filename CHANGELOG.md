@@ -94,7 +94,9 @@ All notable changes to Pictaria Server are documented here. This project follows
   settle delays, so consecutive Frame actions can proceed; stale verification
   cannot repair over newer human decisions or AI tags. Unavailable photos become
   individually retryable failed jobs, allowing healthy photos from the same
-  decision to finish synchronizing.
+  decision to finish synchronizing. If a saved trash or offline flag would
+  block a decision, the Server rechecks just those photos in Immich so a
+  restored photo can be reviewed again. Sync retries use their usual read.
   Pending jobs adopt the latest local choices at upgrade. See
   [Curate decisions](docs/CURATE-DECISIONS.md) for API, ownership and rollback details.
 

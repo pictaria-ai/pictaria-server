@@ -654,6 +654,30 @@ for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
   });
 }
 
+test('ordinary asset updates clear imported v28 flags once and restart does not reimport them', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'availability-28-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  materializeSealedInstallation(root, 28);
+  const offline = '00000000-0000-0000-0000-000000000011';
+  const trashed = '00000000-0000-0000-0000-000000000012';
+  const first = await openInstallation(fixtureConfig(root), 'verify');
+  try {
+    const repo = first.enrichment;
+    repo.upsertAsset({ id: offline, isTrashed: false });
+    assert.throws(() => repo.decisions.assertAvailable([offline]), { code: 'curate_unavailable' });
+    repo.upsertAsset({ id: offline, isOffline: false });
+    repo.decisions.assertAvailable([offline]);
+  } finally { closeInstallation(first); }
+  const second = await openInstallation(fixtureConfig(root), 'verify');
+  try {
+    const repo = second.enrichment;
+    repo.decisions.assertAvailable([offline]);
+    assert.throws(() => repo.decisions.assertAvailable([trashed]), { code: 'curate_unavailable' });
+    repo.upsertAsset({ id: trashed, isTrashed: false });
+    repo.decisions.assertAvailable([trashed]);
+  } finally { closeInstallation(second); }
+});
+
 test('an interruption after settings migration reuses the original v15 recovery point', async t => {
   const root = mkdtempSync(join(tmpdir(), 'interrupted-13-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

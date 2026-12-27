@@ -23,6 +23,16 @@ export class CurateError extends Error {
   }
 }
 
+// Only this refusal can be retried with fresh Immich metadata. Keep the
+// affected members internal to the service, out of the HTTP error message.
+export class FlaggedPhotosError extends CurateError {
+  constructor(assetIds, flags) {
+    super('A selected photo is unavailable.', 'curate_unavailable');
+    this.assetIds = assetIds;
+    this.flags = flags;
+  }
+}
+
 const UNDO_MS = 30 * 60_000;
 const DAY = 86400000;
 export const RECEIPT_MS = 30 * DAY;
@@ -113,13 +123,32 @@ export class DecisionRepository {
       .run(asset.id, flag(asset.isOffline), flag(asset.isTrashed));
   }
 
-  assertAvailable(ids) {
-    const read = this.db.prepare(`SELECT a.missing_since, d.offline, d.trashed
+  unavailableMembers(ids) {
+    const flags = [];
+    const read = this.db.prepare(`SELECT a.asset_id AS id, a.missing_since, a.last_seen_at, d.offline, d.trashed
       FROM assets a LEFT JOIN decision_availability d ON d.asset_id=a.asset_id WHERE a.asset_id=?`);
     for (const id of ids) {
       const row = read.get(id);
-      if (row?.missing_since || row?.offline || row?.trashed)
-        throw new CurateError('A selected photo is unavailable.', 'curate_unavailable');
+      if (row?.missing_since || row?.offline || row?.trashed) flags.push(row);
+    }
+    return flags;
+  }
+
+  assertAvailable(ids) {
+    const flags = this.unavailableMembers(ids);
+    if (flags.some(row => row.missing_since))
+      throw new CurateError('A selected photo is unavailable.', 'curate_unavailable');
+    if (flags.length) throw new FlaggedPhotosError(ids, flags);
+  }
+
+  // Never upsert the photo here. A late response must not resurrect a removed
+  // member, reset missing_since, or overwrite a newer availability observation.
+  clearConfirmedFlags(flags) {
+    const clear = this.db.prepare(`UPDATE decision_availability SET offline=0, trashed=0
+      WHERE asset_id=? AND offline IS ? AND trashed IS ?
+        AND EXISTS (SELECT 1 FROM assets WHERE asset_id=? AND last_seen_at=? AND missing_since IS NULL)`);
+    for (const row of flags) {
+      clear.run(row.id, row.offline, row.trashed, row.id, row.last_seen_at);
     }
   }
 

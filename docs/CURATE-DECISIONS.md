@@ -34,11 +34,23 @@ delayed write or verification must respect newer decisions. Frame can
 return after mutation while verification continues. Automatic AI-tag
 sync has its own queue and uses the same write coordination.
 
-Missing, offline or trashed photos can block a decision. Known availability
-flags are updated on normal asset reads while the photo is on the review
-list. Omission preserves a flag and an explicit false clears it. A photo
-that becomes unavailable during sync can be retried individually while
-healthy members finish. The current page uses `/api/review/sync-status`,
+If a photo returns from the trash or comes back online, try the action again.
+When a saved offline or trash flag would block a Curate decision, Undo,
+Favorite or Never show, the Server asks Immich about just the flagged photos.
+It checks up to 10 photos per action, with five seconds for the whole check.
+Above 10 it refuses the action without a lookup. Try smaller selections.
+
+Immich must identify each photo and explicitly report that it is both online
+and out of the trash. A missing photo, an error or an incomplete response
+leaves the action unsaved and the flags in place. The Server checks the
+whole action again before saving. A photo already recorded as missing still
+blocks the action until an ordinary asset refresh finds it. Replaying a
+successful Undo needs no lookup.
+
+Normal asset updates for review photos keep omitted flags and clear each
+flag explicitly set to false. Sync checks saved flags during its usual
+Immich read. Unavailable photos can be retried individually while healthy
+members finish. The current page uses `/api/review/sync-status`,
 `/api/review/sync-dead` and `/api/review/sync-dead/retry` for recovery.
 
 On upgrade, pending and parked jobs adopt current local choices once.

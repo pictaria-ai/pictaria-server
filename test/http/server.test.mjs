@@ -1891,12 +1891,14 @@ test('session tokens survive a sequential installation restart and are invalidat
 
 test('retired Curate work stays unreachable through idle boot, Enrich and restart with old switches on', { timeout: 45000 }, async t => {
   const { createServer } = await import('node:http');
-  const { readFileSync } = await import('node:fs');
+  const { cpSync, readFileSync } = await import('node:fs');
   const { setTimeout: wait } = await import('node:timers/promises');
   const { sampleOutput } = await import('../enrich/helpers.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'curate-cut-'));
   const ids = ['00000000-0000-0000-0000-000000000081', '00000000-0000-0000-0000-000000000082'];
   const calls = [], unexpected = [], downloads = [];
+  const imported = '00000000-0000-0000-0000-000000000011';
+  let checks = 0, restored = false;
   const fake = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://fake.invalid');
     let raw = '';
@@ -1911,6 +1913,10 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
       res.writeHead(503); return res.end();
     }
     const id = pathname.split('/')[3];
+    if (req.method === 'GET' && pathname === '/api/assets/' + imported) {
+      checks++;
+      return json({ id, isTrashed: false, isOffline: !restored, tags: [] });
+    }
     if (ids.includes(id) && pathname === '/api/assets/' + id) {
       return json({ id, type: 'IMAGE', fileCreatedAt: '2026-01-01T10:00:00Z', originalPath: id + '.jpg', tags: [] });
     }
@@ -1935,6 +1941,16 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
   await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${fake.address().port}`;
   const seed = name => readFileSync(join(ROOT, 'test/fixtures/upgrades/curate-cut', name), 'utf8');
+  writeFileSync(join(dir, 'persistent-state.json'), seed('persistent-state-v28.json'));
+  writeFileSync(join(dir, 'albums.json'), seed('smart-albums.json'));
+  mkdirSync(join(dir, 'backups'));
+  writeFileSync(join(dir, 'backups', '.pictaria-backup-destination'), '');
+  cpSync(join(ROOT, 'test/fixtures/upgrades/whole-install-v1/wake-word-models-v1'),
+    join(dir, 'wake-word-models'), { recursive: true });
+  for (const [file, sql] of [['frame.db', 'frame.sql'], ['insights.sqlite', 'insights.sql']]) {
+    const store = new DatabaseSync(join(dir, file));
+    try { store.exec(seed(sql)); } finally { store.close(); }
+  }
   const dbPath = join(dir, 'enrichment.sqlite');
   const db = new DatabaseSync(dbPath);
   db.exec(seed('enrichment-v28.sql'));
@@ -1969,6 +1985,9 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
   };
   server = await start();
   await assertIdle();
+  const { upgrade } = JSON.parse(readFileSync(join(dir, 'persistent-state.json')));
+  assert.equal(upgrade.recoveryPoint.fromStateVersion, 28);
+  assert.equal(upgrade.stateVersion, 29);
   assert.deepEqual(calls, []);
   assert.deepEqual(downloads, []);
   const run = await request('/api/enrich/run', 'POST', { assetIds: ids, sendToCurate: true });
@@ -2012,5 +2031,20 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
   for (const path of ['', '?check=1', '/test', '/backfill', '/backfill/stop']) {
     assert.equal((await request('/api/enrich/embeddings' + path, path.startsWith('/') ? 'POST' : 'GET')).status, 404, path);
   }
+  assert.equal(checks, 0, 'idle, Enrich and restart never recheck the imported flag');
+  const approve = () => request('/api/review/decision', 'POST', { action: 'approve', asset_ids: [imported] });
+  const refused = await approve();
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).error.code, 'curate_unavailable');
+  assert.equal(checks, 1);
+  restored = true;
+  const accepted = await approve();
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).receipt.assetCount, 1);
+  const checked = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    assert.equal(checked.prepare('SELECT offline FROM decision_availability WHERE asset_id=?').get(imported).offline, 0);
+  } finally { checked.close(); }
+  assert.equal(calls.length, 2, 'no additional model calls');
   assert.deepEqual(unexpected, []);
 });
