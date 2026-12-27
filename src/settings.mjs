@@ -1,8 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
-import { stackRefereeModelStatus } from './curate/referee-capabilities.mjs';
-import { STACK_EMBEDDING_THRESHOLDS } from './curate/embedding-evidence.mjs';
-import { CURATE_AI_AVAILABILITY, STACK_REFEREE_SCOPES, curateAiRoleEnabled } from './curate/ai-policy.mjs';
 
 import { writePrivateFileAtomicSync } from './atomicFile.mjs';
 import { parseBoundedJsonFileSync } from './boundedFile.mjs';
@@ -10,7 +7,6 @@ import { normalizeBaseUrl, normalizeHttpUrl } from './config.mjs';
 import { parseTaxonomySource } from './enrich/taxonomy.mjs';
 import { parseSupporterKey } from './support/supporterKey.mjs';
 import { HISTORY_LIMITS } from './enrich/historyRetention.mjs';
-import { DEFAULT_EMBEDDING_MODEL, normalizeEmbeddingModel, validEmbeddingModel } from './embeddings/models.mjs';
 
 // UI-editable settings, persisted to data/settings.json. Precedence:
 // settings.json override → environment → built-in default. Overrides are
@@ -133,37 +129,6 @@ const ENRICH_FIELDS = {
     read: (config) => config.captionWriteback,
     apply: (config, value) => {
       config.captionWriteback = Boolean(value);
-    },
-  },
-  // Optional image embeddings from Immich's machine-learning service (PIC-381).
-  // The service is unauthenticated, so there is no credential to bind.
-  embeddingsEnabled: {
-    env: 'ENRICH_EMBEDDINGS_ENABLED',
-    label: 'Generate image embeddings',
-    boolean: true,
-    read: (config) => config.enrichEmbeddings?.enabled ?? false,
-    apply: (config, value) => {
-      (config.enrichEmbeddings ??= {}).enabled = Boolean(value);
-    },
-  },
-  embeddingsUrl: {
-    env: 'IMMICH_ML_URL',
-    label: 'Immich machine-learning URL',
-    normalize: normalizeHttpSettingUrl,
-    read: (config) => config.enrichEmbeddings?.url ?? '',
-    apply: (config, value) => {
-      (config.enrichEmbeddings ??= {}).url = normalizeHttpSettingUrl(value);
-    },
-  },
-  embeddingsModel: {
-    env: 'ENRICH_EMBEDDINGS_MODEL',
-    label: 'Embedding model',
-    maxLength: 128,
-    normalize: (value) => value.replace(/^immich-app\//i, ''),
-    validate: validateEmbeddingModelSetting,
-    read: (config) => config.enrichEmbeddings?.model ?? DEFAULT_EMBEDDING_MODEL,
-    apply: (config, value) => {
-      (config.enrichEmbeddings ??= {}).model = normalizeEmbeddingModel(value);
     },
   },
   defaultProvider: {
@@ -538,19 +503,6 @@ const BACKUP_FIELDS = {
   keep: { env: 'BACKUP_KEEP', label: 'Backups to keep', number: { min: 1, max: 60 } },
 };
 
-// Whether Stacks can use image embeddings with the saved Enrich settings. A
-// stored set is also needed; until one exists, stacking simply has no vectors.
-function embeddingStackStatus(config) {
-  if (config.enrichEmbeddings?.enabled !== true) {
-    return { usable: false, notice: 'Takes effect once Image embeddings is on in Settings → Enrich.' };
-  }
-  const model = normalizeEmbeddingModel(config.enrichEmbeddings.model);
-  if (!STACK_EMBEDDING_THRESHOLDS[model]) {
-    return { usable: false, notice: `${model} has no calibrated stacking thresholds yet, so Stacks don't use its embeddings. Calibrated: ${Object.keys(STACK_EMBEDDING_THRESHOLDS).join(', ')}.` };
-  }
-  return { usable: true, notice: '' };
-}
-
 const CURATE_FIELDS = {
   burstGrouping: {
     env: 'CURATE_BURST_GROUPING',
@@ -561,36 +513,9 @@ const CURATE_FIELDS = {
       config.curateBurstGrouping = Boolean(value);
     },
   },
-  embeddingStacks: {
-    env: 'CURATE_EMBEDDING_STACKS',
-    label: 'Use image embeddings in Stacks',
-    boolean: true,
-    read: (config) => config.curateEmbeddingStacks !== false,
-    apply: (config, value) => {
-      config.curateEmbeddingStacks = Boolean(value);
-    },
-  },
-  stackRefereeEnabled: {
-    env: 'CURATE_STACK_REFEREE_ENABLED', label: 'Stack Referee', boolean: true,
-    role: 'stack',
-    read: (config) => config.curateStackRefereeEnabled ?? false,
-    apply: (config, value) => { config.curateStackRefereeEnabled = Boolean(value); },
-  },
-  stackRefereeScope: {
-    env: 'CURATE_STACK_REFEREE_SCOPE', label: 'Check with the Stack Referee',
-    enum: STACK_REFEREE_SCOPES,
-    read: (config) => config.curateStackRefereeScope ?? 'uncertain',
-    apply: (config, value) => { config.curateStackRefereeScope = value; },
-  },
-  keeperRefereeEnabled: {
-    env: 'CURATE_KEEPER_REFEREE_ENABLED', label: 'Photo Referee', boolean: true,
-    role: 'keeper',
-    read: (config) => config.curateKeeperRefereeEnabled ?? false,
-    apply: (config, value) => { config.curateKeeperRefereeEnabled = Boolean(value); },
-  },
   refereeEnabled: {
     env: 'CURATE_REFEREE_ENABLED',
-    label: 'Current-page AI referee',
+    label: 'AI referee',
     boolean: true,
     read: (config) => config.curateRefereeEnabled,
     apply: (config, value) => {
@@ -653,7 +578,7 @@ const SECTIONS = {
 
 const PROTOTYPE_SPECIAL_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
-export const SETTINGS_VERSION = 11;
+export const SETTINGS_VERSION = 12;
 
 // Only credentials whose destination authority can vary belong here. Fixed
 // public APIs (OpenAI, ElevenLabs, Geoapify) do not need a stored binding.
@@ -722,6 +647,29 @@ const VERSION_1_LEGACY_FIELDS = {
   },
 };
 
+// Only readers of the development formats may recognize these fields. They
+// never enter the active settings contract, environment or credentials.
+const RETIRED_FIELDS = {
+  curate: {
+    stackRefereeEnabled: { since: 8, boolean: true },
+    stackRefereeScope: { since: 8, enum: ['uncertain', 'all'] },
+    keeperRefereeEnabled: { since: 8, boolean: true },
+    embeddingStacks: { since: 10, boolean: true },
+  },
+  enrich: {
+    embeddingsEnabled: { since: 9, boolean: true },
+    embeddingsUrl: { since: 9, normalize: normalizeHttpSettingUrl },
+    embeddingsModel: {
+      since: 9, maxLength: 128,
+      validate(value) {
+        if (value && !/^(?:immich-app\/)?[a-z0-9][a-z0-9._-]*$/i.test(value)) {
+          throw new SettingsError('Invalid saved embeddingsModel.');
+        }
+      },
+    },
+  },
+};
+
 const SETTINGS_MIGRATIONS = new Map([
   [1, (state) => {
     const migrated = structuredClone(state);
@@ -771,15 +719,19 @@ const SETTINGS_MIGRATIONS = new Map([
     return migrated;
   }],
   [6, (state) => ({ ...structuredClone(state), version: 7 })],
-  // The effective legacy preference also depends on environment defaults.
-  // SettingsStore.load materializes that preference once, at the upgrade boot.
   [7, (state) => ({ ...structuredClone(state), version: 8 })],
-  // Adds the optional image-embedding fields; absent values keep env/defaults.
   [8, (state) => ({ ...structuredClone(state), version: 9 })],
-  // Version 10 adds curate.embeddingStacks (PIC-392); nothing to convert.
   [9, (state) => ({ ...structuredClone(state), version: 10 })],
   // Adds the optional Claude connection and provider choices without selecting it.
   [10, (state) => ({ ...structuredClone(state), version: 11 })],
+  [11, (state) => {
+    const migrated = structuredClone(state);
+    for (const [section, fields] of Object.entries(RETIRED_FIELDS)) {
+      for (const key of Object.keys(fields)) delete migrated[section]?.[key];
+    }
+    migrated.version = 12;
+    return migrated;
+  }],
 ]);
 
 // The persisted contract intentionally excludes labels and help copy: those
@@ -815,11 +767,10 @@ export class SettingsError extends Error {
 }
 
 export class SettingsStore {
-  constructor({ filePath, config, env = process.env, curateAiAvailability = CURATE_AI_AVAILABILITY }) {
+  constructor({ filePath, config, env = process.env }) {
     this.filePath = filePath;
     this.config = config;
     this.env = env;
-    this.curateAiAvailability = { ...curateAiAvailability };
     // Called after every update() so the server can re-point long-lived
     // objects (e.g. the shared Immich client) at the new config values.
     this.onApplied = null;
@@ -870,17 +821,6 @@ export class SettingsStore {
           }
         }
       }
-      if (result.from < 8 && !Object.hasOwn(this.overrides.curate, 'keeperRefereeEnabled')
-        && !String(this.env.CURATE_KEEPER_REFEREE_ENABLED ?? '').trim()) {
-        // Preserve what could actually run before the upgrade. A dormant old
-        // switch must not turn into paid work merely because Enrich becomes
-        // independent. Persist false too, so later restarts do not reinterpret it.
-        // Empty environment forwarding (Compose) is not an explicit opt-out.
-        this.overrides.curate.keeperRefereeEnabled = Boolean(
-          this.#effective('curate', 'refereeEnabled') && this.#effective('enrich', 'enabled')
-          && this.#effective('curate', 'burstGrouping') !== false,
-        );
-      }
       if (result.from < 3) {
         this.#bindLegacySavedCredentials();
       }
@@ -923,13 +863,6 @@ export class SettingsStore {
           value: field.secret ? '' : effective,
           configured: field.secret ? Boolean(effective) : undefined,
           source: this.#source(section, key, field),
-          ...(field.role ? {
-            available: this.curateAiAvailability[field.role] === true,
-            active: curateAiRoleEnabled(this.config, field.role, this.curateAiAvailability),
-            availabilityNotice: this.curateAiAvailability[field.role] === true ? ''
-              : 'Not available in Curate Preview yet.' + (effective === true
-                ? ' Your preference is saved for when it is connected.' : ''),
-          } : {}),
           ...(bindingIssue ? {
             credentialUnavailable: true,
             credentialNotice: bindingIssue.notice,
@@ -939,8 +872,6 @@ export class SettingsStore {
         };
       }
     }
-    result.curate.stackRefereeEnabled.modelStatus = stackRefereeModelStatus(this.config);
-    result.curate.embeddingStacks.embeddingStatus = embeddingStackStatus(this.config);
     return result;
   }
 
@@ -971,14 +902,6 @@ export class SettingsStore {
           continue;
         }
         staged[section][key] = coerce(field, key, raw, this);
-      }
-    }
-    for (const [key, field] of Object.entries(CURATE_FIELDS)) {
-      if (!field.role || this.curateAiAvailability[field.role] === true) continue;
-      const before = this.#effective('curate', key);
-      const after = Object.hasOwn(staged.curate, key) ? staged.curate[key] : this.baseline.curate[key];
-      if (after === true && before !== true) {
-        throw new SettingsError(`${field.label} is not available in Curate Preview yet.`);
       }
     }
     this.#stageSavedCredentialBindings(patch, staged, stagedBindings);
@@ -1269,6 +1192,11 @@ function validateSettingsShape(value, version) {
     }
     const legacy = version === 1 ? VERSION_1_LEGACY_FIELDS[section] ?? {} : {};
     for (const key of Object.keys(value[section])) {
+      const retired = RETIRED_FIELDS[section];
+      if (version < 12 && retired && Object.hasOwn(retired, key) && version >= retired[key].since) {
+        coercePersisted(retired[key], key, value[section][key]);
+        continue;
+      }
       if (!Object.hasOwn(fields, key) && !Object.hasOwn(legacy, key)) {
         throw new Error(
           `unknown ${section} setting: ${key}; settings.json may have been written by a newer Pictaria Server — upgrade the server rather than deleting the setting`,
@@ -1415,13 +1343,6 @@ function coerce(field, key, raw, store = null) {
   // echoes the corrected value back to the UI — a scheme-less Immich URL
   // must round-trip as http://…, not look accepted as typed.
   return field.normalize ? field.normalize(value) : value;
-}
-
-function validateEmbeddingModelSetting(value) {
-  // Empty restores the default model.
-  if (value && !validEmbeddingModel(normalizeEmbeddingModel(value))) {
-    throw new SettingsError('embeddingsModel must be an Immich model name such as ViT-B-32__openai.');
-  }
 }
 
 function validateDailyTime(value) {

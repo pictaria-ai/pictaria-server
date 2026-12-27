@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { awaitDrain } from '../lifecycle.mjs';
-import { aiBackendKey } from '../curate/ai-limits.mjs';
-import { createCurateAiProvider } from '../curate/ai-config.mjs';
+import { aiBackendKey } from '../ai/providerLimits.mjs';
+import { createCurateAiProvider } from '../ai/refereeProvider.mjs';
 import { createProvider, enrichmentProviderConfiguration, ProviderRequestError } from '../enrich/providers.mjs';
 
 export function connectionMessage(status) {

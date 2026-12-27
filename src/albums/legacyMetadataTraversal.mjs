@@ -24,6 +24,11 @@ export function captureTimestamp(value) {
   return { ms, ns: BigInt(ms) * 1_000_000n + BigInt((match[1] || '').padEnd(9, '0').slice(3)) };
 }
 
+export function newestFirst(a, b) {
+  const dateOrder = captureTimestamp(b.fileCreatedAt).ns - captureTimestamp(a.fileCreatedAt).ns;
+  return dateOrder ? dateOrder > 0n ? 1 : -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+
 function bound(value) {
   if (value === undefined) return null;
   const result = captureTimestamp(value);
@@ -91,10 +96,7 @@ export async function* legacyMetadataWindows({ filters, fetchPage }) {
       }
     }
     // Stable Top-N within ties; the terminal window contains the entire tie.
-    unique.sort((a, b) => {
-      const dateOrder = captureTimestamp(b.fileCreatedAt).ns - captureTimestamp(a.fileCreatedAt).ns;
-      return dateOrder ? dateOrder > 0n ? 1 : -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
-    });
+    unique.sort(newestFirst);
     // Keep the original upper bound: counts verify all completed newer windows,
     // not just this window, because traversal always processes newest first.
     yield { items: unique, exhausted: pending.length === 0,

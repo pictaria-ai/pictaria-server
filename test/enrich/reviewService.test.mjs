@@ -265,6 +265,14 @@ test('a failed enrichment and leftover local tags do not authorize AI writes or 
   });
 });
 
+async function waitForWorker(condition) {
+  const deadline = Date.now() + 5000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, 'sync worker did not reach the expected state within 5 seconds');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
 test('legacy sync jobs reconcile remote work in bounded slices', async () => {
   await withService(async ({ repo, immich, service }) => {
     const assetIds = Array.from({ length: 101 }, (_, index) => syncAssetId(index));
@@ -275,10 +283,10 @@ test('legacy sync jobs reconcile remote work in bounded slices', async () => {
       removeTags: [],
     });
     service.startSyncWorker();
-    for (let attempt = 0; attempt < 100 && repo.pendingSyncJobCount() > 0; attempt += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    await service.stopSyncWorker();
+    try {
+      // Each slice awaits a verification timer before the next slice starts.
+      await waitForWorker(() => repo.pendingSyncJobCount() === 0);
+    } finally { await service.stopSyncWorker(); }
     const bulkCalls = immich.calls.filter(([kind]) => kind === 'tag');
     assert.equal(bulkCalls.length, 3);
     assert.ok(bulkCalls.every(([, , ids]) => ids.length <= 50));
@@ -319,13 +327,6 @@ test('unavailable photos across slice boundaries leave all healthy photos synchr
 
 test('Curate retains an unresolved tag job and completes it after tag-list recovery', async () => {
   await withService(async ({ repo, immich, service }) => {
-    const waitForWorker = async condition => {
-      const deadline = Date.now() + 5000;
-      while (!condition()) {
-        assert.ok(Date.now() < deadline, 'sync worker did not reach the expected state within 5 seconds');
-        await new Promise(resolve => setTimeout(resolve, 5));
-      }
-    };
     seedAsset(repo, DECISION_ID);
     immich.tags = [];
     immich.assetTags.set(DECISION_ID, new Set(['holiday']));

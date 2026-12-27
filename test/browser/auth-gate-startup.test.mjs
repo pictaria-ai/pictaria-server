@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { findChrome, launchChrome, ROOT } from './harness.mjs';
 
 const pages = ['settings', 'index', 'enrich', 'remote', 'curate', 'insights', 'albums',
-  'metrics', 'activity', 'curate-preview', 'curate-stacking-lab', 'enrich-performance'];
+  'metrics', 'activity', 'enrich-performance'];
 
 test('early 401s always have a password gate, including before the body exists', { timeout: 60000 }, async t => {
   if (!findChrome()) return t.skip('Chrome required');

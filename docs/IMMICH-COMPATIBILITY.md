@@ -194,41 +194,6 @@ expected-description field for this asset update. Pictaria therefore reads the
 description at the final safe decision point before writing, but cannot make
 that read and the upstream update atomic.
 
-## Machine-learning service
-
-Optional Enrich image embeddings are the one feature that talks to Immich's
-internal machine-learning container rather than the public API. That service has
-no authentication and no compatibility promise, so Pictaria depends on as little
-of it as possible:
-
-- `GET /ping`, which answers `pong`.
-- `POST /predict` with a multipart `entries` field of
-  `{"clip":{"visual":{"modelName":"<model>"}}}` and an `image` file. The
-  response is `{"clip":"[…]"}`, the vector serialized as a JSON string (a plain
-  array is also accepted).
-
-Immich's own server sends this same request, and it is identical in Immich
-2.7.5, 3.1.0, 3.2.2 and `main` (source-checked September 27, 2026). A live
-check against Immich **v3.2.0** with `bin/ml-probe.mjs` confirmed it on
-September 27, 2026:
-
-- 512-dimension unit vectors from `ViT-B-32__openai`;
-- bit-identical repeats;
-- about 0.2–0.3 s per synthetic preview over a VPN.
-
-An undecodable image and an unknown model name both return a bare HTTP 500. The
-*vectors* can still change between releases: `main` changes CLIP resizing and
-cropping, so the same model name produces different embeddings. Pictaria
-detects that with a synthetic calibration image and starts a new embedding
-space instead of mixing incompatible vectors; see
-[Image embeddings](ENRICH.md#image-embeddings). A request-shape change in a
-future Immich release shows up as a failed **Test connection** and paused
-embeddings, never as a failed enrichment.
-
-The API key's permissions are not involved: the service never sees it. Pictaria
-reads photo previews through the normal public API with the existing
-`asset.view` permission.
-
 ## Recognition resets and saved person filters
 
 Immich 3.2's normal person migration preserves existing person IDs. Simply
@@ -319,7 +284,8 @@ photos from Immich 2.7.5 and 3.4.3 to 4.0.1 in place. Photo IDs, albums, tags
 and API keys survived the move from Postgres 14 to 19. Immich 4.0.1 also ran
 on Postgres 14 with VectorChord 0.4.3. While the database was offline, Smart
 Album runs failed without changing the albums. The next attempt was a full
-interval later (seven days by default).
+interval later (seven days by default). From Pictaria Server 1.3, the
+[first new try](ALBUMS.md#when-an-album-is-not-updating) comes after 15 minutes.
 
 ### Rebuilding Smart Search
 
@@ -336,14 +302,18 @@ than half its current size. A 120-photo album can update to 60 photos, but
 an update to 40 waits. **Managed Albums** explains why. **Update anyway**
 approves one nonempty selection. Use it only if you expect that drop.
 
+From Pictaria Server 1.3, a ranked album of at least 10 photos also waits when
+an update would replace more than half of it with photos that were already in
+Immich. Best of albums do not have this second check.
+
 A held update leaves even newly excluded photos in the Immich album.
 Pictaria Frame still enforces `frame/never-show` independently.
 See [what a Smart Album run does](ALBUMS.md#what-a-run-does).
 
 The [recommended API key](#api-key-permissions) cannot read Immich's
 administrative queue, so Pictaria cannot wait for a rebuild automatically.
-A partly rebuilt search can still fill a 50-photo album with 50 different
-photos. Keep these rules paused until the whole library is searchable.
+A partly rebuilt search can still replace up to half of a ranked album, or more
+of a Best of album. Keep these rules paused until the whole library is searchable.
 
 ## Before upgrading Immich
 
@@ -444,9 +414,6 @@ verify:
 - Insights, Enrich image access, Curate, and Smart Albums;
 - Frame onboarding, Albums mode, Timeline mode, and metadata loading;
 - Frame-to-Server remote and voice commands, including a tag-writing command;
-- when image embeddings are in use, Test connection against that release's
-  machine-learning service and whether its calibration reuses the existing
-  embedding space;
 - restart persistence for settings, Smart Albums, and custom wake phrases; and
 - backup creation after the upgrade.
 

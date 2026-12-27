@@ -1,0 +1,43 @@
+{
+  "version": 11,
+  "credentialBindings": {
+    "server.immichApiKey": "http://immich.example:2283"
+  },
+  "server": {
+    "immichBaseUrl": "http://immich.example:2283",
+    "immichApiKey": "fixture-immich-key",
+    "openAiApiKey": "fixture-openai-key"
+  },
+  "enrich": {
+    "enabled": true,
+    "defaultProvider": "local_lmstudio",
+    "lmStudioBaseUrl": "http://models.example:1234/v1",
+    "lmStudioModel": "fixture-vision-model",
+    "embeddingsEnabled": true,
+    "embeddingsModel": "ViT-B-32__openai",
+    "embeddingsUrl": "https://example.invalid"
+  },
+  "curate": {
+    "burstGrouping": true,
+    "refereeEnabled": false,
+    "refereeModel": "test-vision",
+    "keeperRefereeEnabled": true,
+    "stackRefereeEnabled": true,
+    "stackRefereeScope": "all",
+    "embeddingStacks": true
+  },
+  "insights": {},
+  "ambient": {},
+  "voice": {
+    "openAiAskModel": "gpt-4o-mini",
+    "askMaxOutputTokens": 750,
+    "ttsProvider": "openai"
+  },
+  "prompts": {},
+  "backup": {
+    "enabled": true,
+    "intervalHours": 24,
+    "keep": 7
+  },
+  "support": {}
+}

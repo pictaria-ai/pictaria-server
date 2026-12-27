@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Repository } from '../../src/enrich/repository.mjs';
-import { aiBackendKey, AI_RECOVERY_COOLDOWN_MS } from '../../src/curate/ai-limits.mjs';
+import { aiBackendKey, AI_RECOVERY_COOLDOWN_MS } from '../../src/ai/providerLimits.mjs';
 import { ProviderRequestError } from '../../src/enrich/providers.mjs';
 import { bootServer, findChrome, launchChrome } from './harness.mjs';
 
@@ -28,8 +28,8 @@ test('Settings verifies a paused saved AI connection through authenticated sched
   const baseUrl = `http://127.0.0.1:${fake.address().port}/v1`;
   const key = aiBackendKey({ providerName: 'local_lmstudio', baseUrl, modelName: 'synthetic', apiKey: 'test-key' });
   repo = new Repository(join(dir, 'enrichment.sqlite')); repo.initSchema();
-  const ticket = repo.curate.aiLimits.startProvider(key);
-  repo.curate.aiLimits.finish(ticket, new ProviderRequestError('synthetic auth failure', { status: 401 }));
+  const ticket = repo.aiLimits.startProvider(key);
+  repo.aiLimits.finish(ticket, new ProviderRequestError('synthetic auth failure', { status: 401 }));
   repo.close(); repo = null;
   const env = { DEFAULT_PROVIDER: 'local_lmstudio', LMSTUDIO_BASE_URL: baseUrl, LMSTUDIO_MODEL: 'synthetic', LMSTUDIO_API_KEY: 'test-key',
     ENRICH_ENABLED: 'false', CURATE_REFEREE_ENABLED: 'false' };
@@ -70,7 +70,7 @@ test('Settings verifies a paused saved AI connection through authenticated sched
   // An interrupted ordinary request gets one delayed recovery on real startup;
   // a repeated restart preserves that deadline and cannot clear the marker.
   repo = new Repository(join(dir, 'enrichment.sqlite')); repo.initSchema();
-  assert.equal(repo.curate.aiLimits.startProvider(key).state, 'started');
+  assert.equal(repo.aiLimits.startProvider(key).state, 'started');
   repo.close(); repo = null;
   server = await bootServer(dir, { env });
   const getStatus = () => fetch(`${server.base}/api/ai/connections`, { headers: { Authorization: 'Bearer smoke-secret' } }).then(r => r.json());
@@ -82,8 +82,8 @@ test('Settings verifies a paused saved AI connection through authenticated sched
   assert.equal(requests.length, 1, 'restarts do not initiate test requests');
   await server.stop(); server = null;
   repo = new Repository(join(dir, 'enrichment.sqlite')); repo.initSchema();
-  repo.curate.aiLimits.now = () => first.retryAt;
-  const recovery = repo.curate.aiLimits.startProvider(key);
+  repo.aiLimits.now = () => first.retryAt;
+  const recovery = repo.aiLimits.startProvider(key);
   assert.equal(recovery.state, 'started');
   // Leave the recovery in flight: real server startup must apply the longer
   // interruption cooldown rather than turning it into a terminal pause.

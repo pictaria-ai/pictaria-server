@@ -248,7 +248,6 @@ async function executeBatch({
   timingSession,
   aiSession = null,
   aiConnections = null,
-  embeddings = null,
 }) {
   immich = captureClient(immich);
   if (provider) provider = captureClient(provider);
@@ -449,14 +448,12 @@ async function executeBatch({
       let photoErrorKind = null;
       let processingRunId = null;
       let stage = 'download';
-      let embedding = null;
       analyzed += 1;
       counters.analyzed += 1;
       log(`${position} analyzing ${assetId}`);
       const overloadRetryLimit = overloadRetriesSuppressed ? 0 : PROVIDER_OVERLOAD_RETRY_LIMIT;
       try {
         let image;
-        let previewDownloaded = false;
         // Preserve the existing original → preview fallback. A provider with
         // a tighter image-byte ceiling also bounds previews and may degrade
         // once more to thumbnail, before any paid request is made.
@@ -466,7 +463,6 @@ async function executeBatch({
           if (shouldStop()) break;
           try {
             image = await fetchImage(immich, assetId, source, { maxBytes: provider.maxImageBytes ?? null });
-            previewDownloaded = source === 'preview';
             break;
           } catch (fetchError) {
             // Size alone should not consume an allowance when a smaller
@@ -484,13 +480,6 @@ async function executeBatch({
           log('stopping early: cancellation requested after image download');
           stopped = true;
           break;
-        }
-        // The optional embedding runs beside the vision call and never affects
-        // this photo's outcome. Only the Immich preview is embedded (the
-        // rendition Immich's own CLIP uses), so one space never mixes sizes.
-        if (embeddings) {
-          embedding = embeddings.embed(previewDownloaded ? { assetId, image }
-            : { assetId, loadImage: (signal) => fetchImage(immich, assetId, 'preview', { signal }) });
         }
         stage = 'provider';
         const { normalized, decisions, retryCount } = await analyzeWithValidationRetry(
@@ -619,8 +608,6 @@ async function executeBatch({
       } finally {
         photoTiming?.finish(photoOutcome, photoErrorKind, processingRunId ?? null);
       }
-      // Outside photo timing: provider comparisons exclude the embedding.
-      if (embedding) await embeddings.settle(embedding);
     }
     scanned += assets.length;
 
