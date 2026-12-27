@@ -493,6 +493,7 @@ export class ReviewService {
         // verification/repair pass, and reject stale snapshots before repair.
         await this.verifyAndRepairTags(batch, {
           localTagsByAsset: batch.localTagsByAsset,
+          verifyAiRemovals: Object.keys(batch.localTagsByAsset).length > 0,
           checkAvailability: true,
           runExclusive: work => this.#withTagWrites(work),
           assertCurrent: batch.assertCurrent,
