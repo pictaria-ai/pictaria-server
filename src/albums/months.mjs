@@ -1,4 +1,5 @@
 import { MAX_CAPTURE_OFFSET_MS, pickCaptureTime } from '../insights/dates.mjs';
+import { UpstreamPaginationError } from '../pagination.mjs';
 
 // Months of a rule, in any year: "every December" is [12]. A rule for the
 // whole year has no list at all, so older rules keep their file and signature.
@@ -18,9 +19,16 @@ export function parseMonths(value) {
   return months.length === 12 ? [] : months;
 }
 
-// For a saved rule, whose file can be damaged or edited by hand.
-export function hasUnreadableMonths(filters) {
-  return filters?.months !== undefined && parseMonths(filters.months) === null;
+// Asked before the filters are normalized, which drops a list of all twelve.
+export function monthsWithSearch(query, filters) {
+  return Boolean(String(query || '').trim()) && filters?.months !== undefined;
+}
+
+// For a saved rule, whose file can be damaged or edited by hand: a list that is
+// none, or months next to a text search, which Pictaria never saves.
+export function hasUnreadableMonths(rule) {
+  const months = rule?.filters?.months;
+  return months !== undefined && (parseMonths(months) === null || monthsWithSearch(rule.query, rule.filters));
 }
 
 export function describeMonths(months) {
@@ -28,25 +36,50 @@ export function describeMonths(months) {
 }
 
 // The local date where the photo was taken, as Immich and Insights show it.
+// Immich always sends one. Without it nobody knows whether the photo belongs in
+// the album, so the update stops instead of taking the photo out.
 export function takenInMonths(asset, months) {
   const time = pickCaptureTime(asset);
-  return time !== null && months.includes(Number(time.slice(5, 7)));
+  if (time === null) {
+    throw new UpstreamPaginationError('Immich returned missing or unsupported capture timestamps. Album membership was left unchanged.');
+  }
+  return months.includes(Number(time.slice(5, 7)));
 }
 
-// Where reading can continue after this page (newest first): the end of the
-// next earlier chosen month, as an instant. Null to read on with the next page.
+// Follows the pages of one search. For each it answers the instant from which
+// to search next, or null to read on with the next page.
 //
-// Immich searches by instant but the month is a local date, so a chosen month
-// covers up to 14 hours more on both sides. Null inside that range. Null too
-// when the page is not in the expected order: skipping relies on it.
-export function skipToEarlierMonth(items, months) {
+// Skipping relies on Immich's order, newest first. So nothing is skipped until
+// the pages have shown it, nor after one photo out of order. If that photo comes
+// after a skip, photos can be missing already and the update stops.
+export function followPages(months) {
   let last = Infinity;
-  for (const { fileCreatedAt } of items) {
-    const taken = Date.parse(fileCreatedAt);
-    if (!(taken <= last)) return null;
-    last = taken;
-  }
-  if (!Number.isFinite(last)) return null;
+  let descending = false;
+  let ordered = true;
+  let skipped = false;
+  return (items) => {
+    for (const { fileCreatedAt } of items) {
+      const taken = Date.parse(fileCreatedAt);
+      if (!(taken <= last)) ordered = false;
+      if (taken < last && last !== Infinity) descending = true;
+      last = taken;
+    }
+    if (!ordered && skipped) {
+      throw new UpstreamPaginationError('Immich returned inconsistent capture-date ordering or bounds. Album membership was left unchanged.');
+    }
+    const next = ordered && descending ? skipToEarlierMonth(last, months) : null;
+    if (next !== null) {
+      last = next;
+      skipped = true;
+    }
+    return next;
+  };
+}
+
+// The end of the next earlier chosen month, or null in or close to a chosen one.
+// Immich searches by instant but the month is a local date, so a chosen month
+// covers up to 14 hours more on both sides.
+export function skipToEarlierMonth(last, months) {
   const date = new Date(last);
   // From the next month, which the margin can reach, back over a whole year.
   for (let offset = 1; offset >= -12; offset -= 1) {

@@ -1,6 +1,6 @@
 import { TraversalLimitError, UpstreamPaginationError } from '../pagination.mjs';
 import { parseImmichVersion } from '../immichCompatibility.mjs';
-import { skipToEarlierMonth, takenInMonths } from './months.mjs';
+import { followPages, takenInMonths } from './months.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
 import { legacyMetadataWindows, legacyVisibilityFilters, needsLegacyMetadataTraversal, newestFirst } from './legacyMetadataTraversal.mjs';
 
@@ -95,7 +95,7 @@ async function metadataPage({ immich, config, body, requirePeople, seenAssetIds,
 export async function readMetadataAssets({ immich, config, filters, limit = Infinity,
   accept: acceptAsset = () => true, months = [], requirePeople = false, allowPartial = false, label = 'Immich metadata search' }) {
   config = albumReadConfig(config);
-  const accept = months.length ? asset => takenInMonths(asset, months) && acceptAsset(asset) : acceptAsset;
+  const accept = months.length ? asset => acceptAsset(asset) && takenInMonths(asset, months) : acceptAsset;
   const body = { ...filters, type: 'IMAGE', withExif: false };
   const version = await serverVersion(immich, config);
   if (needsLegacyMetadataTraversal(version)) {
@@ -128,15 +128,19 @@ export async function readMetadataAssets({ immich, config, filters, limit = Infi
 async function readOffset({ immich, config, filters, limit, accept, months, requirePeople, allowPartial, label }) {
   const assets = [], seen = new Set();
   const size = requirePeople || months.length || !Number.isFinite(limit) ? config.searchPageSize : Math.min(config.searchPageSize, limit);
+  const skip = months.length ? followPages(months) : () => null;
   const earliest = filters.takenAfter ? Date.parse(filters.takenAfter) : -Infinity;
-  let page = 1;
+  let page = 1, overflow = false;
   for (let n = 0; n < config.maxSearchPages; n++) {
     const result = await metadataPage({ immich, config, body: { ...filters, order: 'desc', page, size },
       requirePeople, seenAssetIds: seen, label });
-    for (const asset of result.items) if (accept(asset) && assets.length < limit) assets.push(asset);
-    if (result.nextPage === null) return { assets, truncated: false, complete: true };
+    const skipTo = skip(result.items);
+    for (const asset of result.items) if (accept(asset)) {
+      if (assets.length < limit) assets.push(asset);
+      else overflow = true;
+    }
+    if (result.nextPage === null) return { assets, truncated: overflow, complete: true };
     if (assets.length >= limit) return { assets, truncated: true, complete: true };
-    const skipTo = months.length ? skipToEarlierMonth(result.items, months) : null;
     if (skipTo === null) {
       page = result.nextPage;
       continue;

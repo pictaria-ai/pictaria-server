@@ -46,7 +46,9 @@ export async function startFixture(track, rules) {
     members: ['photo'],
     matches: ['photo'],
     refuses: () => false,
-    page: (ids) => ({ assets: { items: ids.map((id) => ({ id, type: 'IMAGE', createdAt: daysFromNow(-60) })), nextPage: null } }),
+    page: (ids) => ({ assets: { items: ids.map((id) => ({
+      id, type: 'IMAGE', createdAt: daysFromNow(-60), fileCreatedAt: '2025-12-20T12:00:00.000Z', localDateTime: '2025-12-20T12:00:00.000Z',
+    })), nextPage: null } }),
     async getServerVersion() { if (this.failure) throw this.failure; return { major: 4, minor: 0, patch: 1 }; },
     async searchMetadata(body) { return this.page(body.albumIds ? this.members : this.matches); },
     async searchSmart() { if (this.failure) throw this.failure; return this.page(this.matches); },

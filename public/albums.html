@@ -152,6 +152,9 @@
       background: color-mix(in srgb, var(--p-accent) 12%, var(--p-panel));
     }
     .month-grid input:focus-visible + span { outline: 2px solid var(--p-accent); outline-offset: 2px; }
+    @media (forced-colors: active) {
+      .month-grid input:checked + span { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
+    }
     .month-grid input:disabled { cursor: default; }
     .month-grid input:disabled + span { opacity: .45; }
     .season-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }

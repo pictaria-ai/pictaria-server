@@ -37,6 +37,8 @@ test('months are chosen in the form, shown in the summary and the row, and saved
   })`);
   const month = (name) => page.evaluate(`[...document.querySelectorAll('#monthGrid label')].find((label) => label.textContent === '${name}').click()`);
   const season = (index) => page.evaluate(`document.querySelectorAll('#seasonRow button')[${index}].click()`);
+  // What a screen reader says about the four season buttons.
+  const pressed = () => page.evaluate(`[...document.querySelectorAll('#seasonRow button')].map((season) => season.getAttribute('aria-pressed'))`);
   const search = (query) => page.evaluate(`{ const input = document.querySelector('#queryInput'); input.value = ${JSON.stringify(query)}; input.dispatchEvent(new Event('input')); }`);
 
   await open(4);
@@ -56,12 +58,26 @@ test('months are chosen in the form, shown in the summary and the row, and saved
   assert.deepEqual(await form(), { chosen: 'Dec', off: 0, note: ON, summary: ['Every year: Dec'] });
   await season(0);
   assert.deepEqual((await form()).summary, ['Every year: Dec–Feb']);
+  assert.deepEqual(await pressed(), ['true', 'false', 'false', 'false']);
   await month('Jun');
   assert.deepEqual((await form()).summary, ['Every year: Jun, Dec–Feb']);
+  assert.deepEqual(await pressed(), ['true', 'false', 'false', 'false']);
+
+  // With the colors that Windows forces for high contrast.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  const [jan, mar] = await page.evaluate(`[0, 2].map((index) => getComputedStyle(document.querySelectorAll('#monthGrid span')[index]).backgroundColor)`);
+  assert.notEqual(jan, mar, 'a chosen month looks different');
+  await page.send('Emulation.setEmulatedMedia', { features: [] });
 
   // A text search turns the months off, and clearing it brings them back.
   await search('snow');
   assert.deepEqual(await form(), { chosen: '', off: 16, note: OFF, summary: ['Text Search: snow'] });
+  assert.deepEqual(await pressed(), ['false', 'false', 'false', 'false']);
+  // They stay off after a preview, which turns all buttons off for a moment.
+  await page.evaluate(`document.querySelector('#previewButton').click()`);
+  await page.waitFor(`document.querySelectorAll('.preview-tile').length === 1 && !document.querySelector('#previewButton').disabled`);
+  assert.equal((await form()).off, 16);
+  await season(1);
   await search('');
   assert.deepEqual(await form(), { chosen: 'Jan Feb Jun Dec', off: 0, note: ON, summary: ['Every year: Jun, Dec–Feb'] });
 

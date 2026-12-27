@@ -69,14 +69,16 @@ later; create a new album instead.
 Immich can't search by month. With Immich 3.1 or later, Pictaria reads the
 newest photos first and skips from one chosen month to the end of the next
 earlier one, so it reads only part of the library. That includes versions newer
-than the ones Pictaria was checked with. If a version ever returned photos in
-another order, Pictaria would read on without skipping. Before 3.1, and when the
-version is unknown, it reads every photo that matches the other filters.
+than the ones Pictaria was checked with. It skips only while Immich returns the
+photos in that order. If the order changes after a skip, or a photo has no
+readable date, the update stops and the album stays as it is. Before 3.1, and
+when the version is unknown, Pictaria reads every photo that matches the other
+filters.
 
-If the saved months can't be read, for example in a file that was edited by
-hand, that rule stops. Its row says so, and **Run** and **Review & enable** are
-refused. It never turns into a rule for the whole year, and other rules keep
-working.
+If the saved months can't be read, or stand next to a text search, for example in
+a file that was edited by hand, that rule stops. Its row says so, and **Run** and
+**Review & enable** are refused. It never turns into a rule for the whole year,
+and other rules keep working.
 
 ### How large a rule can be
 

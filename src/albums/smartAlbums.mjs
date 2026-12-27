@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { sanitizeDiagnostic } from '../diagnostics.mjs';
 import { UpstreamPaginationError } from '../pagination.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
-import { INVALID_MONTHS, MONTHS_WITH_SEARCH, describeMonths, hasUnreadableMonths, parseMonths } from './months.mjs';
+import { INVALID_MONTHS, MONTHS_WITH_SEARCH, describeMonths, hasUnreadableMonths, monthsWithSearch, parseMonths } from './months.mjs';
 import { describeOutage, planAfterFailure, waitsForShortTry } from './shortTries.mjs';
 import { albumReadConfig, albumRead, readMetadataAssets, MAX_ALBUM_READ_REQUESTS, SAVED_ALBUM_KEPT } from './metadataSearch.mjs';
 
@@ -78,7 +78,7 @@ export function validateCreateRequest(body) {
     return { error: 'Best of needs an Immich text search to corroborate.' };
   }
 
-  const validationError = getSearchValidationError({ query, filters });
+  const validationError = monthsWithSearch(query, body.filters) ? MONTHS_WITH_SEARCH : getSearchValidationError({ query, filters });
   if (validationError) {
     return { error: validationError };
   }
@@ -379,7 +379,7 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
   try {
     assertBoundedString(String(job.query || '').trim(), 'Ranked search', MAX_SMART_ALBUM_QUERY_LENGTH);
     assertBoundedString(String(job.albumName || '').trim(), 'Album name', MAX_SMART_ALBUM_NAME_LENGTH);
-    if (hasUnreadableMonths(job.filters)) throw new SmartAlbumValidationError(UNREADABLE_MONTHS);
+    if (hasUnreadableMonths(job)) throw new SmartAlbumValidationError(UNREADABLE_MONTHS);
     const filters = normalizeFilters(job.filters || {});
     const resolved = await resolveAlbumAssets({
       immich,
@@ -1329,8 +1329,8 @@ const OTHER_LIMIT_ERROR = /(?: traversal limit| is limited to \d+ (?:entries|cha
 // same number. A paused album isn't expected to update, so it doesn't count.
 export function describeJobUpdates(job) {
   // Shown at once, without waiting for an update that would find it.
-  if (hasUnreadableMonths(job.filters)) {
-    return { lastError: UNREADABLE_MONTHS, notUpdating: jobIsScheduled(job), waitingForImmich: false, refusedByLimit: true };
+  if (hasUnreadableMonths(job)) {
+    return { lastError: UNREADABLE_MONTHS, notUpdating: jobIsScheduled(job), waitingForImmich: false, refusedByLimit: false };
   }
   const scheduled = jobIsScheduled(job);
   // Not counted while Pictaria tries again soon by itself. A hold still needs

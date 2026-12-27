@@ -14,7 +14,7 @@ import {
   validateCreateRequest,
   validateJobPatch,
 } from '../albums/smartAlbums.mjs';
-import { hasUnreadableMonths } from '../albums/months.mjs';
+import { MONTHS_WITH_SEARCH, hasUnreadableMonths, monthsWithSearch } from '../albums/months.mjs';
 
 export function createAlbumsRoutes({ immich, store, config, requireImmich, enrichRepo = null }) {
   const albumsConfig = config.albums;
@@ -98,7 +98,9 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
         sendError(response, 400, 'invalid_preview_request', 'Best of needs an Immich text search to corroborate.');
         return true;
       }
-      const validationError = getSearchValidationError({ query, filters: normalizeFilters(filters) });
+      const validationError = monthsWithSearch(query, filters)
+        ? MONTHS_WITH_SEARCH
+        : getSearchValidationError({ query, filters: normalizeFilters(filters) });
       if (validationError) {
         sendError(response, 400, 'invalid_preview_request', validationError);
         return true;
@@ -208,7 +210,7 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
           return true;
         }
         const confirmsSchedule = validation.value.enabled === true;
-        if (confirmsSchedule && hasUnreadableMonths((await store.getJob(jobId))?.filters)) {
+        if (confirmsSchedule && hasUnreadableMonths(await store.getJob(jobId))) {
           sendError(response, 409, 'months_unreadable', UNREADABLE_MONTHS);
           return true;
         }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { skipToEarlierMonth } from '../../src/albums/months.mjs';
+import { followPages, skipToEarlierMonth } from '../../src/albums/months.mjs';
 import { SmartAlbumScheduler } from '../../src/albums/scheduler.mjs';
 import { UNREADABLE_MONTHS, normalizeFilters, searchAllAssets } from '../../src/albums/smartAlbums.mjs';
 import { SmartAlbumStore } from '../../src/albums/store.mjs';
@@ -26,9 +26,10 @@ const photo = (id, local, offset = 0, extra = {}) => ({
 });
 
 // Immich's metadata search as in 3.1 and later, or before 3.1.
-function fakeImmich(photos, { version = { major: 4, minor: 0, patch: 1 }, order = (a, b) => b.fileCreatedAt.localeCompare(a.fileCreatedAt) } = {}) {
+function fakeImmich(photos, { answer = null, version = { major: 4, minor: 0, patch: 1 }, order = (a, b) => b.fileCreatedAt.localeCompare(a.fileCreatedAt) } = {}) {
   const sorted = [...photos].sort((a, b) => order(a, b) || a.id.localeCompare(b.id));
   const immich = {
+    answer,
     bodies: [],
     writes: [],
     members: new Set(),
@@ -46,7 +47,8 @@ function fakeImmich(photos, { version = { major: 4, minor: 0, patch: 1 }, order 
       immich.bodies.push(body);
       const from = (body.page - 1) * body.size;
       const found = immich.select(body);
-      return { assets: { items: found.slice(from, from + body.size), nextPage: from + body.size < found.length ? String(body.page + 1) : null } };
+      const items = found.slice(from, from + body.size);
+      return { assets: { items: immich.answer?.(body, items) ?? items, nextPage: from + body.size < found.length ? String(body.page + 1) : null } };
     },
     async listTags() { return []; },
     async createAlbum(body) { immich.writes.push(body); return { id: 'album' }; },
@@ -61,7 +63,7 @@ const inMonths = (photos, months) => photos.filter(({ localDateTime }) => months
 async function search(photos, filters, { size = 5, pages = 500, maxResults = null, ...options } = {}) {
   const immich = fakeImmich(photos, options);
   const result = await searchAllAssets({ immich, config: { searchPageSize: size, maxSearchPages: pages }, filters: { excludeTags: [], ...filters }, maxResults });
-  return { immich, ids: [...result.assetIds].sort(), complete: result.reconciliationComplete, requests: immich.bodies.length };
+  return { immich, ids: [...result.assetIds].sort(), complete: result.reconciliationComplete, truncated: result.truncated, requests: immich.bodies.length };
 }
 
 // Repeatable random numbers.
@@ -138,17 +140,13 @@ test('the local date decides at both ends of a month and across the year end', a
 });
 
 test('a skip lands 14 hours after the month, and none happens inside the 14 hours', () => {
-  const at = (value) => [{ fileCreatedAt: value }];
+  const at = (value) => Date.parse(value);
   const endOfDecember = Date.parse('2026-01-01T13:59:59.999Z');
   assert.equal(skipToEarlierMonth(at('2026-06-15T00:00:00.000Z'), [12]), endOfDecember);
   assert.equal(skipToEarlierMonth(at('2026-01-01T14:00:00.000Z'), [12]), endOfDecember);
   assert.equal(skipToEarlierMonth(at('2026-01-01T13:59:59.999Z'), [12]), null);
   assert.equal(skipToEarlierMonth(at('2025-11-30T10:00:00.000Z'), [12]), null);
   assert.equal(skipToEarlierMonth(at('2025-11-30T09:59:59.999Z'), [12]), Date.parse('2025-01-01T13:59:59.999Z'));
-  // Not newest first, or no readable time: read on without skipping.
-  assert.equal(skipToEarlierMonth([...at('2026-05-01T00:00:00.000Z'), ...at('2026-06-01T00:00:00.000Z')], [12]), null);
-  assert.equal(skipToEarlierMonth(at(undefined), [12]), null);
-  assert.equal(skipToEarlierMonth([], [12]), null);
 });
 
 test('an Immich that sorts differently is read in full instead of skipping', async () => {
@@ -156,6 +154,57 @@ test('an Immich that sorts differently is read in full instead of skipping', asy
   const { ids, immich } = await search(photos, { months: [12] }, { order: (a, b) => a.fileCreatedAt.localeCompare(b.fileCreatedAt) });
   assert.deepEqual(ids, inMonths(photos, [12]));
   assert.equal(immich.bodies.some(({ takenBefore }) => takenBefore), false);
+
+  // One page out of order is enough, also when the next one looks fine: here
+  // both photos of the second page have the same time.
+  const oldestFirst = (a, b) => a.fileCreatedAt.localeCompare(b.fileCreatedAt);
+  const days = ['06-01', '06-02', '07-05', '07-05', '12-25'].map((day, index) => photo(`day${index}`, `2025-${day}T12:00:00.000Z`));
+  assert.deepEqual((await search(days, { months: [12] }, { order: oldestFirst, size: 2 })).ids, ['day4']);
+  // Photos with one same time, or a single one, do not show the order yet.
+  const same = ['06-01', '06-01', '12-25'].map((day, index) => photo(`day${index}`, `2025-${day}T12:00:00.000Z`));
+  for (const size of [1, 2]) {
+    assert.deepEqual((await search(same, { months: [12] }, { order: oldestFirst, size })).ids, ['day2'], `pages of ${size}`);
+  }
+});
+
+test('a page out of order after a skip stops the update, because photos can be missing', async (t) => {
+  const page = (...days) => days.map((day) => ({ fileCreatedAt: `${day}T00:00:00.000Z` }));
+  const outOfOrder = /inconsistent capture-date ordering or bounds/;
+  for (const after of [page('2026-03-01'), page('2025-12-01', '2025-12-02'), [{ fileCreatedAt: null }]]) {
+    const next = followPages([12]);
+    assert.equal(next(page('2026-06-15', '2026-06-14')), Date.parse('2026-01-01T13:59:59.999Z'));
+    // The first of these is later than the search asked for.
+    assert.throws(() => next(after), outOfOrder);
+  }
+  // Also when it is the last page.
+  const few = ['2025-12-01', '2025-12-02', '2026-06-14', '2026-06-15'].map((day) => photo(day, `${day}T00:00:00.000Z`));
+  const answer = (body, items) => (body.takenBefore ? items.reverse() : items);
+  await assert.rejects(search(few, { months: [12] }, { size: 2, answer }), outOfOrder);
+
+  const photos = library(6, 200);
+  const { call, app, immich } = await fixture(t, photos, { searchPageSize: 5, maxSearchPages: 500 });
+  const { body: { job } } = await call('POST', '/jobs', { ...RULE, filters: { months: [12] } });
+  const members = [...immich.members];
+  for (const change of [(items) => items.reverse(), (items) => items.map((item) => ({ ...item, fileCreatedAt: '2030-01-01T00:00:00.000Z' }))]) {
+    immich.answer = (body, items) => (body.takenBefore && !body.albumIds ? change(items) : items);
+    const { status, body } = await call('POST', `/jobs/${job.id}/run`);
+    assert.deepEqual([status, body.error.message], [502, 'Immich returned inconsistent capture-date ordering or bounds. Album membership was left unchanged.']);
+    assert.deepEqual([...immich.members], members);
+  }
+  immich.answer = null;
+  assert.equal((await call('POST', `/jobs/${job.id}/run`)).status, 200);
+  assert.equal((await app.store.getJob(job.id)).lastError, null);
+});
+
+test('a photo whose date cannot be read stops the update, and the album keeps its photos', async (t) => {
+  const photos = library(8, 40);
+  const { call, immich } = await fixture(t, photos);
+  const { body: { job } } = await call('POST', '/jobs', { ...RULE, filters: { months: [12] } });
+  const members = [...immich.members];
+  immich.answer = (body, items) => (body.albumIds ? items : items.map(({ id, type }) => ({ id, type, createdAt: '2026-01-01T00:00:00.000Z' })));
+  const { status, body } = await call('POST', `/jobs/${job.id}/run`);
+  assert.deepEqual([status, body.error.message], [502, 'Immich returned missing or unsupported capture timestamps. Album membership was left unchanged.']);
+  assert.deepEqual([...immich.members], members);
 });
 
 test('reading stops at "Taken From", at the limit, and at a page limit that counts again after each skip', async () => {
@@ -172,6 +221,12 @@ test('reading stops at "Taken From", at the limit, and at a page limit that coun
   assert.equal(top.ids.length, 8);
   assert.ok(top.ids.every((id) => id.startsWith('dec')), 'the newest ones');
   assert.equal(top.requests, 2);
+  assert.deepEqual([top.truncated, top.complete], [true, true]);
+  // The same when all of them fit in the last page.
+  for (const [maxResults, truncated] of [[1, true], [30, true], [60, false], [61, false]]) {
+    const { ids, ...result } = await search(photos, { months: [12] }, { maxResults, size: 1000 });
+    assert.deepEqual([ids.length, result.truncated, result.complete], [Math.min(maxResults, 60), truncated, true]);
+  }
   assert.ok(top.immich.bodies.every(({ size }) => size === 10), 'whole pages: a Top 8 can have to look at many more photos');
 
   // Seven pages of 5 for each December: more in total than the page limit.
@@ -194,7 +249,7 @@ test('Immich before 3.1, or of unknown version, reads everything and keeps the c
   }
 });
 
-async function fixture(t, photos = []) {
+async function fixture(t, photos = [], config = { searchPageSize: 1000, maxSearchPages: 25 }) {
   t.mock.method(console, 'warn', () => {});
   t.mock.method(console, 'error', () => {});
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-album-months-'));
@@ -202,7 +257,6 @@ async function fixture(t, photos = []) {
   const file = join(dir, 'albums.json');
   const open = () => new SmartAlbumStore(file, { installationSecret: Buffer.alloc(32, 7) });
   const immich = fakeImmich(photos);
-  const config = { searchPageSize: 1000, maxSearchPages: 25 };
   const app = { store: open() };
   return {
     app, file, immich, config,
@@ -252,10 +306,13 @@ test('create and Preview refuse a bad month list, and months with a text search 
       assert.deepEqual([status, body.error.message], [400, INVALID], `${path} ${JSON.stringify(months)}`);
     }
   }
-  for (const bestOf of [false, true]) {
-    for (const path of ['/jobs', '/preview']) {
-      const { status, body } = await call('POST', path, { ...RULE, query: 'snow', bestOf, filters: { months: [12] } });
-      assert.deepEqual([status, body.error.message], [400, WITH_SEARCH]);
+  // Also all twelve, which a rule without a text search stores as no months.
+  for (const months of [[12], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]]) {
+    for (const bestOf of [false, true]) {
+      for (const path of ['/jobs', '/preview']) {
+        const { status, body } = await call('POST', path, { ...RULE, query: 'snow', bestOf, filters: { months } });
+        assert.deepEqual([status, body.error?.message], [400, WITH_SEARCH]);
+      }
     }
   }
   assert.deepEqual([await app.store.listJobs(), immich.bodies, immich.writes], [[], [], []]);
@@ -309,10 +366,27 @@ test('a rule whose months cannot be read stops alone and never takes the whole y
       assert.equal(writes(), 0);
       assert.deepEqual([...immich.members].sort(), inMonths(photos, [12]));
       ({ jobs } = (await call('GET', '/jobs')).body);
-      assert.deepEqual([jobs[0].lastError, jobs[0].notUpdating, jobs[0].refusedByLimit], [UNREADABLE_MONTHS, true, true]);
+      assert.deepEqual([jobs[0].lastError, jobs[0].notUpdating, jobs[0].refusedByLimit], [UNREADABLE_MONTHS, true, false], 'no limit was the reason');
       restart();
       assert.deepEqual((await app.store.getJob(job.id)).filters.months, damaged, 'kept as it is in the file');
     });
+  }
+});
+
+test('months next to a text search or Best of in a saved file stop that rule too', async (t) => {
+  for (const bestOf of [false, true]) {
+    const { call, app, edit, immich } = await fixture(t, library(4, 80));
+    const { body: { job } } = await call('POST', '/jobs', { ...RULE, filters: { months: [12] } });
+    edit(([saved]) => Object.assign(saved, { query: 'snow', bestOf }));
+    immich.writes.length = 0;
+    immich.searchSmart = async () => assert.fail('no search');
+    const [listed] = (await call('GET', '/jobs')).body.jobs;
+    assert.deepEqual([listed.lastError, listed.scheduleQuarantined], [UNREADABLE_MONTHS, true]);
+    const enabled = await call('PATCH', `/jobs/${job.id}`, { smart: true, enabled: true });
+    assert.deepEqual([enabled.status, enabled.body.error?.code], [409, 'months_unreadable']);
+    const run = await call('POST', `/jobs/${job.id}/run`);
+    assert.deepEqual([run.status, run.body.error?.message], [400, UNREADABLE_MONTHS]);
+    assert.deepEqual([immich.writes, (await app.store.getJob(job.id)).enabled], [[], false]);
   }
 });
 

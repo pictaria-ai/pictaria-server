@@ -1176,8 +1176,9 @@ function updateMonthState() {
     input.disabled = hasTextSearch;
     input.checked = !hasTextSearch && state.selectedMonths.has(Number(input.value));
   }
-  for (const season of elements.seasonRow.children) {
-    season.disabled = hasTextSearch;
+  for (const [index, season] of [...elements.seasonRow.children].entries()) {
+    season.disabled = hasTextSearch || state.loading;
+    season.setAttribute('aria-pressed', !hasTextSearch && SEASONS[index].months.every((month) => state.selectedMonths.has(month)));
   }
   elements.monthNote.textContent = hasTextSearch
     ? 'Months work only without a text search. Clear Immich Text Search to choose months.'
@@ -1546,6 +1547,8 @@ function setBusy(value) {
   for (const buttonElement of document.querySelectorAll('button')) {
     buttonElement.disabled = value;
   }
+  // The season buttons stay off next to a text search.
+  updateMonthState();
 }
 
 function showToast(message, isError = false) {
