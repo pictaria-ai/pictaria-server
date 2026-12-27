@@ -274,6 +274,7 @@ fans out one search per member city server-side (`cities` slice filter with
 an object cursor). Smart Albums supports a cities-OR mode (comma-separated in
 the Albums form; `filters.cities`), and Immich deep links are
 omitted for multi-city slices.
+You can save up to 500 groups of up to 500 cities each. The full list must fit in a 1 MiB request.
 
 **Location card.** Click a city or group on the Places board: photo count,
 first/last dates, per-year mini histogram, busiest day, the people

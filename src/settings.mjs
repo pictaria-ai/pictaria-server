@@ -482,12 +482,14 @@ const INSIGHTS_FIELDS = {
   locationGroups: { label: 'Location groups', json: normalizeLocationGroups },
 };
 
+const MAX_LOCATION_GROUPS = 500;
+
 export function normalizeLocationGroups(raw) {
   if (!Array.isArray(raw)) {
     throw new SettingsError('locationGroups must be an array of { name, cities } groups.');
   }
-  if (raw.length > 50) {
-    throw new SettingsError('Too many location groups (max 50).');
+  if (raw.length > MAX_LOCATION_GROUPS) {
+    throw new SettingsError(`Too many location groups (max ${MAX_LOCATION_GROUPS}).`);
   }
   const seenNames = new Set();
   const seenCities = new Set();

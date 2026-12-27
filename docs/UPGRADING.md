@@ -296,6 +296,22 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
+## Upgrading to v1.3 (unreleased)
+
+**Settings → Location Groups** now lets you save up to 500 groups, up from
+50. Existing groups carry over automatically. The limit of 500 cities per
+group and the rule that each city can belong to only one group still apply.
+
+**Rollback to v1.2.7 or earlier.** The upgrade to v1.3 migrates persistent
+state. Stop the Server and restore the **complete pre-migration snapshot**
+as described in [Rolling back](#rolling-back). Reducing the group count
+alone cannot undo a migration.
+
+Older Servers also refuse to start if `settings.json` contains more than
+50 location groups. Even when the data is otherwise compatible, reduce the
+list to 50 or fewer in Settings before switching versions or restore the
+settings from a backup with 50 or fewer groups.
+
 ## Upgrading to v1.2.7
 
 v1.2.7 makes Smart Albums, Enrich, Curate and Insights work better with
