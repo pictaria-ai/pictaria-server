@@ -6,6 +6,7 @@ import {
 } from './fetchWithTimeout.mjs';
 import { appendHttpUrlPath, normalizeBaseUrl } from './config.mjs';
 import { sanitizeDiagnostic, structuredUpstreamDiagnostic } from './diagnostics.mjs';
+import { parseImmichVersion, servesAssetPatch } from './immichCompatibility.mjs';
 import { UpstreamPaginationError, createTraversalBudget, parseProgressingPage } from './pagination.mjs';
 
 // Original files are legitimately large (a RAW-derived JPEG can run tens of
@@ -119,15 +120,26 @@ export class ImmichClient {
     return isPlainObject(response) ? response : { id: assetId };
   }
 
+  // The method updateAsset should use on the connected Immich: PATCH from 3.0,
+  // PUT on 2.x, which has no PATCH here. Never fails: without a readable
+  // version the answer is PUT, which Immich 2, 3 and 4 all serve.
+  async assetUpdateMethod() {
+    try {
+      const version = parseImmichVersion(await this.requestJson('/server/version'));
+      return servesAssetPatch(version) ? 'PATCH' : 'PUT';
+    } catch {
+      return 'PUT';
+    }
+  }
+
   // Same endpoint the Immich web UI uses to edit an asset (e.g. its
   // description). Stored in Immich's database; original files are untouched.
-  // Immich v3 deprecates PUT /assets/:id for an identical PATCH route (same
-  // body, same asset.update permission), but as of v3.1.0 that PATCH is
-  // still @ApiExcludeEndpoint — absent from the published API spec — and
-  // v2.x has no PATCH route at all. PUT stays until the supported Immich
-  // floor is a v3 that publishes PATCH, or Immich schedules PUT's removal.
-  async updateAsset(assetId, body) {
-    return this.requestJson(`/assets/${encodeURIComponent(assetId)}`, { method: 'PUT', body });
+  // PATCH and PUT take the same body and need the same asset.update
+  // permission; Immich 4 marks PUT for removal in Immich 5. method comes from
+  // assetUpdateMethod. Ask for it before reading what this call may overwrite,
+  // so that the question does not come between that read and the write.
+  async updateAsset(assetId, body, { method }) {
+    return this.requestJson(`/assets/${encodeURIComponent(assetId)}`, { method, body });
   }
 
   async getAssetMetadataByKey(assetId, key) {

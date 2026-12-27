@@ -154,12 +154,28 @@ each photo once and limits the number of requests to Immich.
 
 ## Other compatibility caveat
 
-Optional Enrich caption writeback uses Immich's `PUT /assets/{id}` endpoint.
-Immich 2.7.5 has only `PUT`. Immich 3.x also serves a `PATCH /assets/{id}`
-replacement but leaves it out of its published API specification. Immich 4.0
-publishes `PATCH`, still serves `PUT` without listing it, and marks `PUT` for
-removal in Immich 5. Pictaria keeps `PUT` because every supported Immich
-version serves it; it must move to `PATCH` before Immich 5.
+Optional Enrich caption writeback changes a photo's description with
+`PATCH /assets/{id}` on Immich 3.0 and newer, and with `PUT /assets/{id}` on
+Immich 2.x. Both take the same request and need the same `asset.update`
+permission. Source-checked on December 26, 2026:
+
+| Immich | `PUT /assets/{id}` | `PATCH /assets/{id}` |
+| --- | --- | --- |
+| 2.0.0, 2.7.5 | Yes | No |
+| 3.0.0, 3.4.3 | Yes, published | Yes, but not in the published API specification |
+| 4.0.0, 4.0.1 | Yes, but unpublished and marked for removal in Immich 5 | Yes, published |
+
+Pictaria asks Immich for its version before each caption. An Immich upgrade
+needs no restart of Pictaria Server.
+
+- If Immich does not give a readable version, Pictaria uses `PUT`, which every
+  supported version up to 4.x serves.
+- If `PATCH` is answered with 404 or 405, Pictaria reads the description again
+  and then sends the caption once with `PUT`. This can happen behind a reverse
+  proxy that does not pass `PATCH` on.
+- If both are refused, that counts as one of the caption's five attempts.
+
+Pictaria Server 1.2.7 and earlier always use `PUT`.
 
 This affects only the optional caption-writeback path, which is off by default.
 Location-metadata writeback uses a separate, non-deprecated endpoint.
@@ -268,8 +284,9 @@ repeat; see
 Metadata search in Immich 4.0 keeps its ID tie-break, so Smart Albums built
 from filters alone are not affected.
 
-**Caption writeback** keeps working: Immich 4.0 still serves
-`PUT /assets/{id}`, which Immich marks for removal in Immich 5. See
+**Caption writeback** keeps working. Pictaria Server 1.2.7 and earlier use
+`PUT /assets/{id}`, which Immich 4.0 still serves but marks for removal in
+Immich 5. Later versions use `PATCH`. See
 [Other compatibility caveat](#other-compatibility-caveat).
 
 **Numbered search pages.** Immich deprecates the `page` field of its search
