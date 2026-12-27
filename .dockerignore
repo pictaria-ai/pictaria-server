@@ -24,10 +24,7 @@ test
 docs
 *.md
 .DS_Store
-# Exclude the retired development tools and engines pending source removal.
-src/curate
+# Keep the retired embedding modules and probe out of the image until removal.
 src/embeddings
-src/routes/curate.mjs
 src/routes/embeddings.mjs
 bin/ml-probe.mjs
-experiments

@@ -250,6 +250,25 @@ test('openai posts a responses api request with strict schema and token cap', as
   assert.equal(capture.options.headers.Authorization, 'Bearer key');
 });
 
+test('openai sends all referee images in order in one request', async (t) => {
+  const capture = {};
+  const fetchImpl = t.mock.fn(fakeFetch({ output_text: '{}' }, { capture }));
+  const provider = new OpenAiProvider({
+    apiKey: 'key',
+    modelName: 'gpt-5.5',
+    fetchImpl,
+  });
+  const images = [image, { data: Buffer.from('second'), mimeType: 'image/jpeg' }];
+
+  await provider.analyzeImages(images, { ...prompts, schemaName: 'pictaria_group_referee' });
+
+  assert.equal(fetchImpl.mock.callCount(), 1);
+  assert.equal(capture.body.text.format.name, 'pictaria_group_referee');
+  const parts = capture.body.input[1].content.filter((part) => part.type === 'input_image');
+  assert.deepEqual(parts.map((part) => part.image_url),
+    images.map((item) => `data:image/jpeg;base64,${item.data.toString('base64')}`));
+});
+
 test('openrouter posts identity headers and parses strict json content', async () => {
   const capture = {};
   const provider = new OpenRouterProvider({
@@ -492,8 +511,8 @@ test('venice posts openai-format strict schema with its system prompt disabled',
   assert.ok(textPart.text.startsWith('user'));
   assert.ok(textPart.text.includes('"type":"object"'));
   const imageParts = capture.body.messages[1].content.filter((part) => part.type === 'image_url');
-  assert.equal(imageParts.length, 2);
-  assert.ok(imageParts[0].image_url.url.startsWith('data:image/jpeg;base64,'));
+  assert.deepEqual(imageParts.map((part) => part.image_url.url),
+    [image, second].map((item) => `data:image/jpeg;base64,${item.data.toString('base64')}`));
 });
 
 test('venice requires both an api key and an explicit model', () => {
