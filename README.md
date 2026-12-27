@@ -69,10 +69,15 @@ docker compose up -d
 
 Open `http://your-host:4080`, enter your app password, and you're in.
 
-Pictaria Server v1 requires **Immich 2.0 or newer**. It has been tested with
-Immich 2.7.5 and 3.1.0; other versions may work but are not explicitly
-validated. See [Immich compatibility](docs/IMMICH-COMPATIBILITY.md) before
-upgrading Immich.
+Pictaria Server 1.3 is built and tested for **Immich 4 and newer**. The newest
+Immich release that Pictaria Server has been tested with is **Immich 4.0.1**.
+
+Pictaria Server 1.3 still connects to Immich 2 and 3, but it is no longer
+tested on them, so some features may not work there. Earlier Pictaria releases
+were tested with Immich 2.7.5 and 3.1.0.
+
+See [Immich compatibility](docs/IMMICH-COMPATIBILITY.md) before upgrading
+Immich.
 
 ## Quick start (bare Node)
 

@@ -29,10 +29,15 @@ else waits on them.
   [Configuration](CONFIGURATION.md#immich-http-https-and-private-cas); Pictaria
   does not disable certificate validation.
 
-  Pictaria Server v1 requires Immich 2.0 or newer and has been explicitly
-  tested with Immich 2.7.5 and 3.1.0. Other versions may work but are not
-  explicitly validated; see [Immich compatibility](IMMICH-COMPATIBILITY.md)
-  and the Pictaria release notes before upgrading Immich.
+  Pictaria Server 1.3 is built and tested for **Immich 4 and newer**. The newest
+  Immich release that Pictaria Server has been tested with is **Immich 4.0.1**.
+
+  Pictaria Server 1.3 still connects to Immich 2 and 3, but it is no longer
+  tested on them, so some features may not work there. Earlier Pictaria releases
+  were tested with Immich 2.7.5 and 3.1.0.
+
+  See [Immich compatibility](IMMICH-COMPATIBILITY.md) and the Pictaria release
+  notes before upgrading Immich.
 
   The key doesn't need full access. For least privilege, tick exactly
   these 15 boxes in Immich's permission picker when creating it:
@@ -66,7 +71,7 @@ else waits on them.
   never means re-creating the key — with a 14-box key, an enabled
   write-back fails as 403s in the log until you add the permission.
   Granting **All** works too, if you'd rather not pick boxes. The permission
-  checklist was verified against Immich v2.7.5 and v3.1.0; if a
+  checklist was verified against Immich v2.7.5, v3.1.0 and v4.0.1; if a
   future Immich renames a permission, the symptom is a clean 403 in the
   log naming the endpoint. (Pictaria Frame asks for its own key during
   device setup — its frame guide lists the shorter, strictly read-only

@@ -5,7 +5,7 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
-## 1.3.0 - 2026-12-26
+## 1.3.0 - 2026-12-27
 
 ### Runtime and security
 
@@ -58,6 +58,11 @@ All notable changes to Pictaria Server are documented here. This project follows
   example every December or every summer (PIC-566). See
   [Months of every year](docs/ALBUMS.md#months-of-every-year). The idea came from
   a tester's own version.
+- The documentation now says that Pictaria Server 1.3 is built and tested for
+  Immich 4 and newer (PIC-561). It still connects to Immich 2 and 3, but it is no
+  longer tested on them. The compatibility guide has a short
+  [checklist for any Immich upgrade](docs/IMMICH-COMPATIBILITY.md#before-upgrading-immich)
+  (PIC-546).
 
 - Home and Settings explain when Immich is in maintenance mode (PIC-540).
 - Late Insights replies no longer mark a different grid as sent or open photos after a card closes (PIC-543).

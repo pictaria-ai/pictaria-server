@@ -299,6 +299,12 @@ recovery snapshot, even when automatic backups are off. Allow space for it.
 v1.2.7 and earlier do not use this lock. A v1.2.7 Server left running can
 overwrite your upgraded settings.
 
+**Immich versions.** Pictaria Server 1.3 is built and tested for Immich 4 and
+newer. It still connects to Immich 2 and 3, but it is no longer tested on them,
+so some features may not work there. This upgrade does not change your Immich.
+If you also plan to move to Immich 4, do that separately and follow the
+[one-time steps](IMMICH-COMPATIBILITY.md#one-time-steps-for-immich-4).
+
 **Curate and AI.** Your Stacks, gold-star referee, provider, model and keys
 carry over. The upgrade does not select Claude, enable another referee or
 schedule a scan. Keep best and Undo share decision history with Pictaria
