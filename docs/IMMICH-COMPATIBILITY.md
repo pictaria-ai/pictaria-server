@@ -328,20 +328,23 @@ database checks. For any other Immich upgrade, use this short checklist.
 ### Checklist for any Immich upgrade
 
 1. Read [Immich's release notes](https://github.com/immich-app/immich/releases)
-   and the [Pictaria release notes](../CHANGELOG.md). If Immich's notes ask for
-   a database change, follow Immich's instructions for it.
+   and the [Pictaria release notes](../CHANGELOG.md). Note any database change
+   Immich asks for.
 2. [Back up Immich's database and photo files](https://docs.immich.app/administration/backup-and-restore/).
    Confirm that [Pictaria Server's backup](BACKUP.md) completed too.
 3. If you will change Immich's search model or run **Smart Search → All**, pause
-   your ranked and Best of albums first. Resume them when the whole library is
-   searchable again. See [Rebuilding Smart Search](#rebuilding-smart-search).
-4. Upgrade Immich using its documented process. Do not upgrade Pictaria Server
-   on the same day. **Immich unreachable** is expected while Immich is down.
-5. Allow up to a minute for Pictaria Server's home page to show **Immich
+   your ranked and Best of albums first. Wait until the whole library is
+   searchable again before you run or resume them. See
+   [Rebuilding Smart Search](#rebuilding-smart-search).
+4. Upgrade Immich using its documented process, including any database change
+   you noted. Do not upgrade Pictaria Server on the same day. **Immich
+   unreachable** is expected while Immich is down.
+5. Once Immich is back, reload Pictaria Server's home page. If it still shows
+   the old status, wait a minute and reload again. Check for **Immich
    connected**, the expected version and no missing permissions.
 6. Reload content on Pictaria Frame and confirm that photos display.
-7. Check a read such as Insights and, if used, a write such as Favorite or a
-   Smart Album run.
+7. In Insights, choose **Photos** and confirm that the photos load. If you use
+   them, also check a write such as Favorite or a Smart Album run.
 8. If anything fails, record the Immich and Pictaria versions before changing
    anything else. Use the products' documented recovery procedures.
 
@@ -418,7 +421,8 @@ as described in the table.
 
 #### Check before resuming
 
-1. Allow up to a minute for Pictaria Server's home page to show **Immich
+1. Once Immich is back, reload Pictaria Server's home page. If it still shows
+   the old status, wait a minute and reload again. Check for **Immich
    connected**, the expected version and no missing permissions. In Immich,
    open a few photos and check a familiar text search.
 2. If rebuilding Smart Search, wait for the queue in Immich to finish and
@@ -432,8 +436,9 @@ as described in the table.
 4. Reload content on Pictaria Frame and confirm that photos display. If an
    album was empty and has refilled, check each Frame using it. Choose
    **Retry** or reload if it shows an error or stays on one photo.
-5. Check a read such as Insights and, if used, a write such as Favorite or a
-   Smart Album run. If you moved to Postgres 19, keep the old database folder
+5. In Insights, choose **Photos** and confirm that the photos load. If you use
+   them, also check a write such as Favorite or a Smart Album run. If you moved
+   to Postgres 19, keep the old database folder
    (for example `14.bak`) until you have verified the upgrade. You can then
    switch to the same image without the `-upgrade` suffix.
 6. If anything fails, record the Immich and Pictaria versions before changing
