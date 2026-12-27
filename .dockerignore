@@ -24,3 +24,10 @@ test
 docs
 *.md
 .DS_Store
+# Exclude the retired development tools and engines pending source removal.
+src/curate
+src/embeddings
+src/routes/curate.mjs
+src/routes/embeddings.mjs
+bin/ml-probe.mjs
+experiments

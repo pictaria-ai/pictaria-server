@@ -59,7 +59,6 @@ const FIXTURE_FETCH = `
       '/api/insights': {},
       '/api/frame/status': { frameConnected: false },
       '/api/frame/stats': { ledgerAvailable: false },
-      '/api/enrich/embeddings': { enabled: false },
     };
     if (path in answers) return Promise.resolve(Response.json(answers[path]));
     if (path.startsWith('/api/')) return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404 }));

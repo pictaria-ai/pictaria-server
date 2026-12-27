@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "initializedAt": "2026-08-07T12:00:00.000Z",
+  "protectedRoles": [
+    "enrichment.sqlite",
+    "settings.json",
+    "smart-albums.json",
+    "frame.db",
+    "wake-word-models"
+  ],
+  "recomputableRoles": [
+    "insights.sqlite"
+  ],
+  "upgrade": {
+    "stateVersion": 15,
+    "serverVersion": "1.2.7",
+    "succeededAt": "2026-08-07T12:00:00.000Z",
+    "recoveryPoint": null,
+    "pending": null
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "initializedAt": "2026-08-07T12:00:00.000Z",
+  "protectedRoles": [
+    "enrichment.sqlite",
+    "settings.json",
+    "smart-albums.json",
+    "frame.db",
+    "wake-word-models"
+  ],
+  "recomputableRoles": [
+    "insights.sqlite"
+  ],
+  "upgrade": {
+    "stateVersion": 28,
+    "serverVersion": "1.2.7",
+    "succeededAt": "2026-08-07T12:00:00.000Z",
+    "recoveryPoint": {
+      "fromStateVersion": 15,
+      "toStateVersion": 28,
+      "fromServerVersion": "1.2.7",
+      "toServerVersion": "1.2.7",
+      "snapshotName": "2026-12-27-01-28-pre-migration-v15-to-v28",
+      "createdAt": "2026-12-27T01:28:14.270Z"
+    },
+    "pending": null
+  }
+}

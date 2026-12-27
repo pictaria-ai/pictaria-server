@@ -39,10 +39,6 @@ services:
       ENRICH_HISTORY_RUNS: ${ENRICH_HISTORY_RUNS:-100}
       ENRICH_HISTORY_LOGS: ${ENRICH_HISTORY_LOGS:-100}
       CAPTION_WRITEBACK: ${CAPTION_WRITEBACK:-false}
-      ENRICH_EMBEDDINGS_ENABLED: ${ENRICH_EMBEDDINGS_ENABLED:-false}
-      # Immich's machine-learning container (unauthenticated; trusted networks only).
-      IMMICH_ML_URL: ${IMMICH_ML_URL:-}
-      ENRICH_EMBEDDINGS_MODEL: ${ENRICH_EMBEDDINGS_MODEL:-ViT-B-32__openai}
       IMAGE_SOURCE: ${IMAGE_SOURCE:-preview}
       INFERENCE_HOST_LABEL: ${INFERENCE_HOST_LABEL:-}
       MAX_FAILURES_PER_ASSET: ${MAX_FAILURES_PER_ASSET:-2}
@@ -50,15 +46,10 @@ services:
       # Unlike ${VAR:-default}, ${VAR-default} preserves an explicitly blank
       # value. Blank means false here, matching the native configuration path.
       CURATE_BURST_GROUPING: ${CURATE_BURST_GROUPING-true}
-      CURATE_EMBEDDING_STACKS: ${CURATE_EMBEDDING_STACKS-true}
       REFEREE_GROUP_BUDGET_MB: ${REFEREE_GROUP_BUDGET_MB:-96}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DEFAULT_PROVIDER: ${DEFAULT_PROVIDER:-cloud_openai}
       CURATE_REFEREE_ENABLED: ${CURATE_REFEREE_ENABLED:-}
-      CURATE_STACK_REFEREE_ENABLED: ${CURATE_STACK_REFEREE_ENABLED:-}
-      CURATE_STACK_REFEREE_SCOPE: ${CURATE_STACK_REFEREE_SCOPE:-uncertain}
-      # Empty preserves effective legacy preferences during upgrade; false opts out.
-      CURATE_KEEPER_REFEREE_ENABLED: ${CURATE_KEEPER_REFEREE_ENABLED:-}
       CURATE_REFEREE_PROVIDER: ${CURATE_REFEREE_PROVIDER:-}
       CURATE_REFEREE_MODEL: ${CURATE_REFEREE_MODEL:-}
       TTS_PROVIDER: ${TTS_PROVIDER:-}

@@ -138,7 +138,7 @@ test('v10 settings migrate without altering existing selections or adding a Clau
     enrich: { veniceModel: 'existing-model', defaultProvider: 'venice' }, curate: { refereeProvider: 'cloud_openai' }, voice: { proseProvider: 'local_ollama' } };
   const before = structuredClone(legacy);
   const result = migrateSettingsState(legacy);
-  assert.equal(result.state.version, 11);
+  assert.equal(result.state.version, 12);
   for (const section of ['server', 'enrich', 'curate', 'voice']) assert.deepEqual(result.state[section], before[section]);
   assert.deepEqual(legacy, before);
   assert.throws(() => migrateSettingsState({ version: SETTINGS_VERSION + 1 }), /newer than/);
@@ -266,7 +266,7 @@ test('an existing settings file is loaded without being rewritten or gaining a s
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-settings-'));
   try {
     const path = join(dir, 'settings.json');
-    const original = '{"version":11,"credentialBindings":{},"voice":{"openAiTtsVoice":"ash"}}\n';
+    const original = '{"version":12,"credentialBindings":{},"voice":{"openAiTtsVoice":"ash"}}\n';
     writeFileSync(path, original, { mode: 0o600 });
 
     const config = makeConfig();
@@ -374,28 +374,6 @@ test('the curate burst-grouping switch applies to live config and defaults on', 
     store.update({ curate: { burstGrouping: null } });
     assert.equal(config.curateBurstGrouping, true);
   });
-});
-
-test('the Stacks image-embeddings switch defaults on, applies live and says when it cannot take effect', () => {
-  withStore((store, config) => {
-    const field = () => store.describe().curate.embeddingStacks;
-    assert.equal(field().value, true);
-    assert.match(field().embeddingStatus.notice, /once Image embeddings is on/);
-    store.update({ enrich: { embeddingsEnabled: true, embeddingsUrl: 'http://immich-ml:3003' } });
-    assert.deepEqual(field().embeddingStatus, { usable: true, notice: '' });
-    store.update({ enrich: { embeddingsModel: 'ViT-B-16-SigLIP__webli' } });
-    assert.match(field().embeddingStatus.notice, /no calibrated stacking thresholds yet/);
-    store.update({ curate: { embeddingStacks: false } });
-    assert.equal(config.curateEmbeddingStacks, false);
-    store.update({ curate: { embeddingStacks: null } });
-    assert.equal(config.curateEmbeddingStacks, true);
-  });
-});
-
-test('CURATE_EMBEDDING_STACKS defaults on and can turn the switch off', async () => {
-  const { loadConfig } = await import('../src/config.mjs');
-  assert.equal(loadConfig({}).curateEmbeddingStacks, true);
-  assert.equal(loadConfig({ CURATE_EMBEDDING_STACKS: 'false' }).curateEmbeddingStacks, false);
 });
 
 test('the OpenAI key (server section) applies to both voice and cloud enrichment', () => {
@@ -1384,8 +1362,8 @@ test('unknown same-version fields fail with downgrade-safe guidance', () => {
   );
 });
 
-test('the persisted settings contract matches the frozen version 11 snapshot', () => {
-  const expected = JSON.parse(readFileSync(new URL('./fixtures/upgrades/settings-contract-v11.json', import.meta.url), 'utf8'));
+test('the persisted settings contract matches the frozen version 12 snapshot', () => {
+  const expected = JSON.parse(readFileSync(new URL('./fixtures/upgrades/settings-contract-v12.json', import.meta.url), 'utf8'));
   assert.deepEqual(settingsContract(), expected);
 });
 
@@ -1443,4 +1421,57 @@ test('the env path cannot bypass the voice-budget range Settings enforces', asyn
   // Values inside the range pass through untouched.
   assert.equal(loadConfig({ VOICE_PROSE_TIMEOUT_MS: '9000' }).voice.proseTimeoutMs, 9000);
   assert.equal(loadConfig({}).voice.proseTimeoutMs, 25000);
+});
+
+test('only historical settings formats accept retired fields and only with their original types', () => {
+  const retired = {
+    curate: { stackRefereeEnabled: [8, true], stackRefereeScope: [8, 'all'], keeperRefereeEnabled: [8, true], embeddingStacks: [10, true] },
+    enrich: { embeddingsEnabled: [9, true], embeddingsUrl: [9, 'http://fixture.invalid'], embeddingsModel: [9, 'ViT-B-32__openai'] },
+  };
+  for (const [section, fields] of Object.entries(retired)) {
+    for (const [key, [since, value]] of Object.entries(fields)) {
+      const state = (version, v = value) => ({ version, credentialBindings: {}, [section]: { [key]: v } });
+      for (let version = since; version <= 11; version++) {
+        const migrated = migrateSettingsState(state(version)).state;
+        assert.equal(migrated.version, 12);
+        assert.equal(Object.hasOwn(migrated[section], key), false);
+        assert.throws(() => migrateSettingsState(state(version, 1)));
+      }
+      assert.throws(() => migrateSettingsState(state(since - 1)), /unknown/);
+      assert.throws(() => migrateSettingsState(state(12)), /unknown/);
+      withStore(store => {
+        for (const patch of [value, null]) {
+          assert.throws(() => store.update({ [section]: { [key]: patch } }), /Unknown/);
+        }
+      });
+    }
+  }
+  assert.throws(() => migrateSettingsState({ version: 11, credentialBindings: {}, curate: { stackRefereeScope: 'future' } }));
+  assert.throws(() => migrateSettingsState({ version: 11, credentialBindings: {}, enrich: { embeddingsModel: 'bad/name' } }));
+});
+
+test('no legacy preference or retired environment value opts an installation into new paid AI work', () => {
+  const env = {
+    CURATE_STACK_REFEREE_ENABLED: 'true', CURATE_STACK_REFEREE_SCOPE: 'all',
+    CURATE_KEEPER_REFEREE_ENABLED: 'true', CURATE_EMBEDDING_STACKS: 'true',
+    ENRICH_EMBEDDINGS_ENABLED: 'true', IMMICH_ML_URL: 'invalid?ignored', ENRICH_EMBEDDINGS_MODEL: 'bad/name',
+  };
+  for (const enabled of [false, true]) for (const burstGrouping of [false, true]) for (const refereeEnabled of [false, true]) {
+    const dir = mkdtempSync(join(tmpdir(), 'settings-legacy-'));
+    try {
+      const filePath = join(dir, 'settings.json');
+      const curate = { burstGrouping, refereeEnabled, refereeProvider: 'local_lmstudio', refereeModel: 'original' };
+      writeFileSync(filePath, JSON.stringify({ version: 7, credentialBindings: {}, curate, enrich: { enabled } }));
+      for (let boot = 0; boot < 2; boot++) {
+        const config = loadConfig(env);
+        const store = new SettingsStore({ filePath, config, env }).load();
+        assert.deepEqual(JSON.parse(readFileSync(filePath)).curate, curate);
+        assert.equal(config.curateRefereeEnabled, refereeEnabled);
+        assert.equal(config.curateBurstGrouping, burstGrouping);
+        assert.equal(config.enrichEnabled, enabled);
+        assert.deepEqual(Object.keys(store.describe().curate).sort(), Object.keys(curate).sort());
+        assert.equal(Object.keys(config).some(k => /embedding|stackReferee|keeperReferee/i.test(k)), false);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 });
