@@ -24,7 +24,3 @@ test
 docs
 *.md
 .DS_Store
-# Keep the retired embedding modules and probe out of the image until removal.
-src/embeddings
-src/routes/embeddings.mjs
-bin/ml-probe.mjs
