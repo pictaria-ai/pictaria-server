@@ -293,9 +293,11 @@ Server 1.3 moves the Enrich database to schema **23**, Settings to **12**
 and persistent state to **29**. From v1.2.7 these were 12, 7 and 15.
 Before migrating an established installation, the Server verifies a complete
 recovery snapshot, even when automatic backups are off. Allow space for it.
-The [Server ownership lock](BACKUP.md#server-ownership-lock) prevents a
-second Server from starting with the same Enrich database, even on a
-different port.
+**Stop the old Server before starting 1.3.** The
+[Server ownership lock](BACKUP.md#server-ownership-lock) prevents two
+1.3 Servers from using the same Enrich database, even on different ports.
+v1.2.7 and earlier do not use this lock. A v1.2.7 Server left running can
+overwrite your upgraded settings.
 
 **Curate and AI.** Your Stacks, gold-star referee, provider, model and keys
 carry over. The upgrade does not select Claude, enable another referee or
