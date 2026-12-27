@@ -1,4 +1,4 @@
-import { ImmichApiError } from '../immich.mjs';
+import { ImmichApiError, isSystemicImmichError } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto, reportsPhotoMissing } from './missingPhoto.mjs';
@@ -62,8 +62,21 @@ export class AiTagSyncService {
       let attempted = null;
       let stage = 'read';
       let unconfirmed = null;
-      // Immich was not answering normally for one photo: pause as after an error.
-      const settle = () => this.store.defer(unconfirmed, unconfirmed ? Date.now() + BACKOFF_MS : 0);
+      // Photos for which Immich refused a tag write that named only them, with
+      // its answer. They leave the round there; the others finish theirs.
+      const refused = new Map();
+      // Immich refused a photo, or was not answering normally for one: pause
+      // as after an error.
+      const settle = () => {
+        const problem = refused.size ? this.diagnostic(refused.values().next().value) : unconfirmed;
+        this.store.defer(problem, problem ? Date.now() + BACKOFF_MS : 0);
+      };
+      // One photo's result, once per round: a refusal of its own comes first.
+      const finish = (item, error = null) => {
+        const reason = refused.get(item.assetId) ?? error;
+        if (reason) this.store.failure(item, this.diagnostic(reason));
+        else this.store.mark(item, 'written');
+      };
       try {
         for (const item of batch) {
           if (!this.store.current(item)) continue;
@@ -93,27 +106,23 @@ export class AiTagSyncService {
         stage = 'write';
         const assetIds = active.map(item => item.assetId);
         const localTagsByAsset = this.repo.loadAiTagsForSync(assetIds);
-        await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets });
-        await this.checkWrites(active, localTagsByAsset, (item, error) => {
+        await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets, refused });
+        await this.checkWrites(active, localTagsByAsset, refused, (item, error) => {
           unconfirmed = this.diagnostic(error);
           this.store.wait(item, unconfirmed);
         });
-        for (const item of active) this.store.mark(item, 'written');
+        // Attempts count only now: an outage until here costs nobody one.
+        for (const item of active) finish(item);
         settle();
       } catch (error) {
         const message = this.diagnostic(error);
         // Permission, connectivity, overload and server errors pause the lane
         // without burning retries on thousands of individual photos.
-        const systemic = error.code !== 'immich_tag_inconsistent' && (
-          !(error instanceof ImmichApiError) || error.status == null
-          || [401, 403, 408, 429].includes(error.status) || error.status >= 500);
+        const systemic = error.code !== 'immich_tag_inconsistent' && isSystemicImmichError(error);
         if (!systemic) {
           for (const item of stage === 'read' ? (attempted ? [attempted] : []) : active) {
-            if (error.code === 'immich_tag_inconsistent' && !error.assetIds.includes(item.assetId)) {
-              this.store.mark(item, 'written');
-            } else {
-              this.store.failure(item, message);
-            }
+            const passedCheck = error.code === 'immich_tag_inconsistent' && !error.assetIds.includes(item.assetId);
+            finish(item, passedCheck ? null : error);
           }
         }
         this.store.defer(message, Date.now() + BACKOFF_MS);
@@ -122,14 +131,16 @@ export class AiTagSyncService {
     }, { priority: 0 });
   }
 
-  // Reads every photo again after the writes. One that Immich reports as
-  // missing by then leaves the batch and waits behind the others: its next
-  // round reads it first and decides. The rest is checked without it.
-  async checkWrites(active, localTagsByAsset, wait) {
-    while (active.length) {
+  // Reads every photo again after the writes, except the refused ones. One
+  // that Immich reports as missing by then leaves the batch and waits behind
+  // the others: its next round reads it first and decides. The rest is checked
+  // without it.
+  async checkWrites(active, localTagsByAsset, refused, wait) {
+    for (;;) {
+      const assetIds = active.map(item => item.assetId).filter(assetId => !refused.has(assetId));
+      if (!assetIds.length) return;
       try {
-        const assetIds = active.map(item => item.assetId);
-        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true });
+        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true, refused });
         return;
       } catch (error) {
         const gone = active.findIndex(item => reportsPhotoMissing(error, item.assetId));

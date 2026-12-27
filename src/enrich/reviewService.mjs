@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { deriveReview, bucketSortComparator, reviewConfig } from './reviewBuckets.mjs';
 import { ensureImmichTagIds } from './runner.mjs';
-import { tagId, tagValue } from '../immich.mjs';
+import { isSystemicImmichError, tagId, tagValue } from '../immich.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { AssetBatchError, validateAssetBatch } from './assetBatch.mjs';
@@ -664,26 +664,28 @@ export class ReviewService {
   async verifyAndRepairTags(job, {
     localTagsByAsset = this.repo.loadAiTagsForSync(job.assetIds),
     verifyAiRemovals = false, checkAvailability = false,
-    runExclusive = work => work(), assertCurrent = () => {},
+    runExclusive = work => work(), assertCurrent = () => {}, refused = null,
   } = {}) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await sleep(this.verifyDelayMs);
       const verified = await runExclusive(() => this.#verifyAndRepairPass(job, {
-        localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, attempt,
+        localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, refused, attempt,
       }));
       if (verified) return;
     }
   }
 
-  async #verifyAndRepairPass(job, { localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, attempt }) {
+  async #verifyAndRepairPass(job, { localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, refused, attempt }) {
     assertCurrent({ beforeRead: true });
+    // The second pass leaves out photos whose repair Immich refused.
+    const checkedIds = withoutRefused(job.assetIds, refused);
     const expectedByAsset = new Map(
-      job.assetIds.map(assetId => [assetId, [...(localTagsByAsset[assetId] ?? []), ...job.add]]),
+      checkedIds.map(assetId => [assetId, [...(localTagsByAsset[assetId] ?? []), ...job.add]]),
     );
     const missingByAsset = new Map();
     const retainedByAsset = new Map();
     const retainedTagIdsByAsset = new Map();
-    for (const assetId of job.assetIds) {
+    for (const assetId of checkedIds) {
       const remoteAsset = checkAvailability ? await this.#readAvailableAsset(assetId) : await this.immich.getAsset(assetId);
       if (!Array.isArray(remoteAsset?.tags)) {
         throw new Error(
@@ -745,18 +747,21 @@ export class ReviewService {
       }
       for (const [retainedTagId, assetIds] of assetsByTagId) {
         assertCurrent();
-        await this.immich.untagAssets({ tagId: retainedTagId, assetIds });
+        await sendTagWrite(assetIds, refused, (ids) => this.immich.untagAssets({ tagId: retainedTagId, assetIds: ids }));
       }
     }
     if (missingByAsset.size > 0) {
-      const allMissing = [...new Set([...missingByAsset.values()].flat())].sort();
-      const resolved = await ensureImmichTagIds(this.immich, allMissing);
+      const resolved = {};
+      await sendTagWrite([...missingByAsset.keys()], refused, async (ids) => {
+        const missing = [...new Set(ids.flatMap((assetId) => missingByAsset.get(assetId)))].sort();
+        Object.assign(resolved, await ensureImmichTagIds(this.immich, missing));
+      });
       for (const [assetId, missing] of missingByAsset) {
         assertCurrent();
-        await this.immich.tagAssetsBulk({
-          assetIds: [assetId],
+        await sendTagWrite([assetId], refused, (ids) => this.immich.tagAssetsBulk({
+          assetIds: ids,
           tagIds: missing.map((tag) => resolved[tag]).filter(Boolean),
-        });
+        }));
       }
     }
     return false;
@@ -764,14 +769,17 @@ export class ReviewService {
 
   // Only assets with a successful local enrichment have a snapshot entry.
   // An empty entry still authorizes removal of stale ai/* tags.
+  // `refused` is only for AI tag sync; see sendTagWrite.
   async syncAiTagsForAssets(assetIds, knownTagIds, {
     localTagsByAsset = this.repo.loadAiTagsForSync(assetIds), remoteAssets = null, assertCurrent = () => {},
+    refused = null,
   } = {}) {
-    const allLocalTags = [...new Set(assetIds.flatMap((assetId) => localTagsByAsset[assetId] ?? []))].sort();
     const tagIds = { ...knownTagIds };
-    if (allLocalTags.length > 0) {
-      Object.assign(tagIds, await ensureImmichTagIds(this.immich, allLocalTags));
-    }
+    const taggedIds = assetIds.filter((assetId) => localTagsByAsset[assetId]?.length > 0);
+    await sendTagWrite(taggedIds, refused, async (ids) => {
+      const localTags = [...new Set(ids.flatMap((assetId) => localTagsByAsset[assetId]))].sort();
+      Object.assign(tagIds, await ensureImmichTagIds(this.immich, localTags));
+    });
 
     const remoteMaps = await mapWithConcurrency(assetIds, REMOTE_FETCH_CONCURRENCY, async (assetId) => {
       const remoteAsset = remoteAssets?.get(assetId) ?? await this.immich.getAsset(assetId);
@@ -804,7 +812,7 @@ export class ReviewService {
 
     for (const [immichTagId, ids] of [...removalsByTagId.entries()].sort()) {
       assertCurrent();
-      await this.immich.untagAssets({ tagId: immichTagId, assetIds: ids });
+      await sendTagWrite(ids, refused, (photoIds) => this.immich.untagAssets({ tagId: immichTagId, assetIds: photoIds }));
     }
     // Group assets sharing the same addition set into one bulk call: fewer
     // mutation events per asset means Immich's background jobs cannot race.
@@ -814,9 +822,35 @@ export class ReviewService {
     }
     for (const [signature, ids] of [...assetsByAdditionSet.entries()].sort()) {
       assertCurrent();
-      await this.immich.tagAssetsBulk({ assetIds: ids, tagIds: JSON.parse(signature) });
+      await sendTagWrite(ids, refused, (photoIds) => this.immich.tagAssetsBulk({ assetIds: photoIds, tagIds: JSON.parse(signature) }));
     }
   }
+}
+
+function withoutRefused(assetIds, refused) {
+  return refused ? assetIds.filter((assetId) => !refused.has(assetId)) : assetIds;
+}
+
+// Sends one tag write for all of these photos. If Immich refuses it, the
+// answer does not say which photo was the reason. With a `refused` map, the
+// write then goes out again for one photo at a time. A photo refused on its
+// own is recorded there and left out of the later writes, so the others can
+// continue. An answer about Immich as a whole always ends the work, and so does
+// every refusal without the map: a Curate or Frame decision fails as one.
+async function sendTagWrite(assetIds, refused, send) {
+  const ids = withoutRefused(assetIds, refused);
+  if (ids.length === 0) return;
+  try {
+    await send(ids);
+    return;
+  } catch (error) {
+    if (!refused || isSystemicImmichError(error)) throw error;
+    if (ids.length === 1) {
+      refused.set(ids[0], error);
+      return;
+    }
+  }
+  for (const id of ids) await sendTagWrite([id], refused, send);
 }
 
 function unavailablePhotos(assetIds) {
