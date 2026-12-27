@@ -656,7 +656,7 @@ test('a decision still ends at the first refused AI tag write, without asking ph
         this.calls.push(['remove', body.assetIds, body.tagId]);
         throw new ImmichApiError('Not found or no tag.asset access', 400);
       };
-      // Curate does not repair a retained AI tag, but it does repair a missing one.
+      // Refuse the initial removal or the repair of a missing addition.
       if (during === 'write') immich.untagAssets = refuse;
       else {
         const write = immich.tagAssetsBulk;
@@ -676,6 +676,26 @@ test('a decision still ends at the first refused AI tag write, without asking ph
       assert.deepEqual(rowsOf(repo), { [photos[0]]: ['pending', 0], [photos[1]]: ['pending', 0] }, during);
     });
   }
+});
+
+test('a refused AI removal during Curate repair fails the whole decision without splitting it', async () => {
+  await fixture(async ({ seed, immich, repo, review }) => {
+    const photos = [seed(1, []), seed(2, [])];
+    repo.reviewListAdd(photos, 'test');
+    for (const photo of photos) immich.photos.get(photo).add(OLD);
+    immich.dropRemoval = true;
+    const remove = immich.untagAssets.bind(immich);
+    immich.untagAssets = async body => {
+      await remove(body);
+      if (body.tagId === OLD) refuseWrites(immich, [photos[0]]);
+    };
+    review.applyDecision({ action: 'approve', assetIds: photos });
+    await assert.rejects(review.pushDecisionToImmich(repo.nextSyncJob()), { status: 400 });
+    assert.deepEqual(writesOf(immich).filter(([, , tag]) => tag === OLD), [
+      ['remove', photos, OLD], ['remove', photos, OLD],
+    ]);
+    for (const photo of photos) assert.ok(repo.decisions.pendingFor(photo).length > 0);
+  });
 });
 
 test('a Frame decision still sends no AI tags and fails on its own refused write', async () => {

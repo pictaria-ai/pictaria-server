@@ -153,6 +153,8 @@ All notable changes to Pictaria Server are documented here. This project follows
 - When Immich refuses to change the AI tags of one photo, the other photos in
   the same batch no longer lose a sync attempt or miss their tags (PIC-548).
 
+- Before marking a decision as synced, Curate now checks that stale AI tags are gone from photos this Server enriched (PIC-557).
+
 ## 1.2.7 - 2026-12-26
 
 This patch makes Smart Albums, Enrich, Curate and Insights work better with
