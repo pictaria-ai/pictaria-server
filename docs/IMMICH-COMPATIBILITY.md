@@ -223,9 +223,47 @@ Planning an upgrade? Start with [Upgrading to Immich 4](#upgrading-to-immich-4)
 and the [upgrade checklist](#before-upgrading-immich).
 
 Pictaria Server works with Immich 4.0.0, with the change to ranked and Best of
-Smart Albums described below. Pictaria Server 1.2.7 was also tested with Immich
-4.0.1. The full [release-validation checklist](#release-validation-checklist),
+Smart Albums described below. Pictaria Server 1.2.7 and 1.3 were also tested
+with Immich 4.0.1. The full [release-validation checklist](#release-validation-checklist),
 which includes Pictaria Frame, has not been run on either.
+
+What was checked with Pictaria Server 1.3, on December 26 and 27, 2026. Both
+passes used a release candidate, Immich 4.0.1 and an API key with exactly the 15
+permissions listed in [Getting started](GETTING-STARTED.md).
+
+On a real photo library:
+
+- The upgrade from 1.2.7, all menu pages, **Back up now** and a restart.
+- Enrich with Claude (Haiku 5.5), including its AI tags in Immich, and Enrich
+  with Venice.
+- Caption writeback leaving existing descriptions unchanged.
+- Curate decisions, **Keep best** and **Undo**. The tags in Immich matched the
+  decisions.
+- The AI referee with Claude and with Venice.
+- Smart Albums: one from before the upgrade, and new ones with one tag and 17
+  cities, with one person, and limited to one month of every year.
+- Month and trip grids in Insights, and **Send to Curate** from Insights.
+- The voice answers "Interesting" and "Tell me" with Claude, as requests to the
+  Server.
+
+On a disposable server with 60 generated photos and made-up AI answers:
+
+- AI tags and caption writeback.
+- Curate decisions, **Keep best** and **Undo**, and **Send to Curate** from
+  Enrich.
+- The requests Pictaria Frame sends for Favorite and Never show, without a
+  device.
+- Ranked and filter-only Smart Albums, a held update with **Update anyway**, and
+  an album limited to one month of every year.
+- Month and trip grids in Insights.
+- Going back to 1.2.7 from the snapshot made before the upgrade.
+
+Not covered:
+
+- On a real library: writing a caption to Immich, ranked Smart Albums, the
+  requests from Pictaria Frame, and going back to 1.2.7.
+- Anywhere: Best of Smart Albums, a real Smart Search rebuild, other real AI
+  providers, other voice commands, and Pictaria Frame on a device.
 
 What was checked with Pictaria Server 1.2.7, on December 25, 2026:
 
