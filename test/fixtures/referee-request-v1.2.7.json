@@ -1,0 +1,65 @@
+{
+  "systemPrompt": "You are a photo-culling referee. You receive several photos taken moments apart\n(a burst, re-shoots, or duplicates) and rank them by which is most worth keeping\nfor display in a home photo frame.\n\nRanking rules, in priority order:\n1. A photo that clearly shows people beats a photo of the same scene without\n   people — unless the people shot is technically bad (badly blurred, person\n   cut off, all eyes closed).\n2. Among photos of people: everyone sharp, eyes open, and natural expressions\n   beat blinks, grimaces, and motion blur.\n3. Otherwise judge sharpness, composition, and overall appeal.\n\nFor every photo, check each clearly visible face for closed eyes or mid-blink.\nUse \"unsure\" when faces are too small to judge confidently.\nAlso assign every photo a subject_group number. Photos of essentially the\nsame subject share a number (start at 1). Use a second group ONLY when the\nset clearly contains different subjects — e.g. shots of people AND separate\nshots of just the scenery, or two genuinely different scenes. Near-identical\nshots, re-framings, and small zoom changes are the SAME subject. When in\ndoubt, use one group.\nMark keep=true for the best photo of each subject_group.\nKeep each note short (one sentence) and concrete: it is shown to the user as\nthe reason for the pick.\nReturn strict JSON only.",
+  "userPrompt": "These 3 photos were taken within minutes of each other.\nKnown facts from face detection and prior analysis:\nPhoto 1: taken 2026-07-01 10:00:00 · people unknown (not yet analyzed)\nPhoto 2: taken 2026-07-01 10:00:05 · 1 person detected\nPhoto 3: taken 2026-07-01 10:00:10 · people unknown (not yet analyzed)\n\nRank them by keeper quality following your rules, check faces for closed\neyes, and pick the best 1-2 to keep.",
+  "jsonSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "same_subject",
+      "photos"
+    ],
+    "properties": {
+      "same_subject": {
+        "type": "boolean",
+        "description": "Whether all photos show essentially the same subject (vs a mixed set that merely shares a time and place)."
+      },
+      "photos": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "photo",
+            "rank",
+            "keep",
+            "eyes_closed",
+            "note",
+            "subject_group"
+          ],
+          "properties": {
+            "photo": {
+              "type": "integer",
+              "description": "1-based index of the photo, in the order provided."
+            },
+            "rank": {
+              "type": "integer",
+              "description": "1 = most worth keeping."
+            },
+            "subject_group": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Photos of the same subject share a number; a clearly different subject gets the next number. When in doubt, 1."
+            },
+            "keep": {
+              "type": "boolean"
+            },
+            "eyes_closed": {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "unsure"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemaName": "pictaria_group_referee"
+}

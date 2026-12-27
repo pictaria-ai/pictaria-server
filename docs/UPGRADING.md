@@ -341,6 +341,17 @@ Smart Album updates also protect the photos in an album better:
   the change. See
   [When an album stays unchanged](ALBUMS.md#when-an-album-stays-unchanged).
 
+**Months in Smart Album rules.** A filter-only rule can now be limited to
+[months of every year](ALBUMS.md#months-of-every-year), such as every December.
+Existing rules don't change. v1.2.7 and earlier don't know months, which matters
+if you go back:
+
+- With the snapshot from before the upgrade, the rules made after it are gone.
+  Their Immich albums stay as ordinary albums that nothing updates.
+- **Don't copy only `smart-albums.json` from v1.3 into an older Server.** It
+  drops the months and pauses these rules as **Needs review**. **Run** or
+  **Review & enable** there fills the album with photos of the whole year.
+
 **Rollback to v1.2.7 or earlier.** The upgrade to v1.3 migrates persistent
 state. Stop the Server and restore the **complete pre-migration snapshot**
 as described in [Rolling back](#rolling-back). Reducing the group count

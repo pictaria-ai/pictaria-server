@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -247,7 +247,7 @@ test('tick referees the group via the provider and records per-asset picks', asy
         for (const image of images) {
           assert.equal(image.mimeType, 'image/jpeg'); // data:undefined otherwise — LM Studio 400s
         }
-        analyzed.push({ count: images.length, schemaName: options.schemaName });
+        analyzed.push({ assetIds: images.map((image) => image.data.toString()), options });
         return {
           normalizedOutput: {
             same_subject: true,
@@ -263,7 +263,10 @@ test('tick referees the group via the provider and records per-asset picks', asy
 
     await service.tick();
 
-    assert.deepEqual(analyzed, [{ count: 3, schemaName: 'pictaria_group_referee' }]);
+    // Captured from the fake provider in this same test at tag v1.2.7.
+    const fixture = new URL('../fixtures/referee-request-v1.2.7.json', import.meta.url);
+    const options = JSON.parse(readFileSync(fixture, 'utf8'));
+    assert.deepEqual(analyzed, [{ assetIds: ['g1', 'g2', 'g3'], options }]);
     const key = refereeGroupKey(['g1', 'g2', 'g3']);
     assert.equal(repo.refereeHasGroup(key), true);
     // Activity view: the verdict lands with timing and a subject count.

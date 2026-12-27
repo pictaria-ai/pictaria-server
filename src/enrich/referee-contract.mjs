@@ -1,6 +1,5 @@
 // Released keeper-quality contract, extracted unchanged from v1.2.1.
-// Shared by the legacy worker and the offline baseline evaluator, so lifecycle
-// changes cannot silently change the prompt, schema or normalization evidence.
+// The referee service test compares the provider request with the v1.2.7 fixture.
 export const REFEREE_PROMPT_VERSION = 'referee-v2';
 
 const SYSTEM_PROMPT = [
