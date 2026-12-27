@@ -1,7 +1,7 @@
 import { TraversalLimitError, UpstreamPaginationError } from '../pagination.mjs';
 import { parseImmichVersion } from '../immichCompatibility.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
-import { legacyMetadataWindows, legacyVisibilityFilters, needsLegacyMetadataTraversal } from './legacyMetadataTraversal.mjs';
+import { legacyMetadataWindows, legacyVisibilityFilters, needsLegacyMetadataTraversal, newestFirst } from './legacyMetadataTraversal.mjs';
 
 const CONTEXT = Symbol('smartAlbumReadContext');
 export const MAX_ALBUM_READ_REQUESTS = 500;
@@ -98,7 +98,8 @@ export async function readMetadataAssets({ immich, config, filters, limit = Infi
   if (needsLegacyMetadataTraversal(version)) {
     const assets = [], seen = new Set();
     let truncated = false, complete = true;
-    for (const variant of legacyVisibilityFilters(body)) {
+    const variants = legacyVisibilityFilters(body);
+    for (const variant of variants) {
       const result = await readLegacy({ immich, config, filters: variant, limit: limit - assets.length,
         accept, requirePeople, allowPartial, label });
       for (const asset of result.assets) {
@@ -110,6 +111,8 @@ export async function readMetadataAssets({ immich, config, filters, limit = Infi
       complete &&= result.complete;
       if (assets.length >= limit) break;
     }
+    // Each visibility arrives newest first; together they are not in order yet.
+    if (variants.length > 1) assets.sort(newestFirst);
     return { assets, truncated, complete };
   }
   return readOffset({ immich, config, filters: body, limit, accept, requirePeople, allowPartial, label });

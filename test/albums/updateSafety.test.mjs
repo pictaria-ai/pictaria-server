@@ -179,6 +179,36 @@ test('the newest old photo stays on Immich before 3.1, whatever its visibility',
   assert.deepEqual([...album].sort(), ['archived2026', 'new0']);
 });
 
+test('the order of the old photos is Immich\'s own, to its last digit', async (t) => {
+  const rule = { query: '', filters: { city: 'Port Alder', excludeTags: [] }, includeAllResults: true };
+  // Immich 3.1 or later lists an album newest first, also a photo whose date can't be read.
+  const modern = await fixture(t, { members: ['taken1950', 'undated'], ...rule });
+  modern.immich.matches = ['new0', 'new1'];
+  modern.immich.refuse = refuse('new1');
+  const { searchMetadata } = modern.immich;
+  modern.immich.searchMetadata = async function answerWithDates(body) {
+    const answer = await searchMetadata.call(this, body);
+    for (const item of answer.assets.items) item.fileCreatedAt = item.id === 'taken1950' ? '1950-06-01T12:00:00.000Z' : null;
+    return answer;
+  };
+  await modern.run();
+  assert.deepEqual([...modern.album].sort(), ['new0', 'taken1950']);
+
+  // Before 3.1 the groups are put together here. These two are 10 microseconds apart.
+  const { immich, album, run } = await fixture(t, { members: ['timelineEarlier', 'archivedLater'], ...rule });
+  const taken = { timelineEarlier: '2025-06-01T12:00:00.100005Z', archivedLater: '2025-06-01T12:00:00.100015Z' };
+  const select = ({ albumIds, visibility }) => (albumIds ? [...album] : ['new0', 'new1'])
+    .filter((id) => (id.startsWith('archived') ? 'archive' : 'timeline') === visibility);
+  immich.getServerVersion = async () => ({ major: 2, minor: 7, patch: 5 });
+  immich.searchMetadata = async (body) => ({ assets: {
+    items: select(body).map((id) => ({ id, type: 'IMAGE', fileCreatedAt: taken[id] ?? '2026-06-01T12:00:00.000Z' })), nextPage: null,
+  } });
+  immich.searchStatistics = async (body) => ({ total: select(body).length });
+  immich.refuse = refuse('new1');
+  await run();
+  assert.deepEqual([...album].sort(), ['archivedLater', 'new0']);
+});
+
 test('refusals are counted across batches, and no more photos stay than would have gone', async (t) => {
   const { immich, album, run } = await fixture(t, { members: ids(4), includeAllResults: true });
   immich.matches = [...ids(120, 'new'), 'old3'];

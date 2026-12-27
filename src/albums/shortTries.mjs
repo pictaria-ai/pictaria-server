@@ -8,8 +8,9 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 const SHORT_TRY_WAITS_MS = [15, 60, 240, 720].map((minutes) => minutes * MINUTE_MS);
 
 // Which short try a rule is waiting for, or -1. The saved times are the only
-// record: the next run is exactly one of the waits after the last one. The
-// normal interval is whole days, so its gap never equals a wait.
+// record: the next run is exactly one of the waits after the last one. No other
+// next run has such a gap: intervals are whole days, and planAfterFailure
+// avoids it.
 function pendingShortTry(job) {
   if (!job.lastError) return -1;
   return SHORT_TRY_WAITS_MS.indexOf(Date.parse(job.nextRunAt) - Date.parse(job.lastRunAt));
@@ -19,29 +20,35 @@ export function waitsForShortTry(job) {
   return pendingShortTry(job) !== -1;
 }
 
-// When a failed update runs again, and the reason to save with it.
+// The times and the reason to save after a failed update. Before a short try
+// the last run is the moment of the failure: the wait counts from there, because
+// a large update can fail long after it started.
 // `outage` is the plain reason from describeOutage, or null. A manual Run
 // starts the short tries again from the first one.
 export function planAfterFailure({ job, startedAt, scheduled, outage, error }) {
   const reason = error instanceof Error ? error.message : String(error);
   if (!job.smart || !job.enabled || !job.intervalDays) {
-    return { nextRunAt: null, lastError: reason };
+    return { lastRunAt: startedAt.toISOString(), nextRunAt: null, lastError: reason };
   }
   const started = startedAt.getTime();
+  const failed = Date.now();
   const pending = scheduled ? pendingShortTry(job) : -1;
   const waited = SHORT_TRY_WAITS_MS.slice(0, pending + 1).reduce((sum, wait) => sum + wait, 0);
   // The normal interval counts from the first failed update, not the last try.
   // This try can have started late, so count back from when it was due. If
-  // Pictaria was off past that whole interval, count back from now.
+  // that whole interval is over, count back from now.
   const interval = job.intervalDays * DAY_MS;
   const due = pending === -1 ? started : Math.min(started, Date.parse(job.nextRunAt));
   const planned = due - waited + interval;
-  const normal = planned > started ? planned : started - waited + interval;
-  const short = started + SHORT_TRY_WAITS_MS[pending + 1];
+  let normal = planned > failed ? planned : failed - waited + interval;
+  const short = failed + SHORT_TRY_WAITS_MS[pending + 1];
   // Past the last wait `short` is NaN, and a comparison with it is false.
-  return outage && short < normal
-    ? { nextRunAt: new Date(short).toISOString(), lastError: outage }
-    : { nextRunAt: new Date(normal).toISOString(), lastError: reason };
+  if (outage && short < normal) {
+    return { lastRunAt: new Date(failed).toISOString(), nextRunAt: new Date(short).toISOString(), lastError: outage };
+  }
+  // A millisecond more keeps a normal update from looking like a short try.
+  if (SHORT_TRY_WAITS_MS.includes(normal - started)) normal += 1;
+  return { lastRunAt: startedAt.toISOString(), nextRunAt: new Date(normal).toISOString(), lastError: reason };
 }
 
 // A plain sentence when Immich gave no usable answer because it is down,

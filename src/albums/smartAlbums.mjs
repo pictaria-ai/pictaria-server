@@ -268,10 +268,9 @@ export async function createSmartAlbumJob({ immich, store, config, enrichRepo = 
     return updated ?? job;
   } catch (error) {
     const outage = await describeOutage(error, immich, config);
-    await store.updateJob(job.id, (current) => ({
-      lastRunAt: now.toISOString(),
-      ...planAfterFailure({ job: current, startedAt: now, scheduled: false, outage, error }),
-    }));
+    await store.updateJob(job.id, (current) => (
+      planAfterFailure({ job: current, startedAt: now, scheduled: false, outage, error })
+    ));
     throw error;
   }
 }
@@ -447,7 +446,6 @@ async function executeSmartAlbumJob({ immich, store, config, enrichRepo, job, up
     const outage = await describeOutage(error, immich, config);
     // The rule as it is now: it can have been paused or changed meanwhile.
     await store.updateJob(jobId, (current) => ({
-      lastRunAt: startedAt.toISOString(),
       ...(writesStarted ? { lastHold: null } : {}),
       ...planAfterFailure({ job: current, startedAt, scheduled, outage, error }),
     }));
@@ -1037,13 +1035,11 @@ function logDroppedRepeats(label, count) {
   }
 }
 
+// Newest first, as photosToKeep needs it.
 async function searchAlbumAssetIds({ immich, config, albumId }) {
   const result = await readMetadataAssets({ immich, config, filters: { albumIds: [albumId] },
     label: 'Immich Smart Album membership search' });
-  // Newest first. Immich before 3.1 is read in one group per visibility, and
-  // only each group is in that order.
-  const takenAt = (asset) => Date.parse(asset.fileCreatedAt) || 0;
-  return new Set(result.assets.sort((a, b) => takenAt(b) - takenAt(a)).map(asset => asset.id));
+  return new Set(result.assets.map(asset => asset.id));
 }
 
 // Deliberately no visibility filter here: blanket-excluded assets should be

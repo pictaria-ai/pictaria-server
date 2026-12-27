@@ -310,16 +310,58 @@ test('the scheduler leaves an album alone that a Run already took care of', asyn
   assert.equal(await gap(), WAITS[0], 'the first wait is not used up');
 });
 
-test('a late last try does not move the next normal update', async (t) => {
-  const { state, job, at, tick } = await fixture(t, { intervalDays: 1 });
-  state.fail = timeOut;
+test('a late last try does not move the next normal update, however little time is left', async (t) => {
+  // After the last try this much time is left until the normal update. Three of
+  // them are as long as a wait, but no short try follows.
+  for (const left of [4 * HOUR + 45 * MINUTE, WAITS[2], WAITS[1], WAITS[0]]) {
+    const { state, job, at, tick, gap } = await fixture(t, { intervalDays: 1 });
+    state.fail = timeOut;
+    for (const wait of WAITS) {
+      await tick();
+      assert.equal(await gap(), wait);
+      at(Date.parse((await job()).nextRunAt));
+    }
+    at(START + DAY - left);
+    await tick();
+    const failed = await job();
+    assert.ok(Math.abs(Date.parse(failed.nextRunAt) - (START + DAY)) <= 1);
+    assert.equal(failed.lastError, 'Immich request failed: timed out after 60000ms');
+    assert.deepEqual(describeJobUpdates(failed), notUpdating);
+    at(Date.parse(failed.nextRunAt));
+    await tick();
+    assert.equal(await gap(), WAITS[0], 'the normal update starts the waits again');
+    t.mock.timers.reset();
+    t.mock.restoreAll();
+  }
+});
+
+test('the wait after a slow update starts when that update fails', async (t) => {
+  const { state, job, at, tick, gap } = await fixture(t, { intervalDays: 1 });
+  const slow = 16 * MINUTE + 40_000;
+  state.fail = () => { at(Date.now() + slow); return answer(503, {}); };
+  let now = START;
   for (const wait of WAITS) {
     await tick();
-    at(Date.parse((await job()).nextRunAt) + (wait === WAITS[3] ? 2 * HOUR : 0));
+    now += slow;
+    assert.equal((await job()).nextRunAt, new Date(now + wait).toISOString());
+    assert.equal(await gap(), wait);
+    assert.deepEqual(describeJobUpdates(await job()), waiting);
+    // The scheduler looks again at once, and Immich gets its time to recover.
+    const { searches } = state;
+    await tick();
+    assert.equal(state.searches, searches);
+    now += wait;
+    at(now);
   }
   await tick();
-  assert.equal((await job()).nextRunAt, new Date(START + DAY).toISOString());
   assert.deepEqual(describeJobUpdates(await job()), notUpdating);
+  assert.ok(Date.parse((await job()).nextRunAt) > now + slow);
+
+  // Slower than what is left of the interval: the next update is still ahead.
+  state.fail = () => { at(Date.now() + 2 * DAY); return answer(401, {}); };
+  at(Date.parse((await job()).nextRunAt));
+  await tick();
+  assert.ok(Date.parse((await job()).nextRunAt) > Date.now());
 });
 
 test('asking about maintenance mode stays inside the limits of an update', async () => {
