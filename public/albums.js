@@ -273,6 +273,10 @@ async function createJob() {
     elements.previewPanel.classList.add('hidden');
     await loadJobs();
   } catch (error) {
+    // The rule is saved before its first photos: show it with the reason.
+    if (error.status !== 401) {
+      await loadJobs();
+    }
     handleError(error);
   } finally {
     setBusy(false);
@@ -558,7 +562,9 @@ function renderJob(job) {
   );
 
   row.append(detail, controls);
-  if (job.lastError) {
+  if (job.waitingForImmich) {
+    row.append(jobNotice('Waiting for Immich.', describeWaiting(job)));
+  } else if (job.lastError) {
     const failure = document.createElement('div');
     failure.className = 'job-failed';
     failure.setAttribute('role', 'status');
@@ -568,20 +574,45 @@ function renderJob(job) {
     row.append(failure);
   }
   if (job.lastHold) {
-    const warning = document.createElement('div');
-    warning.className = 'job-hold';
-    warning.setAttribute('role', 'status');
-    const message = document.createElement('span');
-    const label = document.createElement('strong');
-    label.textContent = 'Album unchanged.';
-    message.append(label, ' ', job.lastHold.message);
-    warning.append(message);
+    const warning = jobNotice('Album unchanged.', job.lastHold.message);
     if (job.lastHold.confirmation) {
       warning.append(button('Update anyway', () => runJob(job.id, job.lastHold.confirmation)));
     }
     row.append(warning);
   }
+  if (job.lastResult?.refusedCount > 0 && !job.lastError && !job.lastHold) {
+    row.append(jobNotice('Partly updated.', describeRefusedPhotos(job)));
+  }
   return row;
+}
+
+function jobNotice(label, text) {
+  const notice = document.createElement('div');
+  notice.className = 'job-hold';
+  notice.setAttribute('role', 'status');
+  const message = document.createElement('span');
+  const strong = document.createElement('strong');
+  strong.textContent = label;
+  message.append(strong, ' ', text);
+  notice.append(message);
+  return notice;
+}
+
+function describeWaiting(job) {
+  return new Date(job.nextRunAt) > new Date()
+    ? `${job.lastError} Pictaria tries again ${formatSoon(job.nextRunAt)}. Choose Run to try sooner.`
+    : job.lastError;
+}
+
+function describeRefusedPhotos(job) {
+  const { addedCount = 0, refusedCount, keptCount = 0 } = job.lastResult;
+  const kept = keptCount
+    ? `, so ${keptCount} older photo${keptCount === 1 ? ' stays in its place' : 's stay in their place'}`
+    : '';
+  const next = job.enabled && new Date(job.nextRunAt) > new Date()
+    ? ` Pictaria tries again on ${formatDay(job.nextRunAt)}. Choose Run to try sooner.`
+    : '';
+  return `Immich refused ${refusedCount} of ${addedCount + refusedCount} new photos${kept}.${next}`;
 }
 
 function describeJobFailure(job) {
@@ -1446,6 +1477,17 @@ function formatDate(value) {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+// A short try is at most 12 hours away: "today at 3:45 PM".
+function formatSoon(value) {
+  const date = new Date(value);
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (date.toDateString() === new Date().toDateString()) return `today at ${time}`;
+  if (date.toDateString() === tomorrow.toDateString()) return `tomorrow at ${time}`;
+  return `on ${formatDay(value)} at ${time}`;
 }
 
 // "August 14", with the year once the day alone would be ambiguous.

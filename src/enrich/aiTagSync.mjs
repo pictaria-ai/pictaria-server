@@ -116,8 +116,6 @@ export class AiTagSyncService {
         settle();
       } catch (error) {
         const message = this.diagnostic(error);
-        // Permission, connectivity, overload and server errors pause the lane
-        // without burning retries on thousands of individual photos.
         const systemic = error.code !== 'immich_tag_inconsistent' && isSystemicImmichError(error);
         if (!systemic) {
           for (const item of stage === 'read' ? (attempted ? [attempted] : []) : active) {

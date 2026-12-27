@@ -214,10 +214,10 @@ export class ImmichClient {
     return Array.isArray(response) ? response : [];
   }
 
-  async createAlbum({ albumName, assetIds = [], description = '' }) {
+  async createAlbum({ albumName, assetIds = [], description }) {
     return this.requestJson('/albums', {
       method: 'POST',
-      body: { albumName, assetIds, description },
+      body: { albumName, assetIds, ...(description ? { description } : {}) },
     });
   }
 

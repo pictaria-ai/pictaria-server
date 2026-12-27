@@ -510,13 +510,62 @@ test('a PATCH answered with 404 or 405 is followed by one PUT, after a new look 
   }
 });
 
-test('no other failure of PATCH, and no failure to read the photo, leads to a PUT', async () => {
-  const lost = () => { throw new TypeError('fetch failed'); };
-  for (const [path, answer] of [
-    ...[400, 401, 403, 500, 502].map((status) => ['PATCH /assets/a1', () => new Response('', { status })]),
-    ['PATCH /assets/a1', () => new Response('not JSON')],
-    ['PATCH /assets/a1', lost],
-    ['GET /assets/a1', () => new Response('', { status: 405 })],
+test('when Immich stops answering normally, the batch waits without spending attempts or falling back to PUT', async () => {
+  for (const status of [null, 500, 502, 503, 401, 403, 408, 429]) {
+    await withRepo(async (repo) => {
+      for (const id of ['a1', 'a2']) enrich(repo, id, `Caption of ${id}.`);
+      repo.captionWritebackEnqueue(['a1', 'a2']);
+      let down = true;
+      const immich = versionedImmich({
+        version: IMMICH_4,
+        onUpdate: () => {
+          if (!down) return null;
+          if (status === null) throw new TypeError('fetch failed');
+          return new Response('', { status });
+        },
+      });
+      await runWorker(repo, immich.client, async ({ worker, retry }) => {
+        await until(() => worker._wake);
+        assert.deepEqual(immich.requests, ['GET /server/version', 'GET /assets/a1', 'PATCH /assets/a1']);
+        assert.match(worker.status().lastError, status === null ? /fetch failed/ : new RegExp(`status ${status}`));
+        assert.deepEqual(row(repo, 'a1'), { status: 'pending', attempts: 0, last_error: worker.status().lastError });
+        assert.deepEqual(row(repo, 'a2'), { status: 'pending', attempts: 0, last_error: null });
+
+        down = false;
+        await retry();
+        await until(() => worker.status().written === 2);
+        assert.equal(worker.status().lastError, null);
+        assert.deepEqual(immich.descriptions, { a1: 'Caption of a1.', a2: 'Caption of a2.' });
+      });
+    });
+  }
+});
+
+test('a 400 on a caption costs one attempt, but a 502 after four refusals leaves the fifth attempt available', async () => {
+  await withRepo(async (repo) => {
+    enrich(repo, 'a1', 'A lake.');
+    repo.captionWritebackEnqueue(['a1']);
+    const statuses = [400, 400, 400, 400, 502, 400];
+    const immich = versionedImmich({
+      version: IMMICH_4,
+      onUpdate: () => new Response('', { status: statuses.shift() }),
+    });
+    await runWorker(repo, immich.client, async ({ worker, retry }) => {
+      for (const attempts of [1, 2, 3, 4, 4, 5]) {
+        await until(() => worker._wake);
+        assert.equal(row(repo, 'a1').attempts, attempts);
+        assert.equal(row(repo, 'a1').status, attempts === 5 ? 'failed' : 'pending');
+        if (attempts < 5) await retry();
+      }
+    });
+    assert.deepEqual(updatesOf(immich), Array(6).fill('PATCH /assets/a1'));
+  });
+});
+
+test('neither an unreadable PATCH answer nor a failed photo read leads to a PUT', async () => {
+  for (const [path, answer, attempts] of [
+    ['PATCH /assets/a1', () => new Response('not JSON'), 0],
+    ['GET /assets/a1', () => new Response('', { status: 405 }), 1],
   ]) {
     await withRepo(async (repo) => {
       enrich(repo, 'a1', 'A lake.');
@@ -531,9 +580,9 @@ test('no other failure of PATCH, and no failure to read the photo, leads to a PU
         },
       });
       await runWorker(repo, client, async () => {
-        await until(() => row(repo, 'a1').attempts > 0);
+        await until(() => row(repo, 'a1').last_error);
       });
-      assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], ['pending', 1]);
+      assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], ['pending', attempts]);
       assert.ok(!immich.requests.some((request) => request.startsWith('PUT ')), path);
     });
   }
@@ -590,7 +639,8 @@ test('a PATCH whose answer is lost is not written twice, and a later edit by a p
         },
       });
       await runWorker(repo, immich.client, async ({ retry }) => {
-        await until(() => row(repo, 'a1').attempts === 1);
+        await until(() => row(repo, 'a1').last_error);
+        assert.equal(row(repo, 'a1').attempts, 0);
         await retry();
         await until(() => row(repo, 'a1').status !== 'pending');
       });
@@ -802,7 +852,7 @@ test('a failed repeated read costs no attempt once the key changed or writing wa
   }
 });
 
-test('a repeated read that fails while writing goes on costs one attempt, as any failure', async () => {
+test('a server error on the repeated read keeps the caption queued without a PUT or an attempt', async () => {
   await withRepo(async (repo) => {
     enrich(repo, 'a1', 'A lake.');
     repo.captionWritebackEnqueue(['a1']);
@@ -810,8 +860,9 @@ test('a repeated read that fails while writing goes on costs one attempt, as any
     immich.client.fetchImpl = (url, options) => immich.fetch(url, options);
     onReadsAfterRefusal(immich, () => new Response('', { status: 500 }));
     await runWorker(repo, immich.client, async () => {
-      await until(() => row(repo, 'a1').attempts > 0);
+      await until(() => row(repo, 'a1').last_error);
     });
-    assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], ['pending', 1]);
+    assert.deepEqual(updatesOf(immich), ['PATCH /assets/a1']);
+    assert.deepEqual([row(repo, 'a1').status, row(repo, 'a1').attempts], ['pending', 0]);
   });
 });
