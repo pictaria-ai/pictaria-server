@@ -36,6 +36,10 @@ All notable changes to Pictaria Server are documented here. This project follows
   replace more than half of it with photos that were already in Immich, as a
   Smart Search rebuild can do (PIC-552). **Update anyway** applies the change once.
   See [When an album stays unchanged](docs/ALBUMS.md#when-an-album-stays-unchanged).
+- Smart Albums built from filters can be limited to months of every year, for
+  example every December or every summer (PIC-566). See
+  [Months of every year](docs/ALBUMS.md#months-of-every-year). The idea came from
+  a tester's own version.
 
 ### Development
 

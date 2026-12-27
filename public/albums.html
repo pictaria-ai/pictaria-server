@@ -138,6 +138,29 @@
     .job-meta-row { display: flex; flex-wrap: wrap; gap: 6px; }
     .job-meta-row span + span::before { content: "|"; margin-right: 6px; color: var(--p-line); }
     .job-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+    .month-field { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+    .month-field legend { margin-bottom: 6px; padding: 0; color: var(--p-muted); font-size: 12px; font-weight: 700; }
+    .month-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; }
+    .month-grid label { position: relative; display: block; }
+    .month-grid input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+    .month-grid span {
+      margin: 0; padding: 6px 0; text-align: center; font-size: 13px; font-weight: 600; color: var(--p-ink);
+      border: 1px solid var(--p-line); border-radius: var(--p-radius-sm); background: var(--p-panel-2);
+    }
+    .month-grid input:checked + span {
+      border-color: var(--p-accent); color: var(--p-accent);
+      background: color-mix(in srgb, var(--p-accent) 12%, var(--p-panel));
+    }
+    .month-grid input:focus-visible + span { outline: 2px solid var(--p-accent); outline-offset: 2px; }
+    .month-grid input:disabled { cursor: default; }
+    .month-grid input:disabled + span { opacity: .45; }
+    .season-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .season-row .p-btn { display: grid; gap: 1px; justify-items: center; padding: 6px 4px; height: auto; }
+    .season-row small { color: var(--p-muted); font-size: 11px; font-weight: 600; }
+    @media (max-width: 720px) {
+      .month-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      .season-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     .job-hold {
       grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
       border-top: 1px solid var(--p-line); padding-top: 10px; font-size: 13px;
@@ -328,6 +351,15 @@
               <span>Taken To</span>
               <input id="takenBeforeInput" class="p-input" name="takenBefore" type="date">
             </label>
+
+            <div class="form-separator" aria-hidden="true"></div>
+
+            <fieldset class="month-field">
+              <legend>Months, every year</legend>
+              <div id="monthGrid" class="month-grid"></div>
+              <div id="seasonRow" class="season-row"></div>
+              <p id="monthNote" class="field-note"></p>
+            </fieldset>
           </div>
         </section>
 

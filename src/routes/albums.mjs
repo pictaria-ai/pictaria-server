@@ -2,6 +2,7 @@ import { readJsonBody, sendError, sendImage, sendJson, sendNoContent } from '../
 import {
   DEFAULT_MAX_RESULTS,
   MAX_RESULTS_LIMIT,
+  UNREADABLE_MONTHS,
   computeNextRunAt,
   createSmartAlbumJob,
   describeJobUpdates,
@@ -13,6 +14,7 @@ import {
   validateCreateRequest,
   validateJobPatch,
 } from '../albums/smartAlbums.mjs';
+import { hasUnreadableMonths } from '../albums/months.mjs';
 
 export function createAlbumsRoutes({ immich, store, config, requireImmich, enrichRepo = null }) {
   const albumsConfig = config.albums;
@@ -206,6 +208,10 @@ export function createAlbumsRoutes({ immich, store, config, requireImmich, enric
           return true;
         }
         const confirmsSchedule = validation.value.enabled === true;
+        if (confirmsSchedule && hasUnreadableMonths((await store.getJob(jobId))?.filters)) {
+          sendError(response, 409, 'months_unreadable', UNREADABLE_MONTHS);
+          return true;
+        }
         const job = await store.updateJob(jobId, (current) => {
           const patch = { ...validation.value };
           const smart = Object.hasOwn(patch, 'smart') ? patch.smart : current.smart;

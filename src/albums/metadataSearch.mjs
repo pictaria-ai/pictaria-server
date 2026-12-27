@@ -1,5 +1,6 @@
 import { TraversalLimitError, UpstreamPaginationError } from '../pagination.mjs';
 import { parseImmichVersion } from '../immichCompatibility.mjs';
+import { skipToEarlierMonth, takenInMonths } from './months.mjs';
 import { parseSmartAlbumSearchPage } from './searchPage.mjs';
 import { legacyMetadataWindows, legacyVisibilityFilters, needsLegacyMetadataTraversal, newestFirst } from './legacyMetadataTraversal.mjs';
 
@@ -31,15 +32,16 @@ const LIMIT_MESSAGES = {
     + 'Use fewer people, tags, cities or countries, or a shorter date range.',
 };
 
-export function albumReadConfig(config, { savedAlbum = false } = {}) {
+export function albumReadConfig(config, { savedAlbum = false, months = false } = {}) {
   if (config[CONTEXT]) return config;
-  return { ...config, [CONTEXT]: { savedAlbum, requests: 0, items: 0, started: performance.now(), versions: new WeakMap() } };
+  return { ...config, [CONTEXT]: { savedAlbum, months, requests: 0, items: 0, started: performance.now(), versions: new WeakMap() } };
 }
 
 // Not a TraversalLimitError: that one ends a single search, which may keep what
 // it found. After these, nothing more can be read, so no result is complete.
 function readLimitError(state, limit) {
-  return new UpstreamPaginationError((state.savedAlbum ? SAVED_ALBUM_LIMIT_MESSAGES : LIMIT_MESSAGES)[limit]);
+  const message = (state.savedAlbum ? SAVED_ALBUM_LIMIT_MESSAGES : LIMIT_MESSAGES)[limit];
+  return new UpstreamPaginationError(state.months ? message.replace('fewer people,', 'fewer months, people,') : message);
 }
 
 function context(config) {
@@ -91,8 +93,9 @@ async function metadataPage({ immich, config, body, requirePeople, seenAssetIds,
 // dispatch knows a legacy traversal exists. Removing pre-3.1 support means
 // deleting the legacy import/branch and its implementation, not touching jobs.
 export async function readMetadataAssets({ immich, config, filters, limit = Infinity,
-  accept = () => true, requirePeople = false, allowPartial = false, label = 'Immich metadata search' }) {
+  accept: acceptAsset = () => true, months = [], requirePeople = false, allowPartial = false, label = 'Immich metadata search' }) {
   config = albumReadConfig(config);
+  const accept = months.length ? asset => takenInMonths(asset, months) && acceptAsset(asset) : acceptAsset;
   const body = { ...filters, type: 'IMAGE', withExif: false };
   const version = await serverVersion(immich, config);
   if (needsLegacyMetadataTraversal(version)) {
@@ -115,12 +118,17 @@ export async function readMetadataAssets({ immich, config, filters, limit = Infi
     if (variants.length > 1) assets.sort(newestFirst);
     return { assets, truncated, complete };
   }
-  return readOffset({ immich, config, filters: body, limit, accept, requirePeople, allowPartial, label });
+  return readOffset({ immich, config, filters: body, limit, accept, months, requirePeople, allowPartial, label });
 }
 
-async function readOffset({ immich, config, filters, limit, accept, requirePeople, allowPartial, label }) {
+// Immich cannot search by month. With months, a page that ends outside them is
+// followed by a new search from the end of the next earlier chosen month. Each
+// one starts at an earlier time, so this never takes more requests than reading
+// everything. The page limit counts again after each skip.
+async function readOffset({ immich, config, filters, limit, accept, months, requirePeople, allowPartial, label }) {
   const assets = [], seen = new Set();
-  const size = requirePeople || !Number.isFinite(limit) ? config.searchPageSize : Math.min(config.searchPageSize, limit);
+  const size = requirePeople || months.length || !Number.isFinite(limit) ? config.searchPageSize : Math.min(config.searchPageSize, limit);
+  const earliest = filters.takenAfter ? Date.parse(filters.takenAfter) : -Infinity;
   let page = 1;
   for (let n = 0; n < config.maxSearchPages; n++) {
     const result = await metadataPage({ immich, config, body: { ...filters, order: 'desc', page, size },
@@ -128,7 +136,15 @@ async function readOffset({ immich, config, filters, limit, accept, requirePeopl
     for (const asset of result.items) if (accept(asset) && assets.length < limit) assets.push(asset);
     if (result.nextPage === null) return { assets, truncated: false, complete: true };
     if (assets.length >= limit) return { assets, truncated: true, complete: true };
-    page = result.nextPage;
+    const skipTo = months.length ? skipToEarlierMonth(result.items, months) : null;
+    if (skipTo === null) {
+      page = result.nextPage;
+      continue;
+    }
+    if (skipTo < earliest) return { assets, truncated: false, complete: true };
+    filters = { ...filters, takenBefore: new Date(skipTo).toISOString() };
+    page = 1;
+    n = -1;
   }
   if (allowPartial) return { assets, truncated: true, complete: false };
   throw new UpstreamPaginationError(`${label} exceeded its ${config.maxSearchPages}-page traversal limit.`);
