@@ -82,12 +82,24 @@ trips.
   than the day, it also holds most of a neighbouring day: the next one east of
   UTC, the previous one west of it. A day grid therefore reads 1,000 photos per
   Immich call, the most Immich allows, and shows them 100 at a time. Next to a
-  day with 2,000 photos it needs one to three calls per request. A longer range
-  is mostly its own photos and reads 100 per call. Even a small day can still span several Immich pages. On Immich
-  before 3.1, tied capture times can cause a photo to repeat across pages and
-  another to be skipped. The grid shows the repeated photo once. Send to Curate
-  and Enrich queue runs refuse a read that repeats a photo in the slice.
-  The queued job remains available to retry.
+  day with 2,000 photos it needs one to three calls per request.
+
+  When you open a month, trip or other multi-day grid, Pictaria checks the
+  Immich version once. On stable Immich 4.x it reads up to 1,000 records per
+  search and checks them in groups of 100. It shows the photos from the
+  first group with matches that fall inside the range. **Load more** picks
+  up at the next group and reads 100 per search. In tests with a month at
+  UTC+9 followed by a day with 2,000 photos, the grid opened in two or three
+  searches. On a quiet day the first search can read up to 900 extra records.
+  Other or unknown versions keep searches at 100.
+
+  Immich 4 orders photos with the same capture time by ID, so those groups
+  stay in the same order across search sizes. Edits during browsing can
+  still shift page boundaries. On Immich before 3.1, tied capture times can
+  cause a photo to repeat across pages and another to be skipped. The grid
+  shows the repeated photo once. Send to Curate and Enrich queue runs refuse
+  a read that repeats a photo in the slice. The queued job remains available
+  to retry.
 - **Voice.** "When was this taken?" and the Interesting prompt use the same
   local date.
 - **Outside Insights.** Open in Immich links and Smart Album handoffs use

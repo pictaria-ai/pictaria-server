@@ -461,7 +461,7 @@ test('a day grid hands out a large page in parts, each photo once and newest ins
   );
 });
 
-test('a range grid reads grid-sized pages, as it did before day grids changed', async () => {
+test('a range grid without version information reads grid-sized pages', async () => {
   const own = dayPhotos('own', 250, '2026-06-30', 9);
   const immich = new InstantFilteringImmich([...own, ...dayPhotos('next', 400, '2026-07-01', 9, { from: 10, to: 20 })]);
   const requests = await gridRequests(immich, { takenAfter: '2026-06-01', takenBefore: '2026-06-30' });
@@ -473,7 +473,169 @@ test('a range grid reads grid-sized pages, as it did before day grids changed', 
   assert.deepEqual(requests.flatMap((request) => request.ids), newestFirst(own));
 });
 
-test('a grid keeps its page size, so equal capture times are not lost', async () => {
+function rangeImmich(assets, version) {
+  const immich = new InstantFilteringImmich(assets, { tieOrder: (_page, a, b) => a.id.localeCompare(b.id) });
+  immich.versionCalls = [];
+  immich.requestJson = async (path) => {
+    immich.versionCalls.push(path);
+    if (version instanceof Error) throw version;
+    return version;
+  };
+  return immich;
+}
+
+const JUNE = { takenAfter: '2026-06-01', takenBefore: '2026-06-30' };
+
+// Compare the complete ordered ID list and every page boundary, including
+// an empty final page. Stable 3.4 orders ties by ID too, but reads in 100s.
+async function compareRangeGrids(assets, filters, { cursor = 1, minor = 0, removeAfterFirst } = {}) {
+  const ordinary = rangeImmich(assets, { major: 3, minor: 4, patch: 3 });
+  const current = rangeImmich(assets, { major: 4, minor, patch: 0 });
+  const read = async (immich) => {
+    const handler = routes({ repo: null, immich });
+    const pages = [];
+    let page = cursor;
+    while (page !== null) {
+      assert.ok(pages.length <= assets.length, 'grid did not end');
+      const body = await openGrid(handler, filters, page);
+      pages.push({ ids: body.items.map((photo) => photo.id), page: body.page, next: body.nextPage });
+      if (pages.length === 1 && removeAfterFirst) {
+        immich.assets = immich.assets.filter((photo) => photo.id !== removeAfterFirst);
+      }
+      page = body.nextPage;
+    }
+    return pages;
+  };
+  const pages = await read(current);
+  assert.deepEqual(pages, await read(ordinary));
+  return { ordinary, current, pages, ids: pages.flatMap((page) => page.ids) };
+}
+
+test('Immich 4 opens a UTC+9 month or trip beside 2,000 photos in two or three searches', async () => {
+  const own = dayPhotos('own', 250, '2026-06-30', 9);
+  for (const [filters, minor, hours, before, after] of [
+    [JUNE, 0, {}, 20, 2],
+    [{ ...JUNE, takenAfter: '2026-06-27' }, 1, { from: 10, to: 20 }, 21, 3],
+  ]) {
+    const adjacent = dayPhotos('next', 2000, '2026-07-01', 9, hours);
+    const { ordinary, current, pages, ids } = await compareRangeGrids([...own, ...adjacent], filters, { minor });
+    assert.deepEqual(ids, newestFirst(own));
+    assert.deepEqual(current.versionCalls, ['/server/version']);
+    assert.deepEqual(pages[0].next, { o: before * 100, s: 100 });
+    assert.equal(ordinary.metadataCalls.length - (pages.length - 1), before);
+    assert.deepEqual(current.metadataCalls.slice(0, after).map(({ page, size }) => [page, size]),
+      Array.from({ length: after }, (_, i) => [i + 1, 1000]));
+    assert.deepEqual(current.metadataCalls.slice(after), ordinary.metadataCalls.slice(before));
+  }
+});
+
+test('range openings preserve ties across 100 and 1,000, mixed local days, and city boundaries', async () => {
+  const city = 'Kyoto';
+  const cities = ['Nara', city, 'Osaka'];
+  // Three photos at the same instant, one already on July 1.
+  const tied = [
+    zonedPhoto('tie-b', '2026-06-30T15:30:00', 0, { city }),
+    zonedPhoto('tie-c', '2026-07-01T00:30:00', 9, { city }),
+    zonedPhoto('tie-a', '2026-06-30T07:30:00', -8, { city }),
+  ];
+  const next = dayPhotos('next', 999, '2026-07-01', 9, { from: 1, to: 10, city });
+  const west = zonedPhoto('west', '2026-06-30T07:15:00', -8, { city });
+  const last = dayPhotos('last', 107, '2026-06-29', 9, { city: 'Osaka' });
+  const empty = dayPhotos('empty', 2, '2026-07-01', 9, { city: 'Nara' });
+  for (const count of [99, 999]) {
+    // With 999 out-of-range photos the tie straddles the first 1,000.
+    // With 99 it straddles the first 100. The next city starts at zero.
+    const assets = [...empty, ...next.slice(0, count), ...tied, west, ...last];
+    const { current, ids, pages } = await compareRangeGrids(assets, { ...JUNE, cities });
+    assert.deepEqual(pages[0], { ids: ['tie-a'], page: { ci: 1, o: 0 }, next: { ci: 1, o: count + 1, s: 100 } });
+    assert.deepEqual(ids, ['tie-a', 'tie-b', 'west', ...newestFirst(last)]);
+    assert.deepEqual(current.versionCalls, ['/server/version']);
+    assert.deepEqual(current.metadataCalls.slice(0, 2).map(({ city, size }) => [city, size]), [['Nara', 1000], ['Kyoto', 1000]]);
+    assert.ok(current.metadataCalls.slice(2).every((call) => call.size === 100));
+  }
+});
+
+test('the last matching range page keeps its cursor when only neighbouring photos follow', async () => {
+  const own = dayPhotos('own', 100, '2026-06-01', 0, { from: 10 });
+  const previous = zonedPhoto('previous', '2026-05-31T23:30:00', -8);
+  const { pages } = await compareRangeGrids([...own, previous], JUNE);
+  assert.deepEqual(pages[0].next, { o: 100, s: 100 });
+  assert.deepEqual(pages[1], { ids: [], page: { o: 100 }, next: null });
+});
+
+test('a deletion in the unread part of a range opening still leaves the next photo visible', async () => {
+  const shown = dayPhotos('shown', 100, '2026-06-30', 0, { from: 12, to: 20 });
+  const between = zonedPhoto('between', '2026-07-01T01:00:00', 14);
+  const last = zonedPhoto('last', '2026-06-30T10:00:00', 0);
+  const { ids, pages } = await compareRangeGrids([...shown, between, last], JUNE, { removeAfterFirst: 'between' });
+  assert.deepEqual(pages[0].next, { o: 100, s: 100 });
+  assert.deepEqual(ids, [...newestFirst(shown), 'last']);
+});
+
+test('old range cursors resume at their original offsets without a version check', async () => {
+  const own = dayPhotos('own', 255, '2026-06-30', 9, { city: 'Kyoto' });
+  const cities = ['Nara', 'Kyoto'];
+  for (const [filters, cursor, offset] of [
+    [JUNE, 2, 100],
+    [JUNE, { o: 123, s: 100 }, 123],
+    [{ ...JUNE, cities }, { ci: 1, p: 2 }, 100],
+    [{ ...JUNE, cities }, { ci: 1, o: 0 }, 0],
+    [{ ...JUNE, cities }, { ci: 1, o: 200, s: 100 }, 200],
+  ]) {
+    const { current, ids } = await compareRangeGrids(own, filters, { cursor });
+    assert.deepEqual(ids, newestFirst(own).slice(offset));
+    assert.deepEqual(current.versionCalls, []);
+    assert.ok(current.metadataCalls.every((call) => call.size === 100));
+  }
+});
+
+test('only stable Immich 4 and ordinary multi-day grid openings can switch sizes', async () => {
+  for (const version of [
+    { major: 2, minor: 7, patch: 5 }, { major: 3, minor: 4, patch: 3 }, { major: 5, minor: 0, patch: 0 },
+    { major: 4, minor: 0, patch: 0, prerelease: 1 }, { major: 4 }, null, new Error('unavailable'),
+  ]) {
+    const immich = rangeImmich(LIBRARY, version);
+    const requests = await gridRequests(immich, JUNE);
+    assert.deepEqual(requests, [{ ids: ['no-zone'], read: [[1, 100]] }]);
+    assert.deepEqual(immich.versionCalls, ['/server/version']);
+  }
+  const immich = rangeImmich(LIBRARY, { major: 4, minor: 0, patch: 1 });
+  const handler = routes({ repo: null, immich });
+  await openGrid(handler, JUNE, 1, 50);
+  await openGrid(handler, { day: '2026-06-15' });
+  await openGrid(handler, { takenBefore: JUNE.takenBefore });
+  await openGrid(handler, { city: 'Paris' });
+  await resolveSliceAssetIds({ immich, rawFilters: { ...JUNE, cities: ['Paris'] } });
+  assert.deepEqual(immich.versionCalls, []);
+  assert.deepEqual(immich.metadataCalls.map(({ size }) => size), [50, 1000, 100, 100, 1000]);
+});
+
+test('a short or nonconsecutive batch retries at the same offset, and broken paging still fails', async () => {
+  const adjacent = dayPhotos('next', 1000, '2026-07-01', 9, { from: 1, to: 10 });
+  for (const [items, nextPage] of [[[NO_ZONE], 3], [adjacent, 4], [[...adjacent, NO_ZONE], null]]) {
+    const immich = rangeImmich([...adjacent, NO_ZONE], { major: 4, minor: 0, patch: 1 });
+    const search = immich.searchMetadata.bind(immich);
+    immich.searchMetadata = async (body) => {
+      const result = await search(body);
+      return body.size === 1000 && body.page === 2 ? { assets: { items, nextPage } } : result;
+    };
+    assert.deepEqual(await gridRequests(immich, JUNE), [{ ids: ['no-zone'], read: [[1, 1000], [2, 1000], [11, 100]] }]);
+  }
+  const immich = rangeImmich([], { major: 4, minor: 0, patch: 1 });
+  immich.searchMetadata = async () => ({ assets: { items: [], nextPage: 1 } });
+  await assert.rejects(openGrid(routes({ repo: null, immich }), JUNE), /non-progressing next page/);
+});
+
+test('the version probe leaves all 1,000 metadata pages available to an older Immich', async () => {
+  const immich = rangeImmich([], { major: 3, minor: 4, patch: 3 });
+  immich.searchMetadata = async ({ page }) => ({
+    assets: page === 1000 ? { items: [NO_ZONE], nextPage: null } : { items: [], nextPage: page + 1 },
+  });
+  const result = await openGrid(routes({ repo: null, immich }), JUNE);
+  assert.deepEqual(result.items.map((item) => item.id), ['no-zone']);
+});
+
+test('a grid with no confirmed tie-break keeps its page size, so equal capture times are not lost', async () => {
   const range = { takenAfter: '2026-06-01', takenBefore: '2026-06-30' };
   const idOrder = (a, b) => (a.id < b.id ? -1 : 1);
   const open = async (assets) => {
