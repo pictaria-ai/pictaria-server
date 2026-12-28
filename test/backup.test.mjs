@@ -500,6 +500,21 @@ test('malformed protected JSON is reported missing instead of producing a comple
   }
 });
 
+test('a backup reports malformed settings without repeating them', async () => {
+  await withDataDir(async (config) => {
+    createAllBackupSources(config);
+    const { path } = backupTargets(config).find(({ role }) => role === 'settings.json');
+    writeFileSync(path, '{"version": 2, "immich": {"apiKey": made-up-value-made-up"}}');
+
+    const result = await runBackup(config, { now: new Date('2026-07-09T01:00:00Z') });
+
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.missing.map((entry) => entry.name), ['settings.json']);
+    assert.match(result.missing[0].reason, /settings\.json is not valid JSON/);
+    assert.doesNotMatch(JSON.stringify(result), /made-up/);
+  });
+});
+
 test('a bounded source that disappears after validation degrades only its backup target', async () => {
   await withDataDir(async (config, dir) => {
     const healthyPath = join(dir, 'healthy.json');

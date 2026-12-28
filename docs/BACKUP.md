@@ -331,6 +331,9 @@ repaired. A missing custom-model registry or a recorded model that fails its
 integrity check still refuses startup because that is evidence of lost
 protected state, not merely an unsafe access path.
 
+For a malformed `settings.json`, the message names the file and, when known,
+the line and column. It does not quote what is in the file.
+
 ### Server ownership lock
 
 The server holds an auxiliary `<Enrich database path>.server-owner.sqlite` lock

@@ -5,6 +5,17 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+### Runtime and security
+
+- Startup and backup messages about malformed settings, Smart Album, inventory
+  or backup record files name the file and, when known, the line and column.
+  They no longer quote what is in the file (PIC-588).
+- Error messages now also hide a configured key or password that contains
+  spaces, line breaks or other control characters (PIC-588).
+- The startup message about an invalid `TRUSTED_PROXY_IPS` or
+  `BROWSER_ALLOWED_HOSTS` entry gives the position of the entry in the list
+  instead of its value (PIC-588).
+
 ## 1.3.0 - 2026-12-27
 
 ### Runtime and security

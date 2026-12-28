@@ -100,11 +100,25 @@ async function readBoundedRegularFileOnce(filePath, { maxBytes, label, testHooks
 }
 
 export function parseBoundedJsonFileSync(filePath, options) {
-  return JSON.parse(readBoundedRegularFileSync(filePath, options).toString('utf8'));
+  return parseJson(readBoundedRegularFileSync(filePath, options), filePath, options.label);
 }
 
 export async function parseBoundedJsonFile(filePath, options) {
-  return JSON.parse((await readBoundedRegularFile(filePath, options)).toString('utf8'));
+  return parseJson(await readBoundedRegularFile(filePath, options), filePath, options.label);
+}
+
+// State files can hold credentials, and a JSON.parse error can quote the text
+// around the mistake. Report which file is malformed and, when Node gives it,
+// the position. Never attach the original error as the cause: logging an error
+// prints its causes too.
+function parseJson(bytes, filePath, label = 'File') {
+  try {
+    return JSON.parse(bytes.toString('utf8'));
+  } catch (error) {
+    const position = / at position \d+ \(line (\d+) column (\d+)\)$/.exec(error.message);
+    const where = position ? ` (line ${position[1]}, column ${position[2]})` : '';
+    throw new SyntaxError(`${label} at ${filePath} is not valid JSON${where}.`);
+  }
 }
 
 function readDescriptorBoundedSync(descriptor, maxBytes, filePath, label) {

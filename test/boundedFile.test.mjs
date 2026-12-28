@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { inspect } from 'node:util';
 
 import {
   parseBoundedJsonFile,
@@ -45,6 +46,33 @@ test('bounded readers accept the exact ceiling and reject one byte more before p
       readBoundedRegularFile(oversized, { maxBytes: 11, label: 'Test state' }),
       /exceeds the 11-byte limit/,
     );
+  });
+});
+
+test('bounded JSON readers report a malformed file without quoting its contents', async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, 'state.json');
+    const value = 'made-up-value-made-up';
+    for (const [source, where] of [
+      [`{"apiKey": ${value}"}`, ''],
+      [`{"apiKey": “${value}”}`, ''],
+      [`{"apiKey": '${value}'}`, ''],
+      [value, ''],
+      [`{"apiKey": "${value}`, ' (line 1, column 34)'],
+      [`{\n  "apiKey": "${value}"\n  "next": 1\n}`, ' (line 3, column 3)'],
+      ['', ''],
+    ]) {
+      writeFileSync(path, source);
+      const options = { maxBytes: 1024, label: 'Test state' };
+      const isPlain = (error) => {
+        assert.equal(error.message, `Test state at ${path} is not valid JSON${where}.`);
+        // Logging an error prints its stack and causes, not only its message.
+        assert.doesNotMatch(inspect(error), /made-up/);
+        return true;
+      };
+      assert.throws(() => parseBoundedJsonFileSync(path, options), isPlain);
+      await assert.rejects(parseBoundedJsonFile(path, options), isPlain);
+    }
   });
 });
 
