@@ -23,7 +23,8 @@ export function configuredSecrets(...sources) {
 }
 
 export function sanitizeDiagnostic(value, { secrets = [], maxBytes = DEFAULT_MAX_BYTES, fallback = '' } = {}) {
-  const text = collapseWhitespace(value).trim() || fallback;
+  const collapsed = collapseWhitespace(value).trim();
+  const text = collapsed || fallback;
 
   // Find configured values, their common encodings and header values in the
   // same unchanged text, then remove them together. Removing one kind first
@@ -33,11 +34,16 @@ export function sanitizeDiagnostic(value, { secrets = [], maxBytes = DEFAULT_MAX
     const end = match.index + match[0].length;
     ranges.push([end - match[1].length, end]);
   }
-  for (const variant of secretVariants(secrets)) {
-    // The lookahead also finds a value that starts inside its previous match.
-    for (const match of text.matchAll(new RegExp(`(?=(${escapeRegExp(variant)}))`, 'gi'))) {
-      ranges.push([match.index, match.index + match[1].length]);
+  const variants = secretVariants(secrets);
+  if (!collapsed) {
+    // The fallback is used as given, so also look for values as configured.
+    for (const secret of secrets) {
+      if (typeof secret === 'string' && secret.length >= MIN_SECRET_LENGTH) variants.add(secret);
     }
+  }
+  const foldedText = foldCase(text);
+  for (const variant of variants) {
+    for (const range of findRanges(foldedText, foldCase(variant))) ranges.push(range);
   }
   return truncateUtf8(redactRanges(text, ranges), maxBytes);
 }
@@ -77,6 +83,40 @@ function addField(fields, label, value) {
 
 function collapseWhitespace(value) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ');
+}
+
+// Upper case, but always as long as the text, so that positions stay valid.
+function foldCase(text) {
+  return text.replace(/[\u0000-\u007f]+|[^]/g, (part) => {
+    const upper = part.toUpperCase();
+    return upper.length === part.length ? upper : part;
+  });
+}
+
+// Every occurrence, also one that starts inside the previous one, with
+// overlapping and touching ones merged. This is the Knuth-Morris-Pratt search:
+// its time grows with the length of the text, however repetitive the input is.
+function findRanges(text, value) {
+  const ranges = [];
+  if (!text.includes(value)) return ranges;
+  // For each position in the value: how much of its start also ends there.
+  const borders = [0];
+  for (let index = 1, matched = 0; index < value.length; index += 1) {
+    while (matched && value[index] !== value[matched]) matched = borders[matched - 1];
+    if (value[index] === value[matched]) matched += 1;
+    borders.push(matched);
+  }
+  for (let index = 0, matched = 0; index < text.length; index += 1) {
+    while (matched && text[index] !== value[matched]) matched = borders[matched - 1];
+    if (text[index] === value[matched]) matched += 1;
+    if (matched < value.length) continue;
+    const end = index + 1;
+    const previous = ranges.at(-1);
+    if (previous && end - value.length <= previous[1]) previous[1] = end;
+    else ranges.push([end - value.length, end]);
+    matched = borders[matched - 1];
+  }
+  return ranges;
 }
 
 // Overlapping and touching ranges become one, so no part of any match is left.
@@ -126,10 +166,6 @@ function truncateUtf8(value, maxBytes) {
     output += character;
   }
   return `${output}${suffix}`;
-}
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function isPlainObject(value) {

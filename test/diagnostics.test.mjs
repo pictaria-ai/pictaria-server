@@ -114,6 +114,35 @@ test('diagnostics redact the encoded forms of a blank configured value', () => {
   }
 });
 
+test('diagnostics redact configured values from the fallback text', () => {
+  for (const [secret, fallback, expected] of [
+    ['first\nsecond', 'failed: first\nsecond', 'failed: [redacted]'],
+    ['red\t', 'key "red\t" failed', 'key "[redacted]" failed'],
+    ['  ab  ', '  ab  ', '[redacted]'],
+    ['    ', '    ', '[redacted]'],
+  ]) {
+    assert.equal(sanitizeDiagnostic(' \n', { secrets: [secret], fallback }), expected);
+    assert.equal(structuredUpstreamDiagnostic({}, { secrets: [secret], fallback }), expected);
+  }
+});
+
+test('diagnostics redact configured values with special or accented characters in any case', () => {
+  for (const secret of ['a.*+?^${}()|[]\\/b', 'Schlüssel-Größe', 'ключ-значение', 'key-😀-key']) {
+    for (const echoed of [secret, secret.replace(/[a-zа-яü]/g, (letter) => letter.toUpperCase())]) {
+      assert.equal(sanitizeDiagnostic(`value ${echoed} was refused`, { secrets: [secret] }), 'value [redacted] was refused');
+    }
+  }
+});
+
+test('diagnostics stay fast on long repetitive input', () => {
+  const started = performance.now();
+  assert.equal(sanitizeDiagnostic('a'.repeat(1_000_000), { secrets: ['a'.repeat(10_000)] }), '[redacted]');
+  const separate = sanitizeDiagnostic('demo '.repeat(500_000), { secrets: ['demo'], maxBytes: 64 });
+  assert.match(separate, /^(?:\[redacted\] )+/);
+  // Normally far below a second, so the limit leaves room for a busy machine.
+  assert.ok(performance.now() - started < 5_000);
+});
+
 test('configuredSecrets finds integration credentials without collecting ordinary settings', () => {
   assert.deepEqual(
     configuredSecrets({ immichApiKey: 'immich-test', providers: { p: { apiKey: 'provider-test', modelName: 'not-secret' } } }).sort(),
