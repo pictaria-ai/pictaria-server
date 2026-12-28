@@ -23,7 +23,7 @@ export function configuredSecrets(...sources) {
 }
 
 export function sanitizeDiagnostic(value, { secrets = [], maxBytes = DEFAULT_MAX_BYTES, fallback = '' } = {}) {
-  const text = normalizeText(value) || fallback;
+  const text = collapseWhitespace(value).trim() || fallback;
 
   // Find configured values, their common encodings and header values in the
   // same unchanged text, then remove them together. Removing one kind first
@@ -34,8 +34,9 @@ export function sanitizeDiagnostic(value, { secrets = [], maxBytes = DEFAULT_MAX
     ranges.push([end - match[1].length, end]);
   }
   for (const variant of secretVariants(secrets)) {
-    for (const match of text.matchAll(new RegExp(escapeRegExp(variant), 'gi'))) {
-      ranges.push([match.index, match.index + match[0].length]);
+    // The lookahead also finds a value that starts inside its previous match.
+    for (const match of text.matchAll(new RegExp(`(?=(${escapeRegExp(variant)}))`, 'gi'))) {
+      ranges.push([match.index, match.index + match[1].length]);
     }
   }
   return truncateUtf8(redactRanges(text, ranges), maxBytes);
@@ -74,8 +75,8 @@ function addField(fields, label, value) {
   }
 }
 
-function normalizeText(value) {
-  return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+function collapseWhitespace(value) {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ');
 }
 
 // Overlapping and touching ranges become one, so no part of any match is left.
@@ -91,16 +92,19 @@ function redactRanges(text, ranges) {
   return output + text.slice(position);
 }
 
-// The searched text is normalized, so a plain value is looked for in its
-// normalized form. An encoded value keeps its whitespace and control
-// characters, and HTTP trims header values, so every form is encoded.
+// The searched text is collapsed, so a plain value is collapsed too. It is
+// also trimmed, unless that makes it too short to be searched for. An encoded
+// value keeps its whitespace and control characters, and HTTP trims header
+// values, so every form is encoded.
 function secretVariants(secrets) {
   const variants = new Set();
   for (const secret of secrets) {
-    const normalized = typeof secret === 'string' ? normalizeText(secret) : '';
-    if (!normalized) continue;
-    if (normalized.length >= MIN_SECRET_LENGTH) variants.add(normalized);
-    for (const form of new Set([secret, secret.trim(), normalized])) {
+    const collapsed = typeof secret === 'string' ? collapseWhitespace(secret) : '';
+    const trimmed = collapsed.trim();
+    if (!trimmed) continue;
+    const plain = trimmed.length >= MIN_SECRET_LENGTH ? trimmed : collapsed;
+    if (plain.length >= MIN_SECRET_LENGTH) variants.add(plain);
+    for (const form of new Set([secret, secret.trim(), trimmed])) {
       if (form.length < MIN_SECRET_LENGTH) continue;
       const bytes = Buffer.from(form, 'utf8');
       variants.add(encodeURIComponent(form));

@@ -247,7 +247,8 @@ test('server entry point refuses URL-shaped browser-host configuration', async (
   });
   assert.equal(result.timedOut, undefined);
   assert.equal(result.code, 1);
-  assert.match(result.stderr, /BROWSER_ALLOWED_HOSTS.*host\[:port\], not URLs/);
+  assert.match(result.stderr, /BROWSER_ALLOWED_HOSTS.*host\[:port\], not URLs\. Check entry 1\./);
+  assert.doesNotMatch(result.stderr, /pictaria\.example\.com/);
   assert.doesNotMatch(result.stderr, /listening on/);
 });
 

@@ -58,6 +58,7 @@ test('diagnostics redact every part of configured values that overlap', () => {
   for (const [text, secrets] of [
     ['sent shared-start-and-more', ['shared-start', 'shared-start-and-more']],
     ['sent first-middle-last', ['first-middle', 'middle-last']],
+    ['sent again again\nagain', ['again\nagain']],
   ]) {
     assert.equal(sanitizeDiagnostic(text, { secrets }), 'sent [redacted]');
   }
@@ -85,6 +86,11 @@ test('diagnostics keep the text around a configured value', () => {
       'key [redacted] was refused',
     );
   }
+  // A value that would be too short once trimmed keeps its spaces.
+  assert.equal(
+    sanitizeDiagnostic('key "red " was refused', { secrets: ['red '] }),
+    'key "[redacted]" was refused',
+  );
   // Blank and very short values would match ordinary text.
   assert.equal(
     sanitizeDiagnostic('a b  c%20%20%20%20++++ was refused', {
