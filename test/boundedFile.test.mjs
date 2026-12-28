@@ -52,13 +52,13 @@ test('bounded readers accept the exact ceiling and reject one byte more before p
 test('bounded JSON readers report a malformed file without quoting its contents', async () => {
   await withDir(async (dir) => {
     const path = join(dir, 'state.json');
-    const value = 'made-up-value-0123456789';
+    const value = 'made-up-value-made-up';
     for (const [source, where] of [
       [`{"apiKey": ${value}"}`, ''],
       [`{"apiKey": “${value}”}`, ''],
       [`{"apiKey": '${value}'}`, ''],
       [value, ''],
-      [`{"apiKey": "${value}`, ' (line 1, column 37)'],
+      [`{"apiKey": "${value}`, ' (line 1, column 34)'],
       [`{\n  "apiKey": "${value}"\n  "next": 1\n}`, ' (line 3, column 3)'],
       ['', ''],
     ]) {
@@ -67,7 +67,7 @@ test('bounded JSON readers report a malformed file without quoting its contents'
       const isPlain = (error) => {
         assert.equal(error.message, `Test state at ${path} is not valid JSON${where}.`);
         // Logging an error prints its stack and causes, not only its message.
-        assert.doesNotMatch(inspect(error), /made-up|0123|6789/);
+        assert.doesNotMatch(inspect(error), /made-up/);
         return true;
       };
       assert.throws(() => parseBoundedJsonFileSync(path, options), isPlain);

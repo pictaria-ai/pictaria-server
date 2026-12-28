@@ -55,6 +55,10 @@ test('browser authority names an invalid configured host by its position', () =>
       { message: `BROWSER_ALLOWED_HOSTS contains an invalid host at entry ${position}.` },
     );
   }
+  assert.throws(
+    () => createBrowserAuthorityPolicy('one.example.com,, https://two.example.com'),
+    { message: 'BROWSER_ALLOWED_HOSTS entries must be host[:port], not URLs. Check entry 3.' },
+  );
 });
 
 test('browser authority rejects URL-shaped configuration entries', () => {

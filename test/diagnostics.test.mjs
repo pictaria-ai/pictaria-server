@@ -49,22 +49,48 @@ test('diagnostics redact a configured value whatever whitespace or control chara
     }
     for (const header of ['Authorization: Bearer ', 'x-api-key: ', 'xi-api-key=']) {
       const diagnostic = sanitizeDiagnostic(`${header}${secret}, status 400`, { secrets: [secret] });
-      assert.match(diagnostic, /^[\w-]+: \[redacted\] ?, status 400$/, JSON.stringify({ secret, header }));
+      assert.match(diagnostic, /^[\w-]+(?:: |= ?)\[redacted\] ?, status 400$/, JSON.stringify({ secret, header }));
     }
   }
 });
 
-test('diagnostics redact the longer of two configured values that share a beginning', () => {
-  assert.equal(
-    sanitizeDiagnostic('sent shared-start-and-more', { secrets: ['shared-start', 'shared-start-and-more'] }),
-    'sent [redacted]',
-  );
+test('diagnostics redact every part of configured values that overlap', () => {
+  for (const [text, secrets] of [
+    ['sent shared-start-and-more', ['shared-start', 'shared-start-and-more']],
+    ['sent first-middle-last', ['first-middle', 'middle-last']],
+  ]) {
+    assert.equal(sanitizeDiagnostic(text, { secrets }), 'sent [redacted]');
+  }
 });
 
-test('diagnostics leave ordinary text alone when a configured value is blank or very short', () => {
+test('diagnostics redact an echoed header even when a configured value matches its name', () => {
+  for (const [text, secret, expected] of [
+    ['x-api-key: unknown-value', 'api-key', 'x-[redacted]: [redacted]'],
+    ['api key=unknown-value', 'api key', '[redacted]=[redacted]'],
+    ['Authorization: Bearer unknown-value, status 400', 'bearer', 'Authorization: [redacted], status 400'],
+    ['Authorization: Bearer unknown-value', 'auth', '[redacted]orization: [redacted]'],
+  ]) {
+    assert.equal(sanitizeDiagnostic(text, { secrets: [secret] }), expected);
+  }
+});
+
+test('diagnostics keep the text around a configured value', () => {
+  for (const secret of ['made-up-value', 'made-up-value ', ' made-up-value\n']) {
+    assert.equal(
+      sanitizeDiagnostic('Authorization: Bearer made-up-value was refused', { secrets: [secret] }),
+      'Authorization: [redacted] was refused',
+    );
+    assert.equal(
+      sanitizeDiagnostic('key made-up-value was refused', { secrets: [secret] }),
+      'key [redacted] was refused',
+    );
+  }
+  // Blank and very short values would match ordinary text.
   assert.equal(
-    sanitizeDiagnostic('a b  c was refused', { secrets: ['', '    ', '\n\n\n\n', 'a\n\n\nb', undefined, null] }),
-    'a b c was refused',
+    sanitizeDiagnostic('a b  c%20%20%20%20++++ was refused', {
+      secrets: ['', '    ', '\n\n\n\n', 'a\n\n\nb', undefined, null],
+    }),
+    'a b c%20%20%20%20++++ was refused',
   );
 });
 

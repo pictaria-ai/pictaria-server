@@ -236,7 +236,8 @@ test('server entry point refuses invalid trusted-proxy configuration', async () 
   const result = await rejectedServerStart('test-secret', { TRUSTED_PROXY_IPS: '0.0.0.0/0' });
   assert.equal(result.timedOut, undefined);
   assert.equal(result.code, 1);
-  assert.match(result.stderr, /TRUSTED_PROXY_IPS.*invalid CIDR/);
+  assert.match(result.stderr, /TRUSTED_PROXY_IPS.*invalid CIDR at entry 1\./);
+  assert.doesNotMatch(result.stderr, /0\.0\.0\.0/);
   assert.doesNotMatch(result.stderr, /listening on/);
 });
 
@@ -254,12 +255,12 @@ test('server entry point refuses malformed saved settings without repeating them
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-malformed-settings-'));
   try {
     const settingsPath = join(dir, 'settings.json');
-    writeFileSync(settingsPath, '{"version": 2, "immich": {"apiKey": made-up-value-0123456789"}}');
+    writeFileSync(settingsPath, '{"version": 2, "immich": {"apiKey": made-up-value-made-up"}}');
     const result = await rejectedServerStart('test-secret', { SETTINGS_PATH: settingsPath });
     assert.equal(result.timedOut, undefined);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Refusing to start: .*settings\.json is not valid JSON/);
-    assert.doesNotMatch(result.stderr, /made-up|0123|6789/);
+    assert.doesNotMatch(result.stderr, /made-up/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

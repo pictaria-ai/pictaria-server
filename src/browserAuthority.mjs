@@ -27,13 +27,13 @@ export function createBrowserAuthorityPolicy(configuredHosts = '') {
 }
 
 function parseConfiguredHost(value, position) {
+  // Name a bad entry by its position. A value pasted into the wrong setting
+  // must not be repeated in the startup log.
   if (value.includes('://')) {
-    throw new Error('BROWSER_ALLOWED_HOSTS entries must be host[:port], not URLs.');
+    throw new Error(`BROWSER_ALLOWED_HOSTS entries must be host[:port], not URLs. Check entry ${position}.`);
   }
   const parsed = parseHostHeader(value);
   if (!parsed) {
-    // Name the entry by its position. A value pasted into the wrong setting
-    // must not be repeated in the startup log.
     throw new Error(`BROWSER_ALLOWED_HOSTS contains an invalid host at entry ${position}.`);
   }
   return parsed;

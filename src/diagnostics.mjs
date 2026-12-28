@@ -1,6 +1,9 @@
 const DEFAULT_MAX_BYTES = 512;
 const REDACTED = '[redacted]';
 const MIN_SECRET_LENGTH = 4;
+// The value of a credential-shaped header, removed even if a caller forgot to
+// pass the corresponding secret.
+const HEADER_VALUE = /\b(?:authorization|proxy-authorization|x-api-key|xi-api-key|api[-_ ]?key)\s*[:=]\s*((?:bearer\s+)?[^\s,;)}\]]+)/gi;
 const SECRET_KEY = /(?:api.?key|authorization|password|secret|token)$/i;
 
 export function configuredSecrets(...sources) {
@@ -20,22 +23,22 @@ export function configuredSecrets(...sources) {
 }
 
 export function sanitizeDiagnostic(value, { secrets = [], maxBytes = DEFAULT_MAX_BYTES, fallback = '' } = {}) {
-  let text = normalizeText(value);
-  if (!text) text = fallback;
+  const text = normalizeText(value) || fallback;
 
-  // Remove configured values and their common encodings wherever an upstream
-  // reflected them. This runs before the header rule below, which stops at
-  // the first space and would leave the rest of a longer value unmatched.
-  for (const variant of secretVariants(secrets)) {
-    text = text.replace(new RegExp(escapeRegExp(variant), 'gi'), REDACTED);
+  // Find configured values, their common encodings and header values in the
+  // same unchanged text, then remove them together. Removing one kind first
+  // could break up the text that another match depends on.
+  const ranges = [];
+  for (const match of text.matchAll(HEADER_VALUE)) {
+    const end = match.index + match[0].length;
+    ranges.push([end - match[1].length, end]);
   }
-  // Also remove credential-shaped header echoes, in case a caller forgot to
-  // pass the corresponding secret.
-  text = text.replace(
-    /\b(authorization|proxy-authorization|x-api-key|xi-api-key|api[-_ ]?key)\s*[:=]\s*(?:bearer\s+)?(?:\[redacted\]|[^\s,;)}\]])+/gi,
-    `$1: ${REDACTED}`,
-  );
-  return truncateUtf8(text, maxBytes);
+  for (const variant of secretVariants(secrets)) {
+    for (const match of text.matchAll(new RegExp(escapeRegExp(variant), 'gi'))) {
+      ranges.push([match.index, match.index + match[0].length]);
+    }
+  }
+  return truncateUtf8(redactRanges(text, ranges), maxBytes);
 }
 
 // Provider error bodies are untrusted. Retain only a small stable diagnostic
@@ -75,25 +78,38 @@ function normalizeText(value) {
   return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-// A diagnostic is normalized before it is searched, and HTTP trims header
-// values, so a value configured with unusual whitespace or control characters
-// can come back in a different form. Look for every form. The longest goes
-// first, so that a short one cannot split a longer one.
+// Overlapping and touching ranges become one, so no part of any match is left.
+function redactRanges(text, ranges) {
+  let output = '';
+  let position = 0;
+  let redactedTo = -1;
+  for (const [start, end] of ranges.sort((left, right) => left[0] - right[0])) {
+    if (start > redactedTo) output += text.slice(position, start) + REDACTED;
+    redactedTo = Math.max(redactedTo, end);
+    position = redactedTo;
+  }
+  return output + text.slice(position);
+}
+
+// The searched text is normalized, so a plain value is looked for in its
+// normalized form. An encoded value keeps its whitespace and control
+// characters, and HTTP trims header values, so every form is encoded.
 function secretVariants(secrets) {
   const variants = new Set();
   for (const secret of secrets) {
-    if (typeof secret !== 'string') continue;
-    for (const form of new Set([secret, secret.trim(), normalizeText(secret)])) {
+    const normalized = typeof secret === 'string' ? normalizeText(secret) : '';
+    if (!normalized) continue;
+    if (normalized.length >= MIN_SECRET_LENGTH) variants.add(normalized);
+    for (const form of new Set([secret, secret.trim(), normalized])) {
       if (form.length < MIN_SECRET_LENGTH) continue;
       const bytes = Buffer.from(form, 'utf8');
-      variants.add(form);
       variants.add(encodeURIComponent(form));
       variants.add(new URLSearchParams({ value: form }).toString().slice('value='.length));
       variants.add(bytes.toString('base64'));
       variants.add(bytes.toString('base64url'));
     }
   }
-  return [...variants].sort((left, right) => right.length - left.length);
+  return variants;
 }
 
 function truncateUtf8(value, maxBytes) {
