@@ -99,9 +99,9 @@ function redactRanges(text, ranges) {
 function secretVariants(secrets) {
   const variants = new Set();
   for (const secret of secrets) {
-    const collapsed = typeof secret === 'string' ? collapseWhitespace(secret) : '';
+    if (typeof secret !== 'string') continue;
+    const collapsed = collapseWhitespace(secret);
     const trimmed = collapsed.trim();
-    if (!trimmed) continue;
     const plain = trimmed.length >= MIN_SECRET_LENGTH ? trimmed : collapsed;
     if (plain.length >= MIN_SECRET_LENGTH) variants.add(plain);
     for (const form of new Set([secret, secret.trim(), trimmed])) {

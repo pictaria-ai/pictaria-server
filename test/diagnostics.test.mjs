@@ -93,11 +93,25 @@ test('diagnostics keep the text around a configured value', () => {
   );
   // Blank and very short values would match ordinary text.
   assert.equal(
-    sanitizeDiagnostic('a b  c%20%20%20%20++++ was refused', {
-      secrets: ['', '    ', '\n\n\n\n', 'a\n\n\nb', undefined, null],
-    }),
-    'a b c%20%20%20%20++++ was refused',
+    sanitizeDiagnostic('a b  c was refused', { secrets: ['', '    ', '\n\n\n\n', 'a\n\n\nb', undefined, null] }),
+    'a b c was refused',
   );
+});
+
+test('diagnostics redact the encoded forms of a blank configured value', () => {
+  for (const secret of ['    ', ' \t\n ']) {
+    for (const echoed of [
+      encodeURIComponent(secret),
+      new URLSearchParams({ value: secret }).toString().slice('value='.length),
+      Buffer.from(secret).toString('base64'),
+      Buffer.from(secret).toString('base64url'),
+    ]) {
+      assert.equal(
+        sanitizeDiagnostic(`value ${echoed} was refused`, { secrets: [secret] }),
+        'value [redacted] was refused',
+      );
+    }
+  }
 });
 
 test('configuredSecrets finds integration credentials without collecting ordinary settings', () => {
