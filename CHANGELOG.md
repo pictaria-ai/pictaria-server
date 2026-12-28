@@ -5,6 +5,8 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+## 1.3.1 - 2026-12-27
+
 ### Runtime and security
 
 - Startup and backup messages about malformed settings, Smart Album, inventory

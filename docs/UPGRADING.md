@@ -31,7 +31,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.3.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.3.1 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -52,7 +52,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.3.0` uses image tag `1.3.0`). Next, make a
+source release you selected (`v1.3.1` uses image tag `1.3.1`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -79,7 +79,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.3.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.3.1 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose build --no-cache && docker compose up -d
@@ -126,7 +126,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.3.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.3.1 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -286,6 +286,19 @@ pre-flight checklist — see
 
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
+
+## Upgrading to v1.3.1
+
+v1.3.1 changes only the wording of startup, backup and error messages.
+From v1.3.0, the Enrich database stays at schema **23**, settings at
+version **12** and persistent state at version **29**. If you are upgrading
+from v1.2.7 or earlier, read the [v1.3.0 upgrade notes](#upgrading-to-v130)
+before you start.
+
+If you have shared a Pictaria Server log or error message that contains "Refusing to start" or "is an invalid header value", check it for an API key or password, or part of one, and replace any you find. The same applies to the raw answer of a backup request, if you copied one from a script or the browser's developer tools.
+
+**Going back to v1.3.0.** Stop the Server and start v1.3.0 with the same
+data. You do not need to restore a backup. The old messages return.
 
 ## Upgrading to v1.3.0
 
