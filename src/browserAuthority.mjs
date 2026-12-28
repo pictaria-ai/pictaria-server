@@ -5,9 +5,9 @@ const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.home.arpa', '.ts.net'];
 export function createBrowserAuthorityPolicy(configuredHosts = '') {
   const configured = String(configuredHosts)
     .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map(parseConfiguredHost);
+    .map((entry, index) => ({ entry: entry.trim(), position: index + 1 }))
+    .filter(({ entry }) => entry)
+    .map(({ entry, position }) => parseConfiguredHost(entry, position));
 
   return {
     isAllowed(hostHeader) {
@@ -26,13 +26,15 @@ export function createBrowserAuthorityPolicy(configuredHosts = '') {
   };
 }
 
-function parseConfiguredHost(value) {
+function parseConfiguredHost(value, position) {
   if (value.includes('://')) {
     throw new Error('BROWSER_ALLOWED_HOSTS entries must be host[:port], not URLs.');
   }
   const parsed = parseHostHeader(value);
   if (!parsed) {
-    throw new Error(`BROWSER_ALLOWED_HOSTS contains an invalid host: ${value}`);
+    // Name the entry by its position. A value pasted into the wrong setting
+    // must not be repeated in the startup log.
+    throw new Error(`BROWSER_ALLOWED_HOSTS contains an invalid host at entry ${position}.`);
   }
   return parsed;
 }

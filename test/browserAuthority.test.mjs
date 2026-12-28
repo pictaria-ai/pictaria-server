@@ -44,6 +44,19 @@ test('browser authority preserves an explicitly configured default HTTP port', (
   assert.equal(policy.isAllowed('port80.example.com:8080'), false);
 });
 
+test('browser authority names an invalid configured host by its position', () => {
+  for (const [spec, position] of [
+    ['made-up/value', 1],
+    ['pictaria.example.com, made-up@value', 2],
+    ['pictaria.example.com,, made up value', 3],
+  ]) {
+    assert.throws(
+      () => createBrowserAuthorityPolicy(spec),
+      { message: `BROWSER_ALLOWED_HOSTS contains an invalid host at entry ${position}.` },
+    );
+  }
+});
+
 test('browser authority rejects URL-shaped configuration entries', () => {
   assert.throws(
     () => createBrowserAuthorityPolicy('https://pictaria.example.com'),

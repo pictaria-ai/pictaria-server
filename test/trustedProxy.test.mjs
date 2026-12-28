@@ -42,6 +42,17 @@ test('client resolver rejects invalid trusted-proxy configuration', () => {
   assert.throws(() => createClientAddressResolver('proxy.local'), /invalid IP address/);
 });
 
+test('client resolver names an invalid trusted-proxy entry by its position', () => {
+  for (const [spec, message] of [
+    ['made-up-value', 'TRUSTED_PROXY_IPS contains an invalid IP address at entry 1.'],
+    ['127.0.0.1, made-up-value', 'TRUSTED_PROXY_IPS contains an invalid IP address at entry 2.'],
+    ['127.0.0.1,, made-up/value', 'TRUSTED_PROXY_IPS contains an invalid CIDR at entry 3.'],
+    ['127.0.0.1, 10.0.0.0/99', 'TRUSTED_PROXY_IPS contains an invalid CIDR at entry 2.'],
+  ]) {
+    assert.throws(() => createClientAddressResolver(spec), { message });
+  }
+});
+
 test('failure limiter isolates clients and tracks a higher global threshold', () => {
   let clock = 1_000;
   const limiter = createAuthFailureLimiter({

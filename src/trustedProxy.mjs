@@ -39,15 +39,17 @@ function parseTrustedProxies(spec) {
   const blockList = new BlockList();
   const entries = String(spec ?? '')
     .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+    .map((entry, index) => ({ entry: entry.trim(), position: index + 1 }))
+    .filter(({ entry }) => entry);
 
-  for (const entry of entries) {
+  // Name a bad entry by its position. A value pasted into the wrong setting
+  // must not be repeated in the startup log.
+  for (const { entry, position } of entries) {
     const slash = entry.lastIndexOf('/');
     if (slash === -1) {
       const address = normalizeIp(entry);
       if (!address) {
-        throw new Error(`TRUSTED_PROXY_IPS contains an invalid IP address: ${entry}`);
+        throw new Error(`TRUSTED_PROXY_IPS contains an invalid IP address at entry ${position}.`);
       }
       blockList.addAddress(address, ipFamily(address));
       continue;
@@ -56,12 +58,12 @@ function parseTrustedProxies(spec) {
     const address = normalizeIp(entry.slice(0, slash));
     const prefixText = entry.slice(slash + 1);
     if (!address || !/^\d+$/.test(prefixText)) {
-      throw new Error(`TRUSTED_PROXY_IPS contains an invalid CIDR: ${entry}`);
+      throw new Error(`TRUSTED_PROXY_IPS contains an invalid CIDR at entry ${position}.`);
     }
     const prefix = Number(prefixText);
     const maxPrefix = isIP(address) === 4 ? 32 : 128;
     if (prefix === 0 || prefix > maxPrefix) {
-      throw new Error(`TRUSTED_PROXY_IPS contains an invalid CIDR: ${entry}`);
+      throw new Error(`TRUSTED_PROXY_IPS contains an invalid CIDR at entry ${position}.`);
     }
     blockList.addSubnet(address, prefix, ipFamily(address));
   }

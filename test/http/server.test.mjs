@@ -250,6 +250,21 @@ test('server entry point refuses URL-shaped browser-host configuration', async (
   assert.doesNotMatch(result.stderr, /listening on/);
 });
 
+test('server entry point refuses malformed saved settings without repeating them', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pictaria-malformed-settings-'));
+  try {
+    const settingsPath = join(dir, 'settings.json');
+    writeFileSync(settingsPath, '{"version": 2, "immich": {"apiKey": made-up-value-0123456789"}}');
+    const result = await rejectedServerStart('test-secret', { SETTINGS_PATH: settingsPath });
+    assert.equal(result.timedOut, undefined);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Refusing to start: .*settings\.json is not valid JSON/);
+    assert.doesNotMatch(result.stderr, /made-up|0123|6789/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('server entry point presents saved provider credential conflicts as concise boot errors', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-provider-binding-'));
   try {
