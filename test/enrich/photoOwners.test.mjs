@@ -161,8 +161,87 @@ test('ambiguous albums, a shared album excluded by the filter, and invalid ident
     };
     repo.writers.reset(); await f.identify();
     assert.equal(repo.mainUser, '');
+    assert.equal(f.ai.status().needsUserRead, false);
     assert.doesNotMatch(JSON.stringify(f.ai.status()), /private-field|first/);
   }
+});
+
+test('identification rotates past unavailable samples on later attempts, one photo per owner per minute', async t => {
+  const f = fixture(t);
+  f.remote.permissions = tagPermissions;
+  f.seed(one, main).isTrashed = true;
+  f.seed(two, main);
+  f.seed(three, main);
+  f.seed(uuid(4), partnerA);
+  f.photos.delete(two);
+  // A stale caption and a parked Curate job must not pin the choice either.
+  f.repo.captionWritebackEnqueue([one]);
+  f.repo.captionWritebackMark(one, { status: 'skipped' });
+  f.repo.deadLetterSyncJob(f.repo.enqueueDecisionSync({ assetIds: [two], action: 'approve',
+    addTags: ['frame/eligible'], removeTags: [] }), 'missing');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const expected of [one, two, three]) {
+    f.calls.length = 0;
+    await f.identify();
+    await f.identify();
+    assert.deepEqual(f.calls.filter(Array.isArray).map(c => c[1]),
+      expected === three ? [three] : [expected, uuid(4)]);
+    assert.equal(f.calls.filter(c => c === '/tags/assets/search').length, 1);
+    assert.equal(f.repo.mainUser, expected === three ? main : '');
+    now += 60_001;
+  }
+});
+
+test('a transient identity error never asks for permission, and an empty first sample gets one idle retry', async t => {
+  const f = fixture(t);
+  const ask = f.remote.requestJson;
+  for (const target of ['/api-keys/me', '/users/me', '/albums?isOwned=true']) {
+    f.remote.permissions = target.includes('albums') ? ['album.read'] : ['all'];
+    f.remote.requestJson = async function(path, opts) {
+      if (path === target) throw new ImmichApiError('outage', 503);
+      return ask.call(this, path, opts);
+    };
+    f.repo.writers.reset();
+    await f.identify();
+    assert.equal(f.review.syncStatus().needsUserRead, false);
+  }
+  f.repo.writers.reset();
+  f.remote.permissions = tagPermissions;
+  f.remote.requestJson = ask;
+  f.calls.length = 0;
+  f.seed(one, main, false);
+  f.review.applyDecision({ action: 'approve', assetIds: [one] });
+  await f.drain();
+  assert.equal(f.repo.assetOwner(one), main);
+  assert.equal(f.repo.mainUser, '');
+  assert.equal(f.review.syncStatus().needsUserRead, false, 'wait for the newly learned owner before suggesting a grant');
+  assert.equal(f.calls.filter(c => c === '/server/version').length, 1);
+  const later = Date.now() + 60_001;
+  t.mock.method(Date, 'now', () => later);
+  f.review.startSyncWorker();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.repo.mainUser, main);
+    assert.equal(f.review.syncStatus().needsUserRead, false);
+    assert.equal(f.calls.filter(c => c === '/server/version').length, 2);
+    assert.equal(f.calls.filter(c => c[0] === 'add').length, 1);
+  } finally { await f.review.stopSyncWorker(); }
+});
+
+test('with no photo to try after the idle retry, suggest user.read and stop probing until more work arrives', async t => {
+  const f = fixture(t);
+  f.remote.permissions = tagPermissions;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  await f.identify();
+  assert.equal(f.repo.writers.idleRetryDue, false);
+  now += 60_001;
+  assert.equal(f.repo.writers.idleRetryDue, true);
+  await f.identify();
+  now += 60_001;
+  assert.equal(f.repo.writers.idleRetryDue, false);
+  assert.equal(f.review.syncStatus().needsUserRead, true);
 });
 
 test('unknown user retries at most once per minute, skips unavailable photos and ignores stale key and address answers', async t => {
@@ -255,6 +334,23 @@ test('1,000 older waiting items leave all ten writable photos in the first AI an
   }
 });
 
+test('recovering partner failures clears the idle AI error without hiding a writable queue problem', async t => {
+  const f = fixture(t);
+  f.seed(one, partnerA);
+  f.queue(one, false);
+  f.repo.db.exec("UPDATE ai_tag_sync SET status='failed', attempts=5, last_error='refused'");
+  f.repo.aiTagSync.defer('old refusal', Date.now() - 1);
+  assert.equal(await f.ai.tick(), false);
+  const { waiting, failed, lastError, retryAfter } = f.ai.status();
+  assert.deepEqual([waiting, failed, lastError, retryAfter], [1, 0, null, 0]);
+  f.seed(two, main);
+  f.queue(two, false);
+  f.repo.aiTagSync.defer('still offline', Date.now() + 10000);
+  f.repo.recoverWaiting();
+  assert.equal(f.ai.status().lastError, 'still offline');
+  assert.ok(f.ai.status().retryAfter > Date.now());
+});
+
 test('three owners share one decision, both other accounts wait and a key change releases only its owner', async t => {
   const f = fixture(t);
   const { repo, review, ai, captions, remote, calls } = f;
@@ -324,6 +420,63 @@ test('waiting jobs never use writable capacity, even when either backlog is full
   assert.throws(()=>f.review.applyDecision({action:'approve',assetIds:[one]}),{code:'review_sync_backlog_full'});
   f.review.applyDecision({action:'approve',assetIds:[two]});
   assert.equal(f.review.syncStatus().waiting,10001);
+});
+
+test('a restart forgets the key owner and restores the ordinary limit until identification succeeds', async t => {
+  const f = fixture(t);
+  f.seed(one, main);
+  await f.identify();
+  f.repo.enqueueDecisionSync({ assetIds: Array.from({ length: 10000 }, (_, i) => uuid(i + 2)),
+    addTags: ['frame/eligible'], removeTags: [], action: 'approve', owner: partnerA });
+  assert.equal(f.review.syncStatus().waiting, 10000);
+  const ask = f.remote.requestJson;
+  f.remote.requestJson = async () => { throw new ImmichApiError('offline'); };
+  f.repo.writers = new PhotoWriters(f.repo, f.remote);
+  await f.identify();
+  assert.equal(f.repo.mainUser, '');
+  assert.equal(f.review.syncStatus().waiting, 0);
+  assert.throws(() => f.review.applyDecision({ action: 'approve', assetIds: [one] }),
+    { code: 'review_sync_backlog_full' });
+  f.remote.requestJson = ask;
+  const later = Date.now() + 60_001;
+  t.mock.method(Date, 'now', () => later);
+  await f.identify();
+  assert.equal(f.review.syncStatus().waiting, 10000);
+  f.review.applyDecision({ action: 'approve', assetIds: [one] });
+  assert.deepEqual(f.repo.nextSyncJob().assetIds, [one]);
+});
+
+test('a single-owner split drops old failures and gives the owner a fresh attempt budget', async t => {
+  const f = fixture(t);
+  f.seed(one, partnerA, false);
+  f.review.applyDecision({ action: 'approve', assetIds: [one] });
+  const job = f.repo.nextSyncJob();
+  for (let i = 0; i < 9; i++) f.repo.recordSyncJobFailure(job.id, 'old refusal');
+  await assert.rejects(f.review.pushDecisionToImmich(f.repo.nextSyncJob()), { code: 'decision_sync_changed' });
+  assert.equal(f.review.syncStatus().waiting, 1);
+  f.remote.apiKey = 'second';
+  await f.identify();
+  const next = f.repo.nextSyncJob();
+  assert.deepEqual([next.id, next.attempts, next.lastError], [job.id, 0, null]);
+  assert.equal(f.review.syncStatus().lastError, null);
+  await f.drain();
+  assert.equal(f.review.syncStatus().pending, 0);
+});
+
+test('splitting a legacy 51-photo job preserves its unread tail and all operation links', async t => {
+  const f = fixture(t);
+  const ids = Array.from({ length: 51 }, (_, i) => uuid(i + 1));
+  for (const id of ids) f.seed(id, id === ids.at(-1) ? main : partnerA, false);
+  const { receipt } = f.review.applyDecision({ action: 'approve', assetIds: ids });
+  const job = f.repo.nextSyncJob();
+  await assert.rejects(f.review.pushDecisionToImmich({ ...job, assetIds: job.assetIds.slice(0, 50) }),
+    { code: 'decision_sync_changed' });
+  assert.deepEqual(f.repo.nextSyncJob().assetIds, [ids.at(-1)]);
+  assert.equal(f.review.syncStatus().waiting, 50);
+  await f.drain();
+  const status = f.repo.decisions.status(receipt.operationId);
+  assert.deepEqual([status.synced, status.waiting, status.pending], [1, 50, 0]);
+  assert.deepEqual(f.calls.filter(c => c[0] === 'add').map(c => c[3]), [[ids.at(-1)]]);
 });
 
 test('Undo and a later decision while waiting publish only the current intent, and dismissal survives reopen and key changes', async t => {
@@ -503,6 +656,9 @@ test('Immich 3 keeps legacy queue selection and never receives an identity quest
   assert.equal(f.ai.status().pending,1);
   assert.equal(f.captions.status().waiting,0);
   await assert.rejects(f.captions.pushOne(f.repo.captionWritebackNext()[0]),{status:400});
+  f.calls.length = 0;
+  await f.review.frameDecision(two, 'frame_hide');
+  assert.equal(f.calls.filter(c => c[0] === 'read').length, 1, 'no new count verification on older Immich');
   assert.deepEqual(queries,['/server/version']);
 });
 

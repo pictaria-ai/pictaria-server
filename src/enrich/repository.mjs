@@ -764,15 +764,22 @@ export class Repository {
     return this.db.prepare('SELECT owner_id FROM assets WHERE asset_id=?').get(id)?.owner_id ?? '';
   }
 
-  ownerSamples() {
+  ownerSamples(previous) {
+    // Rotate one sample per owner across retries. A deleted or locked
+    // first photo must not prevent the next one from being checked.
     // Frame and caption jobs can refer to photos outside the inventory.
-    // Only take an ID from a valid job, never replay its stored patch.
-    return this.db.prepare(`SELECT MIN(asset_id) AS id,owner_id AS owner FROM (
+    return this.db.prepare(`WITH cursors AS MATERIALIZED (
+        SELECT key AS owner, value AS last_id FROM json_each(?)
+      ), candidates AS (
         SELECT asset_id,owner_id FROM assets WHERE owner_id<>'' AND missing_since IS NULL
         UNION ALL SELECT asset_id,owner_id FROM caption_writeback WHERE owner_id<>''
-        UNION ALL SELECT CASE WHEN length(asset_ids_json)<=? AND json_valid(asset_ids_json)
-          THEN json_extract(asset_ids_json,'$[0]') END,owner_id FROM pending_sync_jobs WHERE owner_id<>''
-      ) WHERE typeof(asset_id)='text' GROUP BY owner_id`).all(MAX_SYNC_JOB_ASSET_IDS_BYTES);
+        UNION ALL SELECT value,owner_id FROM pending_sync_jobs,
+          json_each(CASE WHEN length(asset_ids_json)<=? AND json_valid(asset_ids_json)
+            THEN asset_ids_json ELSE '[]' END) WHERE owner_id<>'' AND dead_at IS NULL
+      )
+      SELECT COALESCE(MIN(asset_id) FILTER (WHERE asset_id>last_id), MIN(asset_id)) AS id,owner_id AS owner
+      FROM candidates LEFT JOIN cursors ON cursors.owner=candidates.owner_id
+      WHERE typeof(asset_id)='text' GROUP BY owner_id`).all(JSON.stringify(previous ?? {}), MAX_SYNC_JOB_ASSET_IDS_BYTES);
   }
 
   rememberOwner(id, value) {
@@ -792,6 +799,12 @@ export class Repository {
         this.db.prepare(`UPDATE ${table} SET status='pending',attempts=0,last_error=NULL
           WHERE status='failed' AND owner_id NOT IN ('',?)`).run(user);
       }
+      // An idle worker never reaches settle(). Drop its old queue-wide
+      // error and delay when all pending photos are waiting. Keep failures
+      // on the writable rows themselves for status() to report.
+      this.db.prepare(`UPDATE ai_tag_sync_state SET last_error=NULL,retry_after=0 WHERE id=1
+        AND EXISTS (SELECT 1 FROM ai_tag_sync WHERE status='pending')
+        AND NOT EXISTS (SELECT 1 FROM ai_tag_sync WHERE status='pending' AND owner_id IN ('',?))`).run(user);
     });
   }
 
@@ -1993,7 +2006,7 @@ export class Repository {
       for (const [owner, members] of byOwner) {
         if (!owner || !members.length) continue;
         if (members.length === ids.length) {
-          this.db.prepare('UPDATE pending_sync_jobs SET owner_id=? WHERE id=?').run(owner, jobId);
+          this.db.prepare('UPDATE pending_sync_jobs SET owner_id=?,attempts=0,last_error=NULL WHERE id=?').run(owner, jobId);
           return;
         }
         const result = this.db.prepare(`INSERT INTO pending_sync_jobs

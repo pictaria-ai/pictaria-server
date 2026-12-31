@@ -12,9 +12,9 @@ All notable changes to Pictaria Server are documented here. This project follows
   separately, leaving the main account's work free to continue. Enrich and
   Curate show how much is waiting. The optional `user.read` permission can
   help Server identify its account (PIC-600).
-- When a photo belongs to another account, Favorite and Never show in
-  Pictaria Frame save the decision in Pictaria and explain why it hasn't
-  reached Immich. The photo can still appear in Frame (PIC-600).
+- On Immich 4 and later, Favorite and Never show in Pictaria Frame save
+  decisions about other accounts’ photos in Pictaria and explain why they
+  haven't reached Immich. The photo can still appear in Frame (PIC-600).
 
 ### Upgrade
 

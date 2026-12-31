@@ -18,7 +18,8 @@ export class PhotoWriters {
 
   reset() {
     this.#state = { baseUrl: this.client.baseUrl, apiKey: this.client.apiKey,
-      user: '', enabled: false, legacy: false, retryAt: 0, checking: null };
+      user: '', enabled: false, legacy: false, retryAt: 0, checking: null,
+      needsPermission: false, samples: null, retryOnIdle: false };
   }
 
   get state() {
@@ -27,7 +28,12 @@ export class PhotoWriters {
   }
 
   get mainUser() { return this.state.user; }
-  get needsPermission() { return this.state.enabled && !this.state.user && !this.state.checking; }
+  get needsPermission() { return this.state.needsPermission; }
+
+  get idleRetryDue() {
+    const state = this.state;
+    return state.retryOnIdle && !state.checking && Date.now() >= state.retryAt;
+  }
 
   async identify(client) {
     const state = this.state;
@@ -48,6 +54,8 @@ export class PhotoWriters {
     const signal = AbortSignal.timeout(5000);
     const ask = (path, options) => client.requestJson(path, { ...options, signal });
     let user = '';
+    state.needsPermission = false;
+    state.retryOnIdle = false;
     try {
       const version = parseImmichVersion(await ask('/server/version'));
       if (!version) return;
@@ -64,7 +72,12 @@ export class PhotoWriters {
           user = albumOwner(await ask('/albums?isOwned=true'));
         }
         if (!user && permissions.includes('tag.read') && permissions.includes('asset.read')) {
-          for (const { id, owner } of this.repo.ownerSamples()) {
+          const samples = this.repo.ownerSamples(state.samples);
+          // The first write after an upgrade may itself supply the first
+          // owner. Allow one more check after the cooldown even if idle.
+          state.retryOnIdle = !state.samples && !samples.length;
+          state.samples = Object.fromEntries(samples.map(({ id, owner }) => [owner, id]));
+          for (const { id, owner } of samples) {
             if (signal.aborted || this.state !== state) return;
             if (!ownerId(id) || !ownerId(owner)) continue;
             try {
@@ -83,9 +96,13 @@ export class PhotoWriters {
             }
           }
         }
+        // Only a successful permission lookup and completed fallbacks can
+        // justify asking for a grant. A timeout says nothing about access.
+        state.needsPermission = !user && !signal.aborted && !state.retryOnIdle;
       }
     } catch { return; }
     if (user && !signal.aborted && this.state === state) {
+      state.samples = null;
       state.user = user;
       this.repo.recoverWaiting();
     }

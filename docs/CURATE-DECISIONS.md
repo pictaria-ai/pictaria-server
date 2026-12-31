@@ -47,6 +47,11 @@ references in writable jobs. The status of an operation can be `pending`,
 Server separate its photos by owner. Only failed jobs can be dismissed.
 Dismissing one removes that job permanently.
 
+Server has to identify the key's account again after each restart or
+connection change. Until then, all jobs count toward the limit and use
+the usual retries. If Immich stays offline through a restart, check for
+parked jobs in Curate and retry them once the connection is back.
+
 For an identified other owner, Frame receives HTTP 502 with
 `decision_sync_pending` and displays the applicable message.
 

@@ -420,6 +420,10 @@ export class ReviewService {
           this._decisionPrunedAt = Date.now();
         }
         job = this.repo.nextSyncJob();
+        if (!job && this.repo.writers?.idleRetryDue) {
+          await beginPhotoWrite(this.repo, this.immich);
+          continue;
+        }
       } catch (error) {
         const message = sanitizeDiagnostic(error instanceof Error ? error.message : error, {
           secrets: configuredSecrets(this.config, this.immich),

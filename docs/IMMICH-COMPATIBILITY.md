@@ -81,12 +81,17 @@ ID in memory and checks again after a restart, key change or address change.
 No extra key is needed. Keep the Server and Pictaria Frame keys on the same
 account so Frame sees that account's decision tags.
 
-If the account remains unknown, Enrich and Curate say “Pictaria can't tell
+If the key lacks `user.read` and the other checks cannot identify its
+account, Enrich and Curate say “Pictaria can't tell
 which Immich account its key belongs to. Add the user.read permission to
 the key.” This is especially useful for an account with no photos or albums
 of its own. Until identification succeeds, Server continues trying writes
 with the configured key. It retries identification at most once a minute
-while there is work. Older Immich versions keep the previous queue behavior.
+while there is work, choosing another photo per owner when possible. If
+the first check found no photos to try, Server checks once more after a
+minute in case the first write supplied an owner. A connection error
+alone does not trigger the permission message. Immich 2 and 3 keep the
+previous queue and Frame behavior.
 
 ### Replacing or rotating an API key
 
