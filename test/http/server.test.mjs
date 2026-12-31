@@ -2090,7 +2090,8 @@ test('starting after the photo ownership upgrade reads no library; one sweep the
   const dir = mkdtempSync(join(tmpdir(), 'ownership-boot-'));
   const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const [mine, partner] = [uuid(91), uuid(92)];
-  const photos = [mine, partner, partner].map((ownerId, n) => ({ id: uuid(n + 1), ownerId, type: 'IMAGE', visibility: 'timeline',
+  // A thumbhash keeps the separate startup backfill from paging the library.
+  const photos = [mine, partner, partner].map((ownerId, n) => ({ id: uuid(n + 1), ownerId, type: 'IMAGE', visibility: 'timeline', thumbhash: 'synthetic',
     isTrashed: false, isOffline: false, tags: [], fileCreatedAt: '2026-01-01T10:00:00Z', updatedAt: '2026-01-02T10:00:00Z' }));
   let library = [], analyzed = 0;
   const fake = createServer(async (req, res) => {
@@ -2124,10 +2125,14 @@ test('starting after the photo ownership upgrade reads no library; one sweep the
   await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${fake.address().port}`;
   const start = () => bootServer({ password: 'synthetic', dataDir: dir, parentEnv: { PATH: process.env.PATH },
-    env: { ENRICH_ENABLED: 'true', IMMICH_BASE_URL: origin, IMMICH_API_KEY: 'synthetic',
+    env: { ENRICH_ENABLED: 'true', CAPTION_WRITEBACK: 'true', IMMICH_BASE_URL: origin, IMMICH_API_KEY: 'synthetic',
       LMSTUDIO_BASE_URL: origin + '/v1', LMSTUDIO_API_KEY: 'synthetic', LMSTUDIO_MODEL: 'fixture' } });
-  const request = async (path, body) => (await fetch(server.base + path, { method: body ? 'POST' : 'GET',
-    headers: { 'X-App-Password': 'synthetic', 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })).json();
+  const request = async (path, body) => {
+    const response = await fetch(server.base + path, { method: body ? 'POST' : 'GET',
+      headers: { 'X-App-Password': 'synthetic', 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    assert.equal(response.status, body ? 202 : 200);
+    return response.json();
+  };
   const until = async (done) => {
     for (let i = 0; i < 150; i++) {
       const status = await request('/api/enrich/status');
@@ -2137,8 +2142,9 @@ test('starting after the photo ownership upgrade reads no library; one sweep the
     assert.fail('condition not reached');
   };
   const sweep = async () => {
-    await request('/api/enrich/run', { provider: 'local_lmstudio', maxAnalyzed: 10 });
+    const { startedAt } = await request('/api/enrich/run', { provider: 'local_lmstudio', maxAnalyzed: 10 });
     const status = await until(status => !status.running && status.finishedAt);
+    assert.equal(status.startedAt, startedAt, 'this run, not the one before');
     assert.equal(status.error, null);
   };
   const discoveryReads = () => library.filter(body => body.type === 'IMAGE').length;
@@ -2152,7 +2158,9 @@ test('starting after the photo ownership upgrade reads no library; one sweep the
   server = null;
   const path = join(dir, 'enrichment.sqlite');
   const db = new DatabaseSync(path);
-  db.exec("UPDATE ai_tag_sync SET status='failed',attempts=5,last_error='refused'; DELETE FROM ai_tag_sync_state;");
+  db.exec(`UPDATE ai_tag_sync SET status='failed',attempts=5,last_error='refused'; DELETE FROM ai_tag_sync_state;
+    UPDATE caption_writeback SET status='failed',attempts=5,last_error='refused';`);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM caption_writeback WHERE status='failed'").get().n, 3);
   db.exec(TO_SCHEMA_23);
   assert.ok(JSON.parse(db.prepare('SELECT state_json FROM enrich_discovery').get().state_json).fullAt);
   db.close();
@@ -2167,15 +2175,18 @@ test('starting after the photo ownership upgrade reads no library; one sweep the
   server = await start();
   await wait(6000); // past the scheduler's first look and two turns of the idle queue workers
   assert.deepEqual(library, []);
-  const failed = await request('/api/enrich/status');
-  assert.equal(failed.tagSync.failed, 3);
-  assert.equal(failed.tagSync.waiting, 0);
+  const captions = () => request('/api/enrich/captions/writeback');
+  for (const status of [(await request('/api/enrich/status')).tagSync, await captions()]) {
+    assert.deepEqual([status.failed, status.waiting], [3, 0]);
+  }
 
   await sweep();
   assert.equal(discoveryReads(), 1);
   const { tagSync } = await until(status => status.tagSync.waiting === 2);
-  assert.equal(tagSync.failed, 1);
+  for (const status of [tagSync, await captions()]) assert.deepEqual([status.failed, status.waiting], [1, 2]);
+  library = [];
   await sweep();
-  assert.equal(discoveryReads(), 1);
+  assert.equal(discoveryReads(), 0);
+  assert.equal(library.length, 3, 'only the changes in each part of the library');
   assert.equal(analyzed, 3);
 });

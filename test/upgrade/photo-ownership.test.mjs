@@ -6,14 +6,16 @@ import { join } from 'node:path';
 import { AiTagSyncService } from '../../src/enrich/aiTagSync.mjs';
 import { CaptionWritebackService } from '../../src/enrich/captionWriteback.mjs';
 import { DiscoveryIncompleteError, EnrichDiscovery } from '../../src/enrich/discovery.mjs';
+import { EnrichJobRunner } from '../../src/enrich/jobRunner.mjs';
 import { PhotoWriters } from '../../src/enrich/photoWriters.mjs';
 import { Repository } from '../../src/enrich/repository.mjs';
 import { ReviewService } from '../../src/enrich/reviewService.mjs';
 import { runBatch } from '../../src/enrich/runner.mjs';
+import { EnrichScheduler } from '../../src/enrich/scheduler.mjs';
 import { TagWriteCoordinator } from '../../src/enrich/tagWriteCoordinator.mjs';
 import { ImmichClient } from '../../src/immich.mjs';
 import { getUserVersion } from '../../src/migrations.mjs';
-import { TO_SCHEMA_23, loadV1Taxonomy, sampleOutput } from '../enrich/helpers.mjs';
+import { REPO_ROOT, TO_SCHEMA_23, loadV1Taxonomy, sampleOutput } from '../enrich/helpers.mjs';
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [mine, partner] = [90001, 90002].map(uuid);
@@ -183,6 +185,30 @@ test('the first library run after the upgrade does one full pass and leaves othe
   assert.deepEqual(fullPages(lib), [1]);
   assert.deepEqual(lib.calls.analyzed, [uuid(4)]);
   assert.deepEqual(lib.calls.writes, []);
+});
+
+test('Daily Enrich clears every old failure and its advice when all of them belong to another account', async t => {
+  const photos = [photo(1, partner), photo(2, partner)];
+  const lib = library(t, photos);
+  lib.analyze(photos);
+  lib.failWrites(photos);
+  lib.repo.aiTagSync.defer(ADVICE, 0); // the queue-wide advice the Enrich page shows
+  await lib.discover();
+  lib.clock.now += HOUR;
+  lib.upgrade();
+  const { ai } = lib.services();
+  await ai.tick();
+  assert.equal(ai.status().lastError, ADVICE);
+  const config = { enrichEnabled: true, enrichSchedule: { enabled: true, time: '00:00', timeZone: 'UTC', photoBudget: 10 },
+    defaultProvider: 'local_lmstudio', providers: { local_lmstudio: { modelName: 'fixture', baseUrl: 'http://fixture.invalid/v1' } },
+    promptsDir: join(REPO_ROOT, 'prompts'), promptVersion: 'v1', maxFailuresPerAsset: 2, imageSource: 'preview' };
+  const runner = new EnrichJobRunner({ repo: lib.repo, immich: lib.immich, taxonomy: loadV1Taxonomy(), config });
+  assert.equal(new EnrichScheduler({ runner, repo: lib.repo, config, log: () => {} }).tick(new Date(lib.clock.now)), true);
+  await runner.runPromise;
+  assert.equal(runner.status().error, null);
+  assert.deepEqual(fullPages(lib), [1]);
+  assert.deepEqual(lib.counts(), [{ waiting: 2, failed: 0, pending: 0 }, { waiting: 2, failed: 0, pending: 0 }]);
+  assert.equal(ai.status().lastError, null);
 });
 
 test('failures turn to waiting when Server can only identify its account from the owners that pass learned', async t => {

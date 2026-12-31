@@ -24,8 +24,8 @@ All notable changes to Pictaria Server are documented here. This project follows
   This discards later Pictaria changes, including decisions (PIC-600).
 - The first Daily Enrich or Library sweep after the upgrade reads the whole
   library list once to learn who owns each photo. Failed AI tags and captions
-  for another account's photos then show as waiting. No photo is analyzed
-  again (PIC-604).
+  for another account's photos then show as waiting. Reading the list does
+  not analyze any photo again (PIC-604).
 
 ## 1.3.1 - 2026-12-27
 
