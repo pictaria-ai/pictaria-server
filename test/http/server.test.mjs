@@ -2081,3 +2081,112 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
   assert.equal(calls.length, 2, 'no additional model calls');
   assert.deepEqual(unexpected, []);
 });
+
+test('starting after the photo ownership upgrade reads no library; one sweep then leaves another account’s failures waiting', { timeout: 60000 }, async t => {
+  const { createServer } = await import('node:http');
+  const { readFileSync } = await import('node:fs');
+  const { setTimeout: wait } = await import('node:timers/promises');
+  const { TO_SCHEMA_23, sampleOutput } = await import('../enrich/helpers.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'ownership-boot-'));
+  const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const [mine, partner] = [uuid(91), uuid(92)];
+  // A thumbhash keeps the separate startup backfill from paging the library.
+  const photos = [mine, partner, partner].map((ownerId, n) => ({ id: uuid(n + 1), ownerId, type: 'IMAGE', visibility: 'timeline', thumbhash: 'synthetic',
+    isTrashed: false, isOffline: false, tags: [], fileCreatedAt: '2026-01-01T10:00:00Z', updatedAt: '2026-01-02T10:00:00Z' }));
+  let library = [], analyzed = 0;
+  const fake = createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, 'http://fake.invalid');
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const json = (value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+    if (pathname === '/api/server/version') return json({ major: 4, minor: 0, patch: 1 });
+    if (pathname === '/api/api-keys/me') return json({ permissions: ['all'] });
+    if (pathname === '/api/users/me') return json({ id: mine });
+    if (pathname === '/api/search/metadata') {
+      const body = JSON.parse(raw);
+      library.push(body);
+      return json({ assets: { items: body.type === 'IMAGE' ? photos : [], nextPage: null } });
+    }
+    if (pathname.endsWith('/thumbnail')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end('synthetic'); }
+    const found = photos.find(photo => pathname === `/api/assets/${photo.id}`);
+    if (found) return json(found);
+    if (pathname === '/v1/chat/completions') {
+      analyzed++;
+      return json({ choices: [{ message: { content: JSON.stringify(sampleOutput()) } }] });
+    }
+    res.writeHead(503); res.end();
+  });
+  let server;
+  t.after(async () => {
+    await server?.stop();
+    await new Promise(resolve => fake.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => fake.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${fake.address().port}`;
+  const start = () => bootServer({ password: 'synthetic', dataDir: dir, parentEnv: { PATH: process.env.PATH },
+    env: { ENRICH_ENABLED: 'true', CAPTION_WRITEBACK: 'true', IMMICH_BASE_URL: origin, IMMICH_API_KEY: 'synthetic',
+      LMSTUDIO_BASE_URL: origin + '/v1', LMSTUDIO_API_KEY: 'synthetic', LMSTUDIO_MODEL: 'fixture' } });
+  const request = async (path, body) => {
+    const response = await fetch(server.base + path, { method: body ? 'POST' : 'GET',
+      headers: { 'X-App-Password': 'synthetic', 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    assert.equal(response.status, body ? 202 : 200);
+    return response.json();
+  };
+  const until = async (done) => {
+    for (let i = 0; i < 150; i++) {
+      const status = await request('/api/enrich/status');
+      if (await done(status)) return status;
+      await wait(100);
+    }
+    assert.fail('condition not reached');
+  };
+  const sweep = async () => {
+    const { startedAt } = await request('/api/enrich/run', { provider: 'local_lmstudio', maxAnalyzed: 10 });
+    const status = await until(status => !status.running && status.finishedAt);
+    assert.equal(status.startedAt, startedAt, 'this run, not the one before');
+    assert.equal(status.error, null);
+  };
+  const discoveryReads = () => library.filter(body => body.type === 'IMAGE').length;
+
+  // The day before: one finished full pass, then every write to Immich failed.
+  server = await start();
+  await sweep();
+  assert.equal(discoveryReads(), 1);
+  assert.equal(analyzed, 3);
+  await server.stop();
+  server = null;
+  const path = join(dir, 'enrichment.sqlite');
+  const db = new DatabaseSync(path);
+  db.exec(`UPDATE ai_tag_sync SET status='failed',attempts=5,last_error='refused'; DELETE FROM ai_tag_sync_state;
+    UPDATE caption_writeback SET status='failed',attempts=5,last_error='refused';`);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM caption_writeback WHERE status='failed'").get().n, 3);
+  db.exec(TO_SCHEMA_23);
+  assert.ok(JSON.parse(db.prepare('SELECT state_json FROM enrich_discovery').get().state_json).fullAt);
+  db.close();
+  const inventory = JSON.parse(readFileSync(join(dir, 'persistent-state.json')));
+  inventory.upgrade.stateVersion = 29;
+  writeFileSync(join(dir, 'persistent-state.json'), JSON.stringify(inventory));
+
+  mkdirSync(join(dir, 'backups'));
+  writeFileSync(join(dir, 'backups', '.pictaria-backup-destination'), '');
+
+  library = [];
+  server = await start();
+  await wait(6000); // past the scheduler's first look and two turns of the idle queue workers
+  assert.deepEqual(library, []);
+  const captions = () => request('/api/enrich/captions/writeback');
+  for (const status of [(await request('/api/enrich/status')).tagSync, await captions()]) {
+    assert.deepEqual([status.failed, status.waiting], [3, 0]);
+  }
+
+  await sweep();
+  assert.equal(discoveryReads(), 1);
+  const { tagSync } = await until(status => status.tagSync.waiting === 2);
+  for (const status of [tagSync, await captions()]) assert.deepEqual([status.failed, status.waiting], [1, 2]);
+  library = [];
+  await sweep();
+  assert.equal(discoveryReads(), 0);
+  assert.equal(library.length, 3, 'only the changes in each part of the library');
+  assert.equal(analyzed, 3);
+});

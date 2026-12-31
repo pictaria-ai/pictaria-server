@@ -19,7 +19,7 @@ import { loadConfig } from '../../src/config.mjs';
 import { runBatch } from '../../src/enrich/runner.mjs';
 import { createProvider } from '../../src/enrich/providers.mjs';
 import { captureRunConfiguration } from '../../src/enrich/runConfiguration.mjs';
-import { sampleOutput } from '../enrich/helpers.mjs';
+import { TO_SCHEMA_23, sampleOutput } from '../enrich/helpers.mjs';
 import { EnrichmentProfiles } from '../../src/enrich/profiles.mjs';
 import { Repository } from '../../src/enrich/repository.mjs';
 import { createFrameLedger } from '../../src/frame/ledger.mjs';
@@ -724,7 +724,7 @@ test('migration 23 rolls trigger removal and availability import back together o
   assert.equal(db.prepare('SELECT count(*) n FROM decision_availability').get().n, 2);
 });
 
-test('1.3.1 upgrade keeps single-account work, does not rediscover or analyze, and leaves a usable v29 snapshot', async t => {
+test('1.3.1 upgrade keeps single-account work, reads no library, does not analyze, and leaves a usable v29 snapshot', async t => {
   const root = mkdtempSync(join(tmpdir(), 'owner-upgrade-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const config = fixtureConfig(join(root, 'source'));
@@ -740,18 +740,10 @@ test('1.3.1 upgrade keeps single-account work, does not rediscover or analyze, a
     repo.aiTagSync.enqueue(id,run);
     repo.captionWritebackEnqueue([id]);
     repo.recordDecision({assetIds:[id],action:'approve',addTags:['frame/eligible'],removeTags:[]});
-    // Recreate the four pre-upgrade tables without the additive schema 24 fields.
-    repo.db.exec(`
-      DROP TRIGGER fill_queue_owner;
-      DROP INDEX idx_ai_tag_sync_owner;
-      DROP INDEX idx_caption_writeback_owner;
-      DROP INDEX idx_sync_jobs_owner;
-      ALTER TABLE assets DROP COLUMN owner_id;
-      ALTER TABLE ai_tag_sync DROP COLUMN owner_id;
-      ALTER TABLE caption_writeback DROP COLUMN owner_id;
-      ALTER TABLE pending_sync_jobs DROP COLUMN owner_id;
-      PRAGMA user_version=23;
-    `);
+    // Restoring the snapshot must also bring back where discovery stood.
+    repo.db.prepare('INSERT INTO enrich_discovery(id,source_key,state_json) VALUES(1,?,?)')
+      .run('synthetic', JSON.stringify({ ready: true, watermark: 1, fullAt: 1, scan: null }));
+    repo.db.exec(TO_SCHEMA_23);
   } finally { closeInstallation(before); }
   const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath));
   inventory.upgrade.stateVersion = 29;
@@ -763,6 +755,7 @@ test('1.3.1 upgrade keeps single-account work, does not rediscover or analyze, a
   try {
     const repo = install.enrichment;
     assert.deepEqual(install.enrichmentMigration.applied,[24]);
+    assert.equal(repo.db.prepare('SELECT COUNT(*) n FROM enrich_discovery').get().n,0);
     assert.equal(point.fromStateVersion,29);
     assert.equal(install.inventory.upgrade.stateVersion,30);
     assert.equal(readFileSync(config.settingsPath,'utf8'),prior['settings.json']);

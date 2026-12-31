@@ -550,6 +550,12 @@ const ENRICH_MIGRATIONS = [
       for (const table of ['assets', 'ai_tag_sync', 'caption_writeback', 'pending_sync_jobs']) {
         addColumnIfMissing(db, table, 'owner_id', "TEXT NOT NULL DEFAULT ''");
       }
+      // Only a full library pass learns the owners of photos already known.
+      // Forget where discovery stood, so the next library run does one now
+      // instead of up to a day later. A pass saved halfway starts over: its
+      // earlier pages were read without owners. This drops a rebuildable
+      // list, never results, decisions or queues.
+      if (tableExists(db, 'enrich_discovery')) db.exec('DELETE FROM enrich_discovery');
     },
   },
 ];

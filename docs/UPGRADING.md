@@ -292,14 +292,23 @@ to know which upgrade caused it.
 From 1.3.1, Enrich moves from schema **23** to **24** and persistent
 state from **29** to **30**. Settings stay at **12**. Allow room for the
 automatic snapshot and the new indexes. The migration adds columns and
-indexes in place. It does not start a library scan or call an AI provider.
+indexes in place, and clears the saved progress of library discovery.
+It does not start a library scan or call an AI provider.
 
-Existing photos start with an unknown owner. Ordinary photo reads and the
-next full discovery pass fill in the owner. Enrich checks whether a full
-pass is due when it runs, normally once a day. Until a photo's owner is
-known, the queues handle it as before. Once Server can identify its
-account, previously failed tags and captions for other known owners move
-to **waiting**. For a failed Curate job, click to retry on Curate.
+Existing photos start with an unknown owner. The first Daily Enrich or
+Library sweep after the upgrade reads the whole library list once to fill in
+the owners, even if the last full read was less than a day ago. Reading the
+list does not analyze any photo again. It can take a few minutes in a large
+library. If that run stops halfway, the next one continues. After that, Enrich
+normally reads the whole list once a day again.
+
+If you do not use Daily Enrich, start a **Library sweep** on the Enrich page.
+Queued photo groups and retries do not read the library list.
+
+Until a photo's owner is known, the queues handle it as before. Once Server
+can also identify its account, previously failed tags and captions for other
+known owners move to **waiting**. This normally takes a few minutes and needs
+no click. For a failed Curate job, click to retry on Curate.
 
 **Returning to 1.3.1** requires a restore. The old Server refuses to open
 version 30. Stop Server and follow [Rolling back](#rolling-back) using the
