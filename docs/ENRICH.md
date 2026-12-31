@@ -76,6 +76,16 @@ failure does not fail enrichment or repeat an AI call. Enable **Tags** under
 and retry there. Turning Enrich off pauses this queue while preserving pending
 work; it does not block Curate sync.
 
+On Immich 4 and later, a visible photo owned by another account can still
+be enriched. Its AI tags and optional caption stay in their queues. For
+example, Enrich can show “1,240 pending · 3 failed · 5,310 waiting: these photos belong to another Immich account.”
+Waiting photos use no attempts, cause no pause and do not count as pending.
+Large queue counts can be up to five seconds old. When Server identifies
+its account and after full library discovery, it automatically requeues
+failed tags and captions for other known owners as waiting. This does not
+repeat the AI analysis. See [account identification](IMMICH-COMPATIBILITY.md#identifying-the-keys-account)
+if the key's account is unknown.
+
 A photo is skipped when Immich no longer shows it to Pictaria: it was deleted,
 is locked, or belongs to an account the API key cannot read. Immich's answer
 does not say which. Pictaria believes it only while Immich answers normally. It
@@ -1203,7 +1213,13 @@ pauses the batch and tries again automatically. The same applies if Immich
 rejects the API key, denies access or reports too many requests. Each caption
 keeps the attempts it had before the pause.
 
-If Immich refuses an individual caption, that counts as one attempt. After
+Settings shows waiting captions separately. If Server cannot yet identify
+the key's account on Immich 4 or later and Immich reports “Not found or no
+asset.update access” (400), Server checks that the photo is still available.
+If so, it marks that caption failed immediately with the ownership reason
+and continues without pausing. A 403 still indicates missing permission.
+
+Other individual caption refusals count as one attempt. After
 five such attempts, Pictaria marks the caption as failed. **Write existing
 captions now** also retries failed captions.
 

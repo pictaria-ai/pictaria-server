@@ -5,6 +5,24 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+### Changed
+
+- On Immich 4 and later, Pictaria Server learns which photos belong to
+  another account. Their AI tags, captions and Curate decisions wait
+  separately, leaving the main account's work free to continue. Enrich and
+  Curate show how much is waiting. The optional `user.read` permission can
+  help Server identify its account (PIC-600).
+- When a photo belongs to another account, Favorite and Never show in
+  Pictaria Frame save the decision in Pictaria and explain why it hasn't
+  reached Immich. The photo can still appear in Frame (PIC-600).
+
+### Upgrade
+
+- The Enrich database moves from schema 23 to 24 and saved state from
+  version 29 to 30. Settings stay at version 12. To return to 1.3.1,
+  [restore the complete pre-migration snapshot](docs/UPGRADING.md#photo-ownership-unreleased).
+  This discards later Pictaria changes, including decisions (PIC-600).
+
 ## 1.3.1 - 2026-12-27
 
 ### Runtime and security

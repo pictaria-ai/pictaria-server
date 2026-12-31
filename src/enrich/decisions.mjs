@@ -196,8 +196,9 @@ export class DecisionRepository {
     // keeper/remainder set. Queue capacity errors roll back every member.
     const groups = new Map();
     for (const row of before) {
-      const key = canonicalJson([row.action,row.add,row.remove]);
-      if (!groups.has(key)) groups.set(key, { action: row.action, addTags: row.add, removeTags: row.remove, assetIds: [] });
+      const owner = this.repo.assetOwner(row.assetId);
+      const key = canonicalJson([owner,row.action,row.add,row.remove]);
+      if (!groups.has(key)) groups.set(key, { owner, action: row.action, addTags: row.add, removeTags: row.remove, assetIds: [] });
       groups.get(key).assetIds.push(row.assetId);
     }
     for (const group of groups.values()) {
@@ -233,21 +234,25 @@ export class DecisionRepository {
   status(id) {
     const row = typeof id === 'string' && this.db.prepare('SELECT receipt_json FROM decision_operations WHERE id=?').get(id);
     if (!row?.receipt_json) throw new CurateError('Operation receipt unavailable.', 'curate_expired');
-    const counts = { pending: 0, synced: 0, superseded: 0 };
-    const queued = new Set(this.db.prepare(`SELECT DISTINCT a.value asset_id FROM decision_sync_links l
-      JOIN pending_sync_jobs j ON j.id=l.job_id, json_each(j.asset_ids_json) a WHERE l.operation_id=?`).all(id).map(r=>r.asset_id));
+    const counts = { pending: 0, waiting: 0, synced: 0, superseded: 0 };
+    const user = this.repo.mainUser;
+    const queued = new Map(this.db.prepare(`SELECT a.value asset_id,j.owner_id,j.dead_at FROM decision_sync_links l
+      JOIN pending_sync_jobs j ON j.id=l.job_id, json_each(j.asset_ids_json) a WHERE l.operation_id=?`)
+      .all(id).map(r => [r.asset_id, r]));
     const members = this.db.prepare('SELECT * FROM decision_operation_members WHERE operation_id=?').all(id);
     for (const m of members) {
       const intents = JSON.parse(m.scope_json).map(t => this.intent(m.asset_id,t));
       const own = intents.filter(i => i?.revision === id);
-      if (queued.has(m.asset_id) || own.some(i => i.synced_revision !== i.revision)) counts.pending++;
+      const job = queued.get(m.asset_id);
+      if (user && job?.owner_id && job.owner_id !== user && !job.dead_at) counts.waiting++;
+      else if (queued.has(m.asset_id) || own.some(i => i.synced_revision !== i.revision)) counts.pending++;
       else if (own.length !== intents.length) counts.superseded++;
       else counts.synced++;
     }
     const failed = this.db.prepare(`SELECT j.last_error FROM pending_sync_jobs j JOIN decision_sync_links l ON l.job_id=j.id
       WHERE l.operation_id=? AND j.dead_at IS NOT NULL LIMIT 1`).get(id);
     return { operationId: id, savedLocally: true, sync: counts.pending ? (failed ? 'failed' : 'pending') :
-      (counts.superseded ? 'superseded' : 'synced'), ...counts, lastError: counts.pending ? failed?.last_error ?? null : null };
+      (counts.waiting ? 'waiting' : counts.superseded ? 'superseded' : 'synced'), ...counts, lastError: counts.pending ? failed?.last_error ?? null : null };
   }
   retry(id) {
     this.status(id); // reject missing/tombstoned operation; do not rerun any AI

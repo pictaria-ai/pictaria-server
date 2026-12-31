@@ -47,7 +47,7 @@ test('a complete legacy installation upgrades, restarts, backs up, and restores 
     const sourceConfig = fixtureConfig(sourceRoot);
 
     const first = await openInstallation(sourceConfig, 'initialize');
-    assert.deepEqual(first.enrichmentMigration.applied, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 23]);
+    assert.deepEqual(first.enrichmentMigration.applied, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 23, 24]);
     await assertRepresentativeState(first, sourceConfig);
 
     const migratedDefault = first.profiles.activeProfile();
@@ -151,7 +151,7 @@ test('contract 10 upgrade snapshots queue pins before clearing them and retains 
     writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
 
     const upgraded = await openInstallation(config, 'verify');
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 29);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 30);
     assert.deepEqual(semanticSnapshot(upgraded), before);
     assert.equal(upgraded.profiles.activeProfile().id, travel.id);
     assert.equal(upgraded.enrichment.db.prepare('SELECT COUNT(*) AS n FROM enrich_queue WHERE profile_revision_id IS NOT NULL').get().n, 0);
@@ -218,7 +218,7 @@ test('contract 14 upgrade snapshots schema 11 before tag sync and does not backf
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 14; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [12, 23]);
+    assert.deepEqual(upgraded.enrichmentMigration.applied, [12, 23, 24]);
     assert.equal(upgraded.enrichment.aiTagSync.status().pending, 0);
     const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
     const snapshot = new DatabaseSync(join(snapshotDir, 'enrichment.sqlite'), { readOnly: true });
@@ -226,7 +226,7 @@ test('contract 14 upgrade snapshots schema 11 before tag sync and does not backf
       assert.equal(getUserVersion(snapshot), 11);
       assert.equal(snapshot.prepare("SELECT name FROM sqlite_master WHERE name='ai_tag_sync'").get(), undefined);
     } finally { snapshot.close(); }
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 29);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 30);
     closeInstallation(upgraded);
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
@@ -245,7 +245,7 @@ test('contract 13 upgrade snapshots version 6 settings and history before adopti
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 13; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 29);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 30);
     assert.equal(JSON.parse(readFileSync(config.settingsPath, 'utf8')).version, 12);
     assert.equal(config.enrichHistoryRuns, 100); assert.equal(config.enrichHistoryLogs, 100);
     const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
@@ -272,7 +272,7 @@ test('contract 12 upgrade saves schema-10 history before introducing discovery',
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 12; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [11, 12, 23]);
+    assert.deepEqual(upgraded.enrichmentMigration.applied, [11, 12, 23, 24]);
     assert.equal(upgraded.enrichment.listJobRuns()[0].title, 'Before discovery');
     assert.equal(upgraded.enrichment.db.prepare('SELECT COUNT(*) n FROM enrich_inventory').get().n, 0);
     const snapshotPath = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName, 'enrichment.sqlite');
@@ -299,7 +299,7 @@ test('contract 11 upgrade saves a schema-9 recovery point before introducing tim
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 11; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.deepEqual(upgraded.enrichmentMigration.applied, [10, 11, 12, 23]);
+    assert.deepEqual(upgraded.enrichmentMigration.applied, [10, 11, 12, 23, 24]);
     assert.equal(upgraded.enrichment.listJobRuns()[0].timingRunId, null);
     const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
     closeInstallation(upgraded);
@@ -496,7 +496,7 @@ function restoreSnapshot(snapshotDir, restoredConfig) {
 const CUT = join(FIXTURES, 'curate-cut');
 const SHARED_TABLES = ['decision_intents', 'decision_operations', 'decision_operation_members',
   'decision_sync_links', 'decision_meta', 'decision_availability', 'curate_ai_backends'];
-const SHARED_TRIGGERS = ['decision_sync_cleanup', 'decision_availability_cleanup'];
+const SHARED_TRIGGERS = ['decision_sync_cleanup', 'decision_availability_cleanup', 'fill_queue_owner'];
 
 function materializeSealedInstallation(root, version) {
   mkdirSync(root, { recursive: true });
@@ -555,7 +555,7 @@ function releasedSchema() {
   } finally { db.close(); }
 }
 
-test('fresh 1.3 uses only the released schema plus shared decision and provider state', async t => {
+test('fresh install adds photo owners without new tables', async t => {
   const root = mkdtempSync(join(tmpdir(), 'fresh-13-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const config = fixtureConfig(root);
@@ -563,8 +563,8 @@ test('fresh 1.3 uses only the released schema plus shared decision and provider 
   try {
     const db = first.enrichment.db;
     assert.equal(first.enrichmentMigration.fresh, true);
-    assert.equal(getUserVersion(db), 23);
-    assert.equal(first.inventory.upgrade.stateVersion, 29);
+    assert.equal(getUserVersion(db), 24);
+    assert.equal(first.inventory.upgrade.stateVersion, 30);
     assert.equal(JSON.parse(readFileSync(config.settingsPath)).version, 12);
     assert.deepEqual(objects(db, 'table'), releasedSchema().tables);
     assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
@@ -574,7 +574,7 @@ test('fresh 1.3 uses only the released schema plus shared decision and provider 
 });
 
 for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
-  test(`sealed ${schema}/${settings}/${state} → 23/12/29 preserves recovery and active state`, async t => {
+  test(`sealed ${schema}/${settings}/${state} → 24/12/30 preserves recovery and active state`, async t => {
     const workspace = mkdtempSync(join(tmpdir(), 'sealed-13-'));
     t.after(() => rmSync(workspace, { recursive: true, force: true }));
     const root = join(workspace, 'source');
@@ -590,11 +590,11 @@ for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
     const first = await openInstallation(config, 'verify');
     const point = first.inventory.upgrade.recoveryPoint;
     try {
-      assert.deepEqual(first.enrichmentMigration.applied, [23]);
-      assert.equal(first.inventory.upgrade.stateVersion, 29);
+      assert.deepEqual(first.enrichmentMigration.applied, [23, 24]);
+      assert.equal(first.inventory.upgrade.stateVersion, 30);
       assert.equal(point.fromStateVersion, state);
       const db = first.enrichment.db;
-      assert.equal(getUserVersion(db), 23);
+      assert.equal(getUserVersion(db), 24);
       assert.deepEqual(objects(db, 'table'), [...new Set([...Object.keys(prior.rows), ...SHARED_TABLES])].sort());
       assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
       assert.deepEqual(objects(db, 'index').filter(name => name.startsWith('idx_curate_source_')), []);
@@ -626,6 +626,9 @@ for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
 
     const after = databaseContents(config.databasePath);
     for (const [name, rows] of Object.entries(prior.rows)) {
+      if (['assets','ai_tag_sync','caption_writeback','pending_sync_jobs'].includes(name)) {
+        for (const row of rows) row.owner_id = '';
+      }
       assert.deepEqual(after.rows[name], rows, `preserve ${name}`);
     }
     const older = cutGuard(config);
@@ -692,7 +695,7 @@ test('an interruption after settings migration reuses the original v15 recovery 
   assert.equal(databaseContents(config.databasePath).version, 12);
   const resumed = await openInstallation(fixtureConfig(root), 'verify');
   try {
-    assert.deepEqual(resumed.enrichmentMigration.applied, [23]);
+    assert.deepEqual(resumed.enrichmentMigration.applied, [23, 24]);
     assert.equal(resumed.inventory.upgrade.recoveryPoint.snapshotName, point.snapshotName);
     assert.equal(resumed.inventory.upgrade.pending, null);
   } finally { closeInstallation(resumed); }
@@ -716,7 +719,100 @@ test('migration 23 rolls trigger removal and availability import back together o
   assert.equal(getUserVersion(db), 22);
   assert.deepEqual(objects(db, 'trigger'), before);
   db.exec('DROP VIEW decision_availability');
-  assert.deepEqual(repo.initSchema().applied, [23]);
+  assert.deepEqual(repo.initSchema().applied, [23, 24]);
   assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
   assert.equal(db.prepare('SELECT count(*) n FROM decision_availability').get().n, 2);
+});
+
+test('1.3.1 upgrade keeps single-account work, does not rediscover or analyze, and leaves a usable v29 snapshot', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'owner-upgrade-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = fixtureConfig(join(root, 'source'));
+  const id = '00000000-0000-4000-8000-000000000001';
+  const owner = '00000000-0000-4000-8000-000000000002';
+  cpSync(join(WHOLE_INSTALL_FIXTURE, 'wake-word-models-v1'),config.wakeWordModelsDir,{recursive:true});
+  const before = await openInstallation(config, 'initialize');
+  try {
+    const repo = before.enrichment;
+    repo.upsertAsset({id});
+    const run = repo.recordProcessingRun({assetId:id,provider:'test',model:'test',promptVersion:'v1',
+      taxonomyVersion:'v1',status:'succeeded',normalizedOutput:{caption:'Saved caption'}});
+    repo.aiTagSync.enqueue(id,run);
+    repo.captionWritebackEnqueue([id]);
+    repo.recordDecision({assetIds:[id],action:'approve',addTags:['frame/eligible'],removeTags:[]});
+    // Recreate the four pre-upgrade tables without the additive schema 24 fields.
+    repo.db.exec(`
+      DROP TRIGGER fill_queue_owner;
+      DROP INDEX idx_ai_tag_sync_owner;
+      DROP INDEX idx_caption_writeback_owner;
+      DROP INDEX idx_sync_jobs_owner;
+      ALTER TABLE assets DROP COLUMN owner_id;
+      ALTER TABLE ai_tag_sync DROP COLUMN owner_id;
+      ALTER TABLE caption_writeback DROP COLUMN owner_id;
+      ALTER TABLE pending_sync_jobs DROP COLUMN owner_id;
+      PRAGMA user_version=23;
+    `);
+  } finally { closeInstallation(before); }
+  const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath));
+  inventory.upgrade.stateVersion = 29;
+  inventory.upgrade.serverVersion = '1.3.1';
+  writeFileSync(config.persistentState.inventoryPath,JSON.stringify(inventory));
+  const prior = installationContents(config);
+  const install = await openInstallation(config,'verify');
+  const point = install.inventory.upgrade.recoveryPoint;
+  try {
+    const repo = install.enrichment;
+    assert.deepEqual(install.enrichmentMigration.applied,[24]);
+    assert.equal(point.fromStateVersion,29);
+    assert.equal(install.inventory.upgrade.stateVersion,30);
+    assert.equal(readFileSync(config.settingsPath,'utf8'),prior['settings.json']);
+    assert.equal(repo.assetOwner(id),'');
+    assert.equal(repo.captionWritebackNext()[0].caption,'Saved caption');
+    assert.equal(repo.nextSyncJob().action,'approve');
+    assert.equal(repo.aiTagSync.next().length,1);
+    const { PhotoWriters } = await import('../../src/enrich/photoWriters.mjs');
+    const { ReviewService } = await import('../../src/enrich/reviewService.mjs');
+    const { CaptionWritebackService } = await import('../../src/enrich/captionWriteback.mjs');
+    const { AiTagSyncService } = await import('../../src/enrich/aiTagSync.mjs');
+    const { TagWriteCoordinator } = await import('../../src/enrich/tagWriteCoordinator.mjs');
+    const tags = [], requests = [], writes = [];
+    const immich = {
+      async requestJson(path) {
+        requests.push(path);
+        return { '/server/version':{major:4,minor:0,patch:1}, '/api-keys/me':{permissions:['all']},
+          '/users/me':{id:owner} }[path];
+      },
+      async getAsset() { return {id,ownerId:owner,type:'IMAGE',tags}; },
+      async assetUpdateMethod() { return 'PATCH'; },
+      async updateAsset(assetId, body) { writes.push([assetId,body.description]); },
+      async listTags() { return [{id:'eligible',value:'frame/eligible'}]; },
+      async tagAssetsBulk({assetIds,tagIds}) {
+        writes.push([assetIds[0], ...tagIds]); tags.push(...await this.listTags()); return {count:1};
+      },
+    };
+    repo.writers = new PhotoWriters(repo,immich);
+    const options = {repo,immich,config:{enrichEnabled:true,captionWriteback:true},tagWrites:new TagWriteCoordinator()};
+    const review = new ReviewService({...options,verifyDelayMs:0});
+    const ai = new AiTagSyncService({...options,review});
+    ai.stopped=false;
+    await ai.tick();
+    await new CaptionWritebackService(options).pushOne(repo.captionWritebackNext()[0]);
+    await review.pushDecisionToImmich(repo.nextSyncJob());
+    assert.deepEqual(requests,['/server/version','/api-keys/me','/users/me']);
+    assert.deepEqual(writes,[[id,'Saved caption'],[id,'eligible']]);
+    assert.equal(repo.assetOwner(id),owner);
+    assert.equal(repo.db.prepare('SELECT COUNT(*) n FROM processing_runs').get().n,1);
+  } finally { closeInstallation(install); }
+
+  const older = cutGuard(config);
+  older.preflight();
+  await assert.rejects(preparePersistentStateUpgrade({guard:older, config, currentStateVersion:29,
+    currentServerVersion:'1.3.1'}), {code:'persistent_state_downgrade_refused'});
+  const restored = fixtureConfig(join(root,'restored'));
+  restoreSnapshot(join(config.backup.dir,point.snapshotName),restored);
+  assert.deepEqual(installationContents(restored),prior);
+  const guard = cutGuard(restored);
+  guard.preflight();
+  assert.equal((await preparePersistentStateUpgrade({guard,config:restored,currentStateVersion:29,
+    currentServerVersion:'1.3.1'})).action,'none');
 });

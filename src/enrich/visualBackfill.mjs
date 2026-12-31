@@ -38,6 +38,7 @@ export async function backfillAssetVisuals({ repo, immich, log = () => {}, maxPa
     budget.recordItems(items.length);
     pages += 1;
     for (const item of items) {
+      if (item?.id && item.ownerId) repo.rememberOwner(item.id, item.ownerId);
       if (typeof item?.id === 'string' && item.id && !seenAssetIds.has(item.id) && (item.thumbhash || item.duplicateId)) {
         seenAssetIds.add(item.id);
         updated += repo.updateAssetVisuals(item.id, {

@@ -287,6 +287,26 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
+## Photo ownership (Unreleased)
+
+From 1.3.1, Enrich moves from schema **23** to **24** and persistent
+state from **29** to **30**. Settings stay at **12**. Allow room for the
+automatic snapshot and the new indexes. The migration adds columns and
+indexes in place. It does not start a library scan or call an AI provider.
+
+Existing photos start with an unknown owner. Ordinary photo reads and the
+next full discovery pass fill in the owner. Enrich checks whether a full
+pass is due when it runs, normally once a day. Until a photo's owner is
+known, the queues handle it as before. Once Server can identify its
+account, previously failed tags and captions for other known owners move
+to **waiting**. For a failed Curate job, click to retry on Curate.
+
+**Returning to 1.3.1** requires a restore. The old Server refuses to open
+version 30. Stop Server and follow [Rolling back](#rolling-back) using the
+entire `pre-migration-v29-to-v30` snapshot, including `persistent-state.json`.
+You lose decisions and other local changes made after the snapshot.
+Restoring Pictaria does not undo writes already made in Immich.
+
 ## Upgrading to v1.3.1
 
 v1.3.1 changes only the wording of startup, backup and error messages.

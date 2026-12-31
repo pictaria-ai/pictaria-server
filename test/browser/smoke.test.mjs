@@ -2165,7 +2165,7 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       await page.evaluate(`
         formatCaptionWbStatus({ enabled: true, pending: 2, written: 48154, skipped: 78, failed: 1, lastError: null })
       `),
-      '2 queued · 48,154 synced · 78 left unchanged · 1 failed after retries',
+      '2 queued · 48,154 synced · 78 left unchanged · 1 failed',
       'caption writeback counters use clear photo-state language',
     );
     assert.equal(

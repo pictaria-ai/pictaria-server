@@ -13,6 +13,7 @@ import { ImmichApiError, ImmichClient } from './immich.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from './diagnostics.mjs';
 import { isImmichVersionSupported, parseImmichVersion } from './immichCompatibility.mjs';
 import { Repository } from './enrich/repository.mjs';
+import { PhotoWriters } from './enrich/photoWriters.mjs';
 import { ReviewService } from './enrich/reviewService.mjs';
 import { backfillAssetVisuals } from './enrich/visualBackfill.mjs';
 import { TagWriteCoordinator } from './enrich/tagWriteCoordinator.mjs';
@@ -139,12 +140,15 @@ let appliedTaxonomySource = config.taxonomyOverrideJson || '';
 let appliedLocationGroupsJson = JSON.stringify(config.insights.locationGroups ?? []);
 settingsStore.onApplied = () => {
   repo.setHistoryRetention({ runs: config.enrichHistoryRuns, logs: config.enrichHistoryLogs });
-  if (immich.baseUrl !== config.immichBaseUrl || immich.apiKey !== config.immichApiKey) {
-    enrichRunner.sourceChanged();
-  }
+  const connectionChanged = immich.baseUrl !== config.immichBaseUrl || immich.apiKey !== config.immichApiKey;
+  if (connectionChanged) enrichRunner.sourceChanged();
   for (const client of [immich, immichPingClient]) {
     client.baseUrl = config.immichBaseUrl;
     client.apiKey = config.immichApiKey;
+  }
+  if (connectionChanged) {
+    repo.writers.reset();
+    review.wakeSyncWorker();
   }
   immichPing = emptyImmichStatus();
   enrichScheduler.settingsChanged();
@@ -201,6 +205,7 @@ const immich = new ImmichClient({
   timeoutMs: config.requestTimeoutMs,
 });
 const tagWrites = new TagWriteCoordinator();
+repo.writers = new PhotoWriters(repo, immich);
 const review = new ReviewService({ repo, immich, taxonomy, config, tagWrites, log: (message) => console.log(`[Pictaria] ${message}`) });
 const captionWriteback = new CaptionWritebackService({ repo, immich, config, log: (message) => console.log(`[Pictaria] ${message}`) });
 const aiTagSync = new AiTagSyncService({ repo, immich, review, tagWrites, config, log: message => console.log(`[Pictaria] ${message}`) });

@@ -1921,6 +1921,7 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const json = value => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+    if (req.method === 'GET' && pathname === '/api/server/version') return json({ major: 3, minor: 4, patch: 0 });
     // Saving any setting nudges the existing Insights sweep, which pages
     // the people directory. Do not permit any per-photo recognition fetch.
     if (req.url === '/api/people?page=1&size=500&withHidden=false') return json({ people: [], total: 0, hasNextPage: false });
@@ -2004,7 +2005,7 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
   await assertIdle();
   const { upgrade } = JSON.parse(readFileSync(join(dir, 'persistent-state.json')));
   assert.equal(upgrade.recoveryPoint.fromStateVersion, 28);
-  assert.equal(upgrade.stateVersion, 29);
+  assert.equal(upgrade.stateVersion, 30);
   assert.deepEqual(calls, []);
   assert.deepEqual(downloads, []);
   const run = await request('/api/enrich/run', 'POST', { assetIds: ids, sendToCurate: true });

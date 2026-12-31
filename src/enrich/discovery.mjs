@@ -48,7 +48,7 @@ function normalize(asset, partition) {
     || !['timeline', 'archive', 'hidden', 'locked'].includes(visibility)
     || typeof asset.isTrashed !== 'boolean';
   const taken = takenMs === null ? '' : new Date(takenMs).toISOString();
-  return { id: asset.id, taken, updated, uncertain, inferredVisibility,
+  return { id: asset.id, ownerId: asset.ownerId, taken, updated, uncertain, inferredVisibility,
     eligible: !uncertain && asset.type === 'IMAGE' && visibility === 'timeline' && asset.isTrashed === false ? 1 : 0 };
 }
 
@@ -149,6 +149,7 @@ export class EnrichDiscovery {
           DO UPDATE SET taken_at=excluded.taken_at,updated_at=excluded.updated_at,eligible=excluded.eligible
           WHERE excluded.updated_at >= enrich_inventory_stage.updated_at`);
         for (const row of rows) {
+          this.repo.rememberOwner(row.id, row.ownerId);
           insert.run(row.id, row.taken, row.updated, row.eligible);
           scan.maxUpdated = Math.max(scan.maxUpdated ?? row.updated, row.updated);
         }
@@ -159,7 +160,10 @@ export class EnrichDiscovery {
           this.db.exec(`INSERT INTO enrich_inventory SELECT * FROM enrich_inventory_stage WHERE true
             ON CONFLICT(asset_id) DO UPDATE SET taken_at=excluded.taken_at,updated_at=excluded.updated_at,eligible=excluded.eligible
             WHERE excluded.updated_at > enrich_inventory.updated_at`);
-          if (scan.kind === 'full') state.fullAt = this.now();
+          if (scan.kind === 'full') {
+            state.fullAt = this.now();
+            this.repo.recoverWaiting();
+          }
           // Full scans contain only timeline images. Keep a later watermark
           // already observed in another visibility partition, including when
           // the entire timeline has since been emptied.
@@ -203,6 +207,7 @@ export class EnrichDiscovery {
       this.diagnostics.validated++;
       const current = asset ? normalize(asset) : null;
       if (current && current.id !== row.asset_id) throw new Error('Immich returned the wrong discovery asset.');
+      if (current) this.repo.rememberOwner(current.id, current.ownerId);
       if (current?.uncertain && !this.warnedValidationMetadata) {
         this.log('Library discovery: excluding photos with uncertain eligibility during live validation.');
         this.warnedValidationMetadata = true;

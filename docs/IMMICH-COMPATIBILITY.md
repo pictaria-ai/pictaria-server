@@ -67,6 +67,27 @@ The Frame and Server use separate Immich API keys with different permissions:
 Granting Immich's **All** option works, but grants more access than either
 product needs.
 
+### Identifying the key's account
+
+On Immich 4 and later, Server can read a photo through Partner Sharing or
+a shared album without being allowed to change it. For library searches,
+turn on each sharing partner in the main account's timeline. An album
+alone does not add its photos to library searches.
+
+The optional `user.read` permission lets Server ask Immich which account
+owns the key. Without it, Server can use an album owned by that account
+or check tag access on an available photo. Server keeps only the account
+ID in memory and checks again after a restart, key change or address change.
+No extra key is needed. Keep the Server and Pictaria Frame keys on the same
+account so Frame sees that account's decision tags.
+
+If the account remains unknown, Enrich and Curate say “Pictaria can't tell
+which Immich account its key belongs to. Add the user.read permission to
+the key.” This is especially useful for an account with no photos or albums
+of its own. Until identification succeeds, Server continues trying writes
+with the configured key. It retries identification at most once a minute
+while there is work. Older Immich versions keep the previous queue behavior.
+
 ### Replacing or rotating an API key
 
 After replacing or rotating the Server's key in Immich, save the new value in

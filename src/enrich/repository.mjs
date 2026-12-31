@@ -10,7 +10,8 @@ import { sanitizeDiagnostic } from '../diagnostics.mjs';
 import { validateAssetBatch } from './assetBatch.mjs';
 import { EnrichTimingStore, TIMING_SCHEMA } from './timing.mjs';
 import { historyRetention } from './historyRetention.mjs';
-import { AiTagSyncStore, AI_TAG_SYNC_SCHEMA } from './aiTagSyncStore.mjs';
+import { ownerId } from './photoWriters.mjs';
+import { AiTagSyncStore, AI_TAG_SYNC_SCHEMA, queueCounts } from './aiTagSyncStore.mjs';
 import { PHOTO_NOT_SHOWN } from './missingPhoto.mjs';
 import { DISCOVERY_SCHEMA } from './discovery.mjs';
 import { matchingRun, workEligibility } from './eligibility.mjs';
@@ -543,6 +544,14 @@ const ENRICH_MIGRATIONS = [
       }
     },
   },
+  {
+    version: 24,
+    up(db) {
+      for (const table of ['assets', 'ai_tag_sync', 'caption_writeback', 'pending_sync_jobs']) {
+        addColumnIfMissing(db, table, 'owner_id', "TEXT NOT NULL DEFAULT ''");
+      }
+    },
+  },
 ];
 
 // The review projection of a normalized output: exactly the fields the
@@ -626,7 +635,7 @@ export class Repository {
     preparePrivateDatabasePath(this.databasePath);
     this.db = new DatabaseSync(this.databasePath);
     this.timings = new EnrichTimingStore(this.db);
-    this.aiTagSync = new AiTagSyncStore(this.db);
+    this.aiTagSync = new AiTagSyncStore(this.db, () => this.mainUser);
     this.aiLimits = new ProviderLimits(this);
     this.decisions = new DecisionRepository(this);
     this.historyRetention = historyRetention();
@@ -652,6 +661,18 @@ export class Repository {
         hadCaptionIndex: tableExists(db, 'caption_index'),
       }),
     });
+    // Earlier migrations execute the base schema against old tables before
+    // owner_id exists. Install these only after all migrations have run.
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_ai_tag_sync_owner ON ai_tag_sync(status,owner_id,updated_at,asset_id);
+      CREATE INDEX IF NOT EXISTS idx_caption_writeback_owner ON caption_writeback(status,owner_id,updated_at,attempts,asset_id);
+      CREATE INDEX IF NOT EXISTS idx_sync_jobs_owner ON pending_sync_jobs(owner_id,dead_at,id);
+      CREATE TRIGGER IF NOT EXISTS fill_queue_owner AFTER UPDATE OF owner_id ON assets
+      WHEN OLD.owner_id='' AND NEW.owner_id<>'' BEGIN
+        UPDATE ai_tag_sync SET owner_id=NEW.owner_id WHERE asset_id=NEW.asset_id;
+        UPDATE caption_writeback SET owner_id=NEW.owner_id WHERE asset_id=NEW.asset_id;
+      END;
+    `);
     for (const index of ACTIVITY_HISTORY_INDEXES) {
       // A few synthetic pre-v1 fixtures intentionally carry only the columns
       // needed by their historical feature. Keep those readable and let the
@@ -737,6 +758,43 @@ export class Repository {
     }
   }
 
+  get mainUser() { return this.writers?.mainUser ?? ''; }
+
+  assetOwner(id) {
+    return this.db.prepare('SELECT owner_id FROM assets WHERE asset_id=?').get(id)?.owner_id ?? '';
+  }
+
+  ownerSamples() {
+    // Frame and caption jobs can refer to photos outside the inventory.
+    // Only take an ID from a valid job, never replay its stored patch.
+    return this.db.prepare(`SELECT MIN(asset_id) AS id,owner_id AS owner FROM (
+        SELECT asset_id,owner_id FROM assets WHERE owner_id<>'' AND missing_since IS NULL
+        UNION ALL SELECT asset_id,owner_id FROM caption_writeback WHERE owner_id<>''
+        UNION ALL SELECT CASE WHEN length(asset_ids_json)<=? AND json_valid(asset_ids_json)
+          THEN json_extract(asset_ids_json,'$[0]') END,owner_id FROM pending_sync_jobs WHERE owner_id<>''
+      ) WHERE typeof(asset_id)='text' GROUP BY owner_id`).all(MAX_SYNC_JOB_ASSET_IDS_BYTES);
+  }
+
+  rememberOwner(id, value) {
+    const owner = ownerId(value);
+    if (owner) {
+      this.fillOwner ??= this.db.prepare("UPDATE assets SET owner_id=? WHERE asset_id=? AND owner_id=''");
+      this.fillOwner.run(owner, id);
+    }
+    return owner;
+  }
+
+  recoverWaiting() {
+    const user = this.mainUser;
+    if (!user) return;
+    this.transaction(() => {
+      for (const table of ['ai_tag_sync', 'caption_writeback']) {
+        this.db.prepare(`UPDATE ${table} SET status='pending',attempts=0,last_error=NULL
+          WHERE status='failed' AND owner_id NOT IN ('',?)`).run(user);
+      }
+    });
+  }
+
   upsertAsset(asset) {
     // Discovery also sees unlisted photos. Only review members need a
     // second write and a transaction to keep both updates atomic.
@@ -752,10 +810,11 @@ export class Repository {
           INSERT INTO assets (
             asset_id, original_path, checksum, file_created_at, file_modified_at,
             width, height, mime_type, immich_updated_at, thumbhash, duplicate_id,
-            first_seen_at, last_seen_at
+            first_seen_at, last_seen_at, owner_id
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(asset_id) DO UPDATE SET
+            owner_id=COALESCE(NULLIF(assets.owner_id,''),excluded.owner_id),
             original_path=excluded.original_path,
             checksum=excluded.checksum,
             file_created_at=excluded.file_created_at,
@@ -784,9 +843,12 @@ export class Repository {
           asset.duplicateId ?? null,
           now,
           now,
+          ownerId(asset.ownerId),
           Number(Object.hasOwn(asset, 'thumbhash')),
           Number(Object.hasOwn(asset, 'duplicateId')),
         );
+      // Caption rows can predate the asset itself (no foreign key).
+      if (ownerId(asset.ownerId)) this.rememberCaptionOwner(asset.id, asset.ownerId);
       if (observe) this.decisions.observeAvailability(asset);
     };
     return observe ? this.transaction(write) : write();
@@ -1381,9 +1443,9 @@ export class Repository {
   // A slice search shows that a photo exists, where it is and when it was
   // taken. Which of these photos are stored differently, and how?
   changedAssets(assets) {
-    const find = this.db.prepare('SELECT original_path, file_created_at, missing_since FROM assets WHERE asset_id = ?');
-    return assets.map((asset) => ({ ...asset, stored: find.get(asset.id) })).filter(({ originalPath, fileCreatedAt, stored }) => (
-      !stored || stored.missing_since !== null
+    const find = this.db.prepare('SELECT original_path, file_created_at, missing_since, owner_id FROM assets WHERE asset_id = ?');
+    return assets.map((asset) => ({ ...asset, stored: find.get(asset.id) })).filter(({ originalPath, fileCreatedAt, ownerId: owner, stored }) => (
+      !stored || stored.missing_since !== null || (!stored.owner_id && ownerId(owner))
       || (originalPath ?? stored.original_path) !== stored.original_path
       || (fileCreatedAt ?? stored.file_created_at) !== stored.file_created_at
     ));
@@ -1397,9 +1459,10 @@ export class Repository {
     const now = utcNow();
     const refresh = this.db.prepare(
       `
-      INSERT INTO assets (asset_id, original_path, file_created_at, first_seen_at, last_seen_at)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO assets (asset_id, original_path, file_created_at, first_seen_at, last_seen_at, owner_id)
+      VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(asset_id) DO UPDATE SET
+        owner_id=COALESCE(NULLIF(assets.owner_id,''),excluded.owner_id),
         original_path=COALESCE(excluded.original_path, assets.original_path),
         file_created_at=COALESCE(excluded.file_created_at, assets.file_created_at),
         missing_since=NULL,
@@ -1408,9 +1471,9 @@ export class Repository {
       `,
     );
     this.transaction(() => {
-      for (const { id, originalPath, fileCreatedAt, stored } of assets) {
+      for (const { id, originalPath, fileCreatedAt, stored, ownerId: owner } of assets) {
         refresh.run(
-          id, originalPath, fileCreatedAt, now, now,
+          id, originalPath, fileCreatedAt, now, now, ownerId(owner),
           stored?.original_path ?? null, stored?.file_created_at ?? null, stored?.missing_since ?? null,
         );
       }
@@ -1468,6 +1531,19 @@ export class Repository {
 
   // --- Caption writeback queue (captions → Immich descriptions) ---
 
+  hasCaptionWork() {
+    return Boolean(this.db.prepare("SELECT 1 FROM caption_writeback WHERE status IN ('pending','failed') LIMIT 1").get());
+  }
+
+  captionOwner(id) {
+    return this.db.prepare('SELECT owner_id FROM caption_writeback WHERE asset_id=?').get(id)?.owner_id ?? '';
+  }
+
+  rememberCaptionOwner(id, value) {
+    const owner = ownerId(value);
+    if (owner) this.db.prepare("UPDATE caption_writeback SET owner_id=? WHERE asset_id=? AND owner_id=''").run(owner, id);
+  }
+
   // (Re-)queue assets for description writeback. A row that already exists
   // is reset to pending — the worker re-checks against Immich, so this is
   // always safe: human text is re-detected and re-skipped, unchanged
@@ -1476,10 +1552,11 @@ export class Repository {
     const now = utcNow();
     const upsert = this.db.prepare(
       `
-      INSERT INTO caption_writeback (asset_id, status, attempts, updated_at)
-      VALUES (?, 'pending', 0, ?)
+      INSERT INTO caption_writeback (asset_id, status, attempts, updated_at, owner_id)
+      VALUES (?, 'pending', 0, ?, COALESCE((SELECT owner_id FROM assets WHERE asset_id=?),''))
       ON CONFLICT(asset_id) DO UPDATE
-        SET status = 'pending', attempts = 0, last_error = NULL, updated_at = excluded.updated_at
+        SET owner_id=COALESCE(NULLIF(caption_writeback.owner_id,''),excluded.owner_id),
+            status = 'pending', attempts = 0, last_error = NULL, updated_at = excluded.updated_at
         WHERE caption_writeback.status != 'pending'
       `,
     );
@@ -1487,7 +1564,7 @@ export class Repository {
     this.transaction(() => {
       for (const assetId of assetIds) {
         if (typeof assetId === 'string' && assetId) {
-          queued += Number(upsert.run(assetId, now).changes);
+          queued += Number(upsert.run(assetId, now, assetId).changes);
         }
       }
     });
@@ -1505,8 +1582,9 @@ export class Repository {
       const inserted = this.db
         .prepare(
           `
-          INSERT OR IGNORE INTO caption_writeback (asset_id, status, attempts, updated_at)
-          SELECT asset_id, 'pending', 0, ? FROM caption_index WHERE caption != ''
+          INSERT OR IGNORE INTO caption_writeback (asset_id, status, attempts, updated_at, owner_id)
+          SELECT ci.asset_id, 'pending', 0, ?, COALESCE(a.owner_id,'')
+          FROM caption_index ci LEFT JOIN assets a ON a.asset_id=ci.asset_id WHERE ci.caption != ''
           `,
         )
         .run(now);
@@ -1543,16 +1621,12 @@ export class Repository {
   // a library-sized queue that's minutes, done once per small batch it's
   // milliseconds.
   captionWritebackNext(limit = 10) {
-    const rows = this.db
-      .prepare(
-        `
-        SELECT asset_id, attempts, written_description FROM caption_writeback
-        WHERE status = 'pending'
-        ORDER BY updated_at, attempts, asset_id
-        LIMIT ?
-        `,
-      )
-      .all(Math.max(1, Number(limit) || 10));
+    const user = this.mainUser;
+    const select = `SELECT asset_id, attempts, written_description, updated_at FROM caption_writeback
+      WHERE status='pending'`;
+    const ranges = user ? `${select} AND owner_id='' UNION ALL ${select} AND owner_id=?` : select;
+    const rows = this.db.prepare(`${ranges} ORDER BY updated_at, attempts, asset_id LIMIT ?`)
+      .all(...(user ? [user] : []), Math.max(1, Number(limit) || 10));
     if (rows.length === 0) {
       return [];
     }
@@ -1611,15 +1685,7 @@ export class Repository {
   }
 
   captionWritebackCounts() {
-    const counts = { pending: 0, written: 0, skipped: 0, failed: 0 };
-    for (const row of this.db
-      .prepare('SELECT status, COUNT(*) AS count FROM caption_writeback GROUP BY status')
-      .all()) {
-      if (row.status in counts) {
-        counts[row.status] = Number(row.count);
-      }
-    }
-    return counts;
+    return queueCounts(this.db, 'caption_writeback', this.mainUser);
   }
 
   // Coverage signals for the Insights browser: which of these photos are
@@ -1806,9 +1872,9 @@ export class Repository {
 
   // Applies a manual review decision locally and enqueues its Immich sync job
   // in one transaction, so decisions and their pushes can never diverge.
-  recordDecision({ assetIds, addTags, removeTags, action, revision }) {
+  recordDecision({ assetIds, addTags, removeTags, action, revision, owner }) {
     return this.transaction(() => {
-      const jobId = this.enqueueDecisionSync({ assetIds, addTags, removeTags, action });
+      const jobId = this.enqueueDecisionSync({ assetIds, addTags, removeTags, action, owner });
       this.#applyManualFrameTags(assetIds, addTags, removeTags, action, utcNow());
       this.decisions.recordIntent(assetIds, addTags, removeTags, revision);
       this.#pruneManualOverrideHistoryIfDue();
@@ -1816,17 +1882,20 @@ export class Repository {
     });
   }
 
-  enqueueDecisionSync({ assetIds, addTags, removeTags, action }) {
-    const queuedRefs = Number(this.db.prepare(`SELECT COALESCE(SUM(
+  enqueueDecisionSync({ assetIds, addTags, removeTags, action, owner = assetIds.length === 1 ? this.assetOwner(assetIds[0]) : '' }) {
+    const user = this.mainUser;
+    const waiting = user && owner && user !== owner;
+    const queuedRefs = waiting ? 0 : this.db.prepare(`SELECT COALESCE(SUM(
       CASE WHEN json_valid(asset_ids_json) THEN json_array_length(asset_ids_json) ELSE ? END
-    ), 0) AS count FROM pending_sync_jobs`).get(MAX_PENDING_SYNC_ASSET_REFS)?.count ?? 0);
-    if (queuedRefs + assetIds.length > MAX_PENDING_SYNC_ASSET_REFS) {
+    ), 0) AS count FROM pending_sync_jobs ${user ? "WHERE owner_id IN ('',?)" : ''}`)
+      .get(MAX_PENDING_SYNC_ASSET_REFS, ...(user ? [user] : [])).count;
+    if (!waiting && queuedRefs + assetIds.length > MAX_PENDING_SYNC_ASSET_REFS) {
       const error = new Error('The review sync backlog is full. Wait for pending work or dismiss failed jobs, then retry.');
       error.code = 'review_sync_backlog_full'; error.status = 409; throw error;
     }
     return Number(this.db.prepare(`INSERT INTO pending_sync_jobs
-      (action,asset_ids_json,add_tags_json,remove_tags_json,attempts,created_at) VALUES(?,?,?,?,0,?)`)
-      .run(action,JSON.stringify(assetIds),JSON.stringify(addTags),JSON.stringify(removeTags),utcNow()).lastInsertRowid);
+      (action,asset_ids_json,add_tags_json,remove_tags_json,attempts,created_at,owner_id) VALUES(?,?,?,?,0,?,?)`)
+      .run(action,JSON.stringify(assetIds),JSON.stringify(addTags),JSON.stringify(removeTags),utcNow(),owner).lastInsertRowid);
   }
 
   setManualFrameTags({ assetIds, addTags, removeTags, action }) {
@@ -1890,17 +1959,56 @@ export class Repository {
     // Every selected field is bounded or converted by the SQL projection
     // before the driver materializes it. This remains a pure read: the worker
     // owns the logged dead-letter transition for invalid envelopes.
+    const user = this.mainUser;
+    const head = `SELECT id FROM pending_sync_jobs WHERE dead_at IS NULL`;
+    const choices = user ? `${head} AND owner_id='' UNION ALL ${head} AND owner_id=?` : head;
     const row = this.db.prepare(`
-      SELECT ${SYNC_JOB_ROW_PROJECTION}
-      FROM pending_sync_jobs
-      WHERE dead_at IS NULL
-      ORDER BY id
-      LIMIT 1
-    `).get();
+      SELECT ${SYNC_JOB_ROW_PROJECTION} FROM pending_sync_jobs
+      WHERE id = (${choices} ORDER BY id LIMIT 1)
+    `).get(...(user ? [user] : []));
     if (row === undefined) {
       return null;
     }
     return syncJobFromRow(row);
+  }
+
+  rememberJobOwner(jobId, owner, size) {
+    this.db.prepare(`UPDATE pending_sync_jobs SET owner_id=?
+      WHERE id=? AND owner_id='' AND json_array_length(asset_ids_json)=?`).run(ownerId(owner), jobId, size);
+  }
+
+  syncJobOwner(jobId) {
+    if (jobId == null) return '';
+    return this.db.prepare('SELECT owner_id FROM pending_sync_jobs WHERE id=?').get(jobId)?.owner_id ?? '';
+  }
+
+  // Only the slice just read has trustworthy ownership. Preserve unseen
+  // members, the operation link and the original action, even at capacity.
+  splitSyncJob(jobId, byOwner) {
+    return this.transaction(() => {
+      const job = this.db.prepare('SELECT asset_ids_json FROM pending_sync_jobs WHERE id=?').get(jobId);
+      if (!job) return;
+      const ids = JSON.parse(job.asset_ids_json);
+      const moved = new Set();
+      for (const [owner, members] of byOwner) {
+        if (!owner || !members.length) continue;
+        if (members.length === ids.length) {
+          this.db.prepare('UPDATE pending_sync_jobs SET owner_id=? WHERE id=?').run(owner, jobId);
+          return;
+        }
+        const result = this.db.prepare(`INSERT INTO pending_sync_jobs
+          (action,asset_ids_json,add_tags_json,remove_tags_json,attempts,created_at,owner_id)
+          SELECT action,?,add_tags_json,remove_tags_json,0,created_at,? FROM pending_sync_jobs WHERE id=?`)
+          .run(JSON.stringify(members), owner, jobId);
+        this.db.prepare(`INSERT INTO decision_sync_links(job_id,operation_id)
+          SELECT ?,operation_id FROM decision_sync_links WHERE job_id=?`).run(result.lastInsertRowid, jobId);
+        for (const id of members) moved.add(id);
+      }
+      const remaining = ids.filter(id => !moved.has(id));
+      if (remaining.length) this.db.prepare('UPDATE pending_sync_jobs SET asset_ids_json=? WHERE id=?')
+        .run(JSON.stringify(remaining), jobId);
+      else this.completeSyncJob(jobId);
+    });
   }
 
   completeSyncJob(jobId) {
@@ -1953,8 +2061,8 @@ export class Repository {
         return;
       }
       const insert = this.db.prepare(`INSERT INTO pending_sync_jobs
-        (action,asset_ids_json,add_tags_json,remove_tags_json,attempts,created_at,last_error,dead_at)
-        SELECT action,?,add_tags_json,remove_tags_json,attempts+1,created_at,?,?
+        (action,asset_ids_json,add_tags_json,remove_tags_json,attempts,created_at,last_error,dead_at,owner_id)
+        SELECT action,?,add_tags_json,remove_tags_json,attempts+1,created_at,?,?,owner_id
         FROM pending_sync_jobs WHERE id=?`);
       const link = this.db.prepare(`INSERT INTO decision_sync_links(job_id,operation_id)
         SELECT ?,operation_id FROM decision_sync_links WHERE job_id=?`);
@@ -1998,8 +2106,17 @@ export class Repository {
   }
 
   pendingSyncJobCount() {
-    const row = this.db.prepare('SELECT COUNT(*) AS count FROM pending_sync_jobs WHERE dead_at IS NULL').get();
-    return Number(row?.count ?? 0);
+    const user = this.mainUser;
+    return this.db.prepare(`SELECT COUNT(*) AS count FROM pending_sync_jobs WHERE dead_at IS NULL
+      ${user ? "AND owner_id IN ('',?)" : ''}`).get(...(user ? [user] : [])).count;
+  }
+
+  waitingDecisionCount() {
+    const user = this.mainUser;
+    if (!user) return 0;
+    return this.db.prepare(`SELECT COALESCE(SUM(CASE WHEN json_valid(asset_ids_json)
+      THEN json_array_length(asset_ids_json) ELSE 0 END),0) AS n FROM pending_sync_jobs
+      WHERE dead_at IS NULL AND owner_id NOT IN ('',?)`).get(user).n;
   }
 
   deadSyncJobCount() {

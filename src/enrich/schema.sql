@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS assets (
   -- explicit restore does. Local-only; nothing is written to Immich.
   enrich_discarded_at TEXT,
   first_seen_at TEXT NOT NULL,
-  last_seen_at TEXT NOT NULL
+  last_seen_at TEXT NOT NULL,
+  owner_id TEXT NOT NULL DEFAULT ''
 );
 
 -- Deduplicated, non-secret Enrich inputs. Kept as long as any processing
@@ -91,7 +92,8 @@ CREATE TABLE IF NOT EXISTS pending_sync_jobs (
   last_error TEXT,
   created_at TEXT NOT NULL,
   -- Dead-lettered jobs stay for inspection/retry but never block the queue.
-  dead_at TEXT
+  dead_at TEXT,
+  owner_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_processing_runs_asset_id ON processing_runs(asset_id);
@@ -179,7 +181,8 @@ CREATE TABLE IF NOT EXISTS caption_writeback (
   written_description TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  owner_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_caption_writeback_status ON caption_writeback(status);
 

@@ -1095,6 +1095,11 @@ el('refActPop').addEventListener('click', (e) => { if (e.target === el('refActPo
 function renderSync(sync) {
   const pill = el('syncPill');
   if (!sync) return;
+  const waiting = el('syncWaiting');
+  waiting.hidden = !sync.waiting && !sync.needsUserRead;
+  waiting.textContent = sync.needsUserRead
+    ? "Pictaria can't tell which Immich account its key belongs to. Add the user.read permission to the key."
+    : sync.waiting ? `${sync.waiting.toLocaleString('en-US')} ${sync.waiting === 1 ? 'decision is' : 'decisions are'} saved in Pictaria only. The photos belong to another Immich account.` : '';
   const dead = sync.dead ?? 0;
   pill.onclick = null;
   pill.style.cursor = '';
@@ -1130,7 +1135,7 @@ function renderSync(sync) {
       try {
         const status = await api('/api/review/sync-status');
         renderSync(status);
-        if (!status.pending && !status.lastError && !(status.dead ?? 0)) {
+        if (!status.pending) {
           clearInterval(state.syncPolling);
           state.syncPolling = null;
         }

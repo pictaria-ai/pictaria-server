@@ -2,7 +2,7 @@ import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { ImmichApiError, isSystemicImmichError } from '../immich.mjs';
 import { PHOTO_NOT_SHOWN, readPhoto } from './missingPhoto.mjs';
-import { captureClient } from './runConfiguration.mjs';
+import { beginPhotoWrite, refusedOtherOwner } from './photoWriters.mjs';
 
 // Opt-in writeback of enrichment captions into Immich's description field,
 // so photos become searchable in Immich itself by what's actually in them.
@@ -49,6 +49,7 @@ export class CaptionWritebackService {
       enabled: Boolean(this.config.enrichEnabled && this.config.captionWriteback),
       paused: !this.config.enrichEnabled,
       ...this.repo.captionWritebackCounts(),
+      needsUserRead: Boolean(this.repo.writers?.needsPermission),
       lastError: this._lastError,
     };
   }
@@ -112,6 +113,9 @@ export class CaptionWritebackService {
         await this.#sleep(IDLE_POLL_MS);
         continue;
       }
+      if (this.repo.writers && !this.repo.mainUser && this.repo.hasCaptionWork()) {
+        await beginPhotoWrite(this.repo, this.immich);
+      }
       const batch = this.repo.captionWritebackNext(BATCH_SIZE);
       if (batch.length === 0) {
         await this.#sleep(IDLE_POLL_MS);
@@ -146,6 +150,8 @@ export class CaptionWritebackService {
 
   async pushOne(item) {
     if (!this.config.enrichEnabled || !this.config.captionWriteback) return;
+    const write = await beginPhotoWrite(this.repo, this.immich);
+    if (!write.current() || !write.forOwner(this.repo.captionOwner(item.assetId))) return;
     const caption = typeof item.caption === 'string' ? item.caption.trim() : '';
     if (!caption) {
       this.repo.captionWritebackMark(item.assetId, { status: 'skipped', note: 'no caption' });
@@ -156,23 +162,22 @@ export class CaptionWritebackService {
     // caption asks and writes to one Immich only, and stays queued if Settings
     // has moved on before the write, as it does when writing is paused or
     // shutdown has started.
-    const { baseUrl, apiKey } = this.immich;
-    const immich = captureClient(this.immich);
+    const immich = write.client;
     const mayWrite = () => this.config.enrichEnabled && this.config.captionWriteback && !this._stopRequested
-      && this.immich.baseUrl === baseUrl && this.immich.apiKey === apiKey;
+      && write.current();
 
     const method = await immich.assetUpdateMethod();
     try {
-      await this.#writeCaption(item, caption, { immich, method, mayWrite });
+      await this.#writeCaption(item, caption, { write, immich, method, mayWrite });
     } catch (error) {
       if (!refusesPatch(error)) throw error;
       // Nothing was written. PUT is a new write, so it starts with a new look
       // at the description.
-      await this.#writeCaption(item, caption, { immich, method: 'PUT', mayWrite, repeated: true });
+      await this.#writeCaption(item, caption, { write, immich, method: 'PUT', mayWrite, repeated: true });
     }
   }
 
-  async #writeCaption(item, caption, { immich, method, mayWrite, repeated = false }) {
+  async #writeCaption(item, caption, { write, immich, method, mayWrite, repeated = false }) {
     if (!mayWrite()) return;
     let photo;
     try {
@@ -189,6 +194,9 @@ export class CaptionWritebackService {
       this.repo.captionWritebackMark(item.assetId, { status: 'skipped', note: PHOTO_NOT_SHOWN });
       return;
     }
+    const owner = this.repo.rememberOwner(item.assetId, asset.ownerId);
+    this.repo.rememberCaptionOwner(item.assetId, owner);
+    if (!write.forOwner(owner || this.repo.captionOwner(item.assetId))) return;
     const current = String(asset?.exifInfo?.description ?? '').trim();
     if (current === caption) {
       // Already says what we'd write (e.g. from an earlier install).
@@ -200,7 +208,13 @@ export class CaptionWritebackService {
       return;
     }
 
-    await immich.updateAsset(item.assetId, { description: caption }, { method });
+    try {
+      await immich.updateAsset(item.assetId, { description: caption }, { method });
+    } catch (error) {
+      if (!await refusedOtherOwner(error, write, item.assetId)) throw error;
+      this.repo.captionWritebackMark(item.assetId, { status: 'failed', note: 'This photo belongs to another Immich account.' });
+      return;
+    }
     this.repo.captionWritebackMark(item.assetId, { status: 'written', writtenDescription: caption });
     this._sessionWritten += 1;
     if (this._sessionWritten % 500 === 0) {

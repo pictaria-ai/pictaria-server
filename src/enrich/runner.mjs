@@ -1,5 +1,6 @@
 import { AiConnectionPaused } from '../ai/connections.mjs';
 import { timingErrorKind } from './timing.mjs';
+import { beginPhotoWrite } from './photoWriters.mjs';
 import { EnrichDiscovery } from './discovery.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -635,8 +636,19 @@ async function executeBatch({
   }
 
   if (applyTags && !dryRun) {
-    await syncTagDecisions(immich, assetDecisions);
-    log('applied mapped tags to Immich');
+    // Standalone callers can still opt into inline publication. The Server
+    // normally uses only the outbox. Keep inaccessible work there as well.
+    const write = await beginPhotoWrite(repo, immich);
+    const writable = {};
+    for (const [id, decisions] of Object.entries(assetDecisions)) {
+      if (write.current() && write.forOwner(repo.assetOwner(id))) writable[id] = decisions;
+      else if (!syncAiTags) {
+        const run = repo.db.prepare('SELECT run_id FROM latest_success WHERE asset_id=?').get(id);
+        if (run) repo.aiTagSync.enqueue(id, run.run_id);
+      }
+    }
+    await syncTagDecisions(write.client, writable);
+    log('finished the writable tag requests');
   } else if (syncAiTags) {
     log('AI tag sync continues in the background; see Immich tag sync on Enrich.');
   } else {
