@@ -31,7 +31,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.3.1 # replace with the release you are installing
+PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -52,7 +52,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.3.1` uses image tag `1.3.1`). Next, make a
+source release you selected (`v1.4.0` uses image tag `1.4.0`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -79,7 +79,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.3.1 # replace with the release you are installing
+PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose build --no-cache && docker compose up -d
@@ -126,7 +126,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.3.1 # replace with the release you are installing
+PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -287,7 +287,10 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
-## Photo ownership (Unreleased)
+## Upgrading to v1.4.0
+
+If you are upgrading from v1.2.7 or earlier, read the
+[v1.3.0 upgrade notes](#upgrading-to-v130) before you start.
 
 From 1.3.1, Enrich moves from schema **23** to **24** and persistent
 state from **29** to **30**. Settings stay at **12**. Allow room for the
