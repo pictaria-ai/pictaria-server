@@ -70,6 +70,10 @@ else waits on them.
   them off. It's in the recommended list so switching them on later
   never means re-creating the key — with a 14-box key, an enabled
   write-back fails as 403s in the log until you add the permission.
+  On Immich 4 or later, `user.read` is optional. It lets Server identify
+  the key's account even when it owns no photos or albums. See
+  [how Server identifies the account](IMMICH-COMPATIBILITY.md#identifying-the-keys-account).
+
   Granting **All** works too, if you'd rather not pick boxes. The permission
   checklist was verified against Immich v2.7.5, v3.1.0 and v4.0.1; if a
   future Immich renames a permission, the symptom is a clean 403 in the

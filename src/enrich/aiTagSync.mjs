@@ -1,4 +1,5 @@
 import { ImmichApiError, isSystemicImmichError } from '../immich.mjs';
+import { beginPhotoWrite } from './photoWriters.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { PHOTO_NOT_SHOWN, UnclearPhotoAnswerError, readPhoto, reportsPhotoMissing } from './missingPhoto.mjs';
@@ -17,7 +18,7 @@ export class AiTagSyncService {
     this.waker = null;
   }
 
-  status() { return { ...this.store.status(), paused: !this.config.enrichEnabled }; }
+  status() { return { ...this.store.status(), needsUserRead: Boolean(this.repo.writers?.needsPermission), paused: !this.config.enrichEnabled }; }
   retry() { const n = this.store.retry(); this.wake(); return n; }
   wake() { this.waker?.(); }
   start() {
@@ -50,10 +51,12 @@ export class AiTagSyncService {
   }
 
   async tick() {
-    if (!this.config.enrichEnabled || this.store.status().retryAfter > Date.now()) return false;
-    if (!this.store.next(1).length) return false;
+    if (!this.config.enrichEnabled || this.store.retryAfter() > Date.now()) return false;
+    if (!this.store.next(1).length && !(this.repo.writers && !this.repo.mainUser && this.store.hasFailed())) return false;
+    const write = await beginPhotoWrite(this.repo, this.immich);
+    const immich = write.client;
     return this.tagWrites.run(async () => {
-      if (!this.config.enrichEnabled || this.stopped) return false;
+      if (!write.current() || !this.config.enrichEnabled || this.stopped) return false;
       // Choose and snapshot only AFTER acquiring the write boundary.
       const batch = this.store.next();
       if (!batch.length) return false;
@@ -82,7 +85,7 @@ export class AiTagSyncService {
           if (!this.store.current(item)) continue;
           attempted = item;
           let photo;
-          try { photo = await readPhoto(this.immich, item.assetId); }
+          try { photo = await readPhoto(immich, item.assetId); }
           catch (error) {
             if (!(error instanceof UnclearPhotoAnswerError)) throw error;
             // This photo waits behind the others. Read no further, but let the
@@ -96,6 +99,8 @@ export class AiTagSyncService {
             this.store.mark(item, 'skipped', PHOTO_NOT_SHOWN);
             continue;
           }
+          const owner = this.repo.rememberOwner(item.assetId, asset.ownerId) || this.repo.assetOwner(item.assetId);
+          if (!write.forOwner(owner)) continue;
           if (!Array.isArray(asset?.tags)) {
             throw new ImmichApiError('Immich did not expose asset tags. Enable Tags for the API-key account and grant tag.read, tag.create, and tag.asset.', 403);
           }
@@ -106,8 +111,8 @@ export class AiTagSyncService {
         stage = 'write';
         const assetIds = active.map(item => item.assetId);
         const localTagsByAsset = this.repo.loadAiTagsForSync(assetIds);
-        await this.review.syncAiTagsForAssets(assetIds, undefined, { localTagsByAsset, remoteAssets, refused });
-        await this.checkWrites(active, localTagsByAsset, refused, (item, error) => {
+        await this.review.syncAiTagsForAssets(assetIds, undefined, { immich, localTagsByAsset, remoteAssets, refused });
+        await this.checkWrites(write, active, localTagsByAsset, refused, (item, error) => {
           unconfirmed = this.diagnostic(error);
           this.store.wait(item, unconfirmed);
         });
@@ -133,14 +138,25 @@ export class AiTagSyncService {
   // that Immich reports as missing by then leaves the batch and waits behind
   // the others: its next round reads it first and decides. The rest is checked
   // without it.
-  async checkWrites(active, localTagsByAsset, refused, wait) {
+  async checkWrites(write, active, localTagsByAsset, refused, wait) {
     for (;;) {
       const assetIds = active.map(item => item.assetId).filter(assetId => !refused.has(assetId));
       if (!assetIds.length) return;
       try {
-        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, { localTagsByAsset, verifyAiRemovals: true, refused });
+        await this.review.verifyAndRepairTags({ assetIds, add: [], remove: [] }, {
+          immich: write.client, localTagsByAsset, verifyAiRemovals: true, refused,
+          checkOwner: (id, owner) => {
+            if (!owner) return;
+            this.repo.rememberOwner(id, owner);
+            if (!write.forOwner(owner)) {
+              throw Object.assign(new Error('Photo is waiting for its owner.'), { waitingId: id });
+            }
+          },
+        });
         return;
       } catch (error) {
+        const waiting = active.findIndex(item => item.assetId === error.waitingId);
+        if (waiting >= 0) { active.splice(waiting, 1); continue; }
         const gone = active.findIndex(item => reportsPhotoMissing(error, item.assetId));
         if (gone < 0) throw error;
         wait(...active.splice(gone, 1), error);

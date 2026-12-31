@@ -35,6 +35,38 @@ actions overlap on one photo, each writes only the tag changes that still
 apply. Frame can return after mutation while verification continues.
 Automatic AI-tag sync has its own queue and uses the same write coordination.
 
+### Photos from another Immich account
+
+Decisions apply to the whole household. On Immich 4 and later, Server
+groups each change by photo owner. It keeps decisions for other accounts
+in the queue until it has a key that can write them. Curate shows a separate
+count, for example “12 decisions are saved in Pictaria only. The photos belong to another Immich account.”
+Waiting does not use attempts or count against the limit of 10,000 photo
+references in writable jobs. The status of an operation can be `pending`,
+`waiting`, `failed`, `synced` or `superseded`. Retry a failed job to let
+Server separate its photos by owner. Only failed jobs can be dismissed.
+Dismissing one removes that job permanently.
+
+Server has to identify the key's account again after each restart or
+connection change. Until then, all jobs count toward the limit and use
+the usual retries. If Immich stays offline through a restart, check for
+parked jobs in Curate and retry them once the connection is back.
+
+For an identified other owner, Frame receives HTTP 502 with
+`decision_sync_pending` and displays the applicable message.
+
+- “Saved in Pictaria. Frame can't hide this photo yet, because it belongs to another Immich account.”
+- “Saved in Pictaria. It can't be marked in Immich, because the photo belongs to another Immich account.”
+
+Frame keeps the photo in rotation. Its hide list comes from the tags of its
+own account. Smart Albums that rely on those tags can still include the
+photo. For the main account, Frame can report success as soon as Immich
+reports adding a tag. If Immich reports zero changes, Server reads the
+photo to confirm the requested tags and, for Never show, the removal of
+`frame/eligible`. The background worker still checks and repairs later.
+
+### Unavailable photos
+
 If a photo returns from the trash or comes back online, try the action again.
 When a saved offline or trash flag would block a Curate decision, Undo,
 Favorite or Never show, the Server asks Immich about just the flagged photos.

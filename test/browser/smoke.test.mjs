@@ -1418,6 +1418,14 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     assert.ok(cardCount >= 3, `expected >= 3 cards, saw ${cardCount}`);
     // No active enrichment run means the stacks-may-change note stays hidden.
     assert.equal(await page.evaluate('document.getElementById("metaEnrich").hidden'), true);
+    assert.deepEqual(await page.evaluate(`(() => {
+      renderSync({ pending: 0, waiting: 12 });
+      const message = document.getElementById('syncWaiting');
+      const waiting = [message.hidden, message.textContent, state.syncPolling];
+      renderSync({ pending: 0, needsUserRead: true });
+      return [...waiting, message.textContent];
+    })()`), [false, '12 decisions are saved in Pictaria only. The photos belong to another Immich account.', null,
+      "Pictaria can't tell which Immich account its key belongs to. Add the user.read permission to the key."]);
   });
 
   await t.test('Curate offers one transient Undo for single photos and whole Stacks', async () => {
@@ -2165,9 +2173,13 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       await page.evaluate(`
         formatCaptionWbStatus({ enabled: true, pending: 2, written: 48154, skipped: 78, failed: 1, lastError: null })
       `),
-      '2 queued · 48,154 synced · 78 left unchanged · 1 failed after retries',
+      '2 queued · 48,154 synced · 78 left unchanged · 1 failed',
       'caption writeback counters use clear photo-state language',
     );
+    assert.equal(await page.evaluate('formatCaptionWbStatus({ enabled: true, waiting: 5310 })'),
+      '5,310 waiting: these photos belong to another Immich account.');
+    assert.match(await page.evaluate('formatCaptionWbStatus({ enabled: true, pending: 1, needsUserRead: true })'),
+      /Add the user\.read permission to the key\./);
     assert.equal(
       await page.evaluate('!!document.getElementById("f2-enrich-defaultProvider")'),
       false,

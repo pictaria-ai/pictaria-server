@@ -17,7 +17,7 @@ class Remote {
   async listTags() { return [...this.tags].map(value=>({id:value,value})); }
   async upsertTags(values) { values.forEach(t=>this.tags.add(t)); return values.map(value=>({id:value,value})); }
   async getAsset(assetId) { return {id:assetId,tags:[...(this.assets.get(assetId)??[])].map(value=>({id:value,value}))}; }
-  async tagAssetsBulk({assetIds,tagIds}) { this.calls.push(['add',assetIds,tagIds]); for(const id of assetIds) {const s=this.assets.get(id)??new Set();tagIds.forEach(t=>s.add(t));this.assets.set(id,s);} }
+  async tagAssetsBulk({assetIds,tagIds}) { this.calls.push(['add',assetIds,tagIds]); for(const id of assetIds) {const s=this.assets.get(id)??new Set();tagIds.forEach(t=>s.add(t));this.assets.set(id,s);} return {count:assetIds.length}; }
   async untagAssets({assetIds,tagId}) { this.calls.push(['remove',assetIds,[tagId]]); for(const id of assetIds)this.assets.get(id)?.delete(tagId); }
 }
 async function fixture(work) {
@@ -78,7 +78,7 @@ test('Frame replies after mutation while verification is blocked; the background
   // Immich accepts the write but initially drops it. The response must not
   // wait for the repair; success is still followed by real verification.
   const add=f.immich.tagAssetsBulk.bind(f.immich);let mutations=0;
-  f.immich.tagAssetsBulk=async p=>{mutations++;if(mutations<=2)return;return add(p);};
+  f.immich.tagAssetsBulk=async p=>{mutations++;if(mutations<=2)return {count:1};return add(p);};
   f.review.startSyncWorker();
   const request=f.review.frameDecision(assetId,action).then(r=>{result=r;replied=true;},e=>{failure=e;});
   try {
@@ -340,7 +340,7 @@ test('schema-13 pending/dead jobs adopt local latest intent once; upgrade and re
  await fixture(async f=>{f.seed();f.repo.recordDecision({assetIds:[IDS[0]],action:'approve',...{addTags:['frame/eligible'],removeTags:[]}});f.accept('frame_hide',IDS[0]);
  const old=f.repo.nextSyncJob();f.repo.deadLetterSyncJob(old.id,'old failure');
  f.repo.db.exec('DELETE FROM decision_intents; DELETE FROM decision_meta; PRAGMA user_version=13');const tags=local(f,IDS[0]);
- await f.restart();assert.equal(f.repo.db.prepare('PRAGMA user_version').get().user_version,23);assert.deepEqual(local(f,IDS[0]),tags);assert.equal(f.repo.deadSyncJobCount(),1);
+ await f.restart();assert.equal(f.repo.db.prepare('PRAGMA user_version').get().user_version,24);assert.deepEqual(local(f,IDS[0]),tags);assert.equal(f.repo.deadSyncJobCount(),1);
  f.repo.retryDeadSyncJobs(old.id);await f.drain();assert.ok(f.immich.assets.get(IDS[0]).has('frame/never-show'));assert.equal(f.immich.assets.get(IDS[0]).has('frame/eligible'),false);
  });
 });

@@ -237,6 +237,18 @@ existing durable sync queue.
   links. Enrich and Settings link to this page; Enrich no longer fetches
   comparison aggregates. `public/enrich-format.js` shares readable provider,
   status, date, duration, and rate formatting between these views. No persistent schema or settings contract changes are needed.
+- **Photo ownership**: schema 24 stores the Immich user ID on `assets`.
+  The three queues copy it on insert. A trigger fills unknown tag and
+  caption owners on later reads. Curate splits older jobs by owner
+  before writing and preserves the operation link. The decision itself
+  remains household-wide. An Immich account is distinct from the person
+  making a decision. Use `beginPhotoWrite` in `enrich/photoWriters.mjs`
+  and its `forOwner` selector for every photo mutation. Reads, writes and
+  repairs share the operation's captured client. Identity is learned in
+  memory on Immich 4 or later. Only the photo owner is persisted. Waiting
+  is computed from the owner and available key. Keep tag names in rules,
+  verify the effect of writes and leave inaccessible work queued. Frame
+  continues to use one key.
 - **Automatic AI tag sync**: `enrich/aiTagSyncStore.mjs` owns the schema-12
   asset-keyed outbox and persistent lane backoff. The runner enqueues in the
   successful-photo transaction. `aiTagSync.mjs` reuses the review service's

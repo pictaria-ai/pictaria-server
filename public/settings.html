@@ -1338,14 +1338,16 @@
       const pending = Number(status.pending) || 0;
       const failed = Number(status.failed) || 0;
       const done = written + skipped;
-      if (!status.enabled && done + pending + failed === 0) return '';
+      if (!status.enabled && done + pending + failed === 0 && !status.waiting) return '';
       return [
         pending ? `${pending.toLocaleString()} queued` : null,
         written ? `${written.toLocaleString()} synced` : null,
         skipped ? `${skipped.toLocaleString()} left unchanged` : null,
-        failed ? `${failed.toLocaleString()} failed after retries` : null,
+        failed ? `${failed.toLocaleString()} failed` : null,
+        status.waiting ? `${status.waiting.toLocaleString('en-US')} waiting: these photos belong to another Immich account.` : null,
+        status.needsUserRead ? "Pictaria can't tell which Immich account its key belongs to. Add the user.read permission to the key." : null,
         status.lastError ? `latest error: ${status.lastError}` : null,
-        !pending && !done && !failed ? 'nothing synced yet — use "Write existing captions now" to include photos enriched before this was turned on' : null,
+        !pending && !done && !failed && !status.waiting ? 'nothing synced yet — use "Write existing captions now" to include photos enriched before this was turned on' : null,
       ].filter(Boolean).join(' · ');
     }
 

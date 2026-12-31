@@ -1,3 +1,4 @@
+import { beginPhotoWrite, capturePhotoClient, refusedOtherOwner } from '../enrich/photoWriters.mjs';
 import { readJsonBody, sendAudio, sendError, sendJson } from '../http.mjs';
 import { applyLocationEnrichment, enrichAssetLocation, getLocationEnrichment } from '../ambient/geocoding.mjs';
 import { AskQuestionError, generateAskAnswer, validateAskRequest } from '../voice/askQuestion.mjs';
@@ -347,12 +348,14 @@ export function createVoiceRoutes({ immich, config, requireImmich, voiceMetrics 
   // behind an answer nobody is waiting for. A call already in flight
   // still finishes; the Immich client takes no abort signal.
   async function getEnrichedAsset(assetId, shouldContinue = () => true) {
-    const asset = await immich.getAsset(assetId);
+    const client = capturePhotoClient(immich);
+    const asset = await client.getAsset(assetId);
+    if (asset?.id === assetId) review?.repo?.rememberOwner(assetId, asset.ownerId);
     if (!shouldContinue()) {
       return asset;
     }
 
-    const storedEnrichment = await readStoredLocationEnrichment(assetId);
+    const storedEnrichment = await readStoredLocationEnrichment(assetId, client);
     const storedAsset = storedEnrichment ? applyLocationEnrichment(asset, storedEnrichment) : asset;
     if (!shouldContinue()) {
       return storedAsset;
@@ -361,18 +364,18 @@ export function createVoiceRoutes({ immich, config, requireImmich, voiceMetrics 
     const enrichedAsset = await enrichAssetLocation(storedAsset, ambientConfig);
 
     if (!storedEnrichment && shouldContinue()) {
-      await writeLocationEnrichment(assetId, enrichedAsset);
+      await writeLocationEnrichment(assetId, enrichedAsset, client, shouldContinue);
     }
 
     return enrichedAsset;
   }
 
-  async function readStoredLocationEnrichment(assetId) {
+  async function readStoredLocationEnrichment(assetId, client) {
     if (!ambientConfig.immichMetadataWriteback) {
       return null;
     }
     try {
-      const metadata = await immich.getAssetMetadataByKey(assetId, ambientConfig.immichLocationMetadataKey);
+      const metadata = await client.getAssetMetadataByKey(assetId, ambientConfig.immichLocationMetadataKey);
       return metadata?.value ?? null;
     } catch (error) {
       console.warn(
@@ -383,7 +386,7 @@ export function createVoiceRoutes({ immich, config, requireImmich, voiceMetrics 
     }
   }
 
-  async function writeLocationEnrichment(assetId, asset) {
+  async function writeLocationEnrichment(assetId, asset, client, shouldContinue) {
     if (!ambientConfig.immichMetadataWriteback) {
       return;
     }
@@ -391,11 +394,16 @@ export function createVoiceRoutes({ immich, config, requireImmich, voiceMetrics 
     if (!enrichment) {
       return;
     }
+    const repo = review?.repo;
+    const write = await beginPhotoWrite(repo, immich, client);
+    const writer = write.forOwner(asset.ownerId || repo?.assetOwner(assetId));
+    if (!writer || !write.current() || !shouldContinue()) return;
     try {
-      await immich.upsertAssetMetadata(assetId, [
+      await writer.upsertAssetMetadata(assetId, [
         { key: ambientConfig.immichLocationMetadataKey, value: enrichment },
       ]);
     } catch (error) {
+      if (!shouldContinue() || await refusedOtherOwner(error, write, assetId)) return;
       console.warn(
         `Failed to write Immich metadata key ${ambientConfig.immichLocationMetadataKey}.`,
         error instanceof Error ? error.message : error,
@@ -407,7 +415,7 @@ export function createVoiceRoutes({ immich, config, requireImmich, voiceMetrics 
 function sendDecisionFailure(response, error) {
   if (error.savedLocally) {
     sendJson(response, 502, { error: { code:'decision_sync_pending',
-      message:'Saved locally. Immich synchronization is pending; see Curate sync status to retry failed work.' }, savedLocally:true, sync:'pending' });
+      message:error.pendingMessage ?? 'Saved locally. Immich synchronization is pending; see Curate sync status to retry failed work.' }, savedLocally:true, sync:'pending' });
     return true;
   }
   if (error?.name === 'AssetBatchError' || error?.code?.startsWith('curate_') || error?.code === 'review_sync_backlog_full') {

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { deriveReview, bucketSortComparator, reviewConfig } from './reviewBuckets.mjs';
 import { ensureImmichTagIds } from './runner.mjs';
 import { isSystemicImmichError, tagId, tagValue } from '../immich.mjs';
+import { beginPhotoWrite, capturePhotoClient, ownerId } from './photoWriters.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { AssetBatchError, validateAssetBatch } from './assetBatch.mjs';
@@ -26,6 +27,11 @@ const SYNC_MAX_ATTEMPTS = 10;
 const REMOTE_FETCH_CONCURRENCY = 8;
 const SYNC_ASSET_BATCH_SIZE = 50;
 const AVAILABILITY_CHECK_MS = 5000;
+
+function retrySelection(waiting = false) {
+  return Object.assign(new Error('Photo ownership or connection changed during synchronization.'),
+    { code: 'decision_sync_changed', waiting });
+}
 
 function confirmsAvailable(asset, id) {
   return asset?.id === id && asset.isOffline === false && asset.isTrashed === false;
@@ -282,6 +288,7 @@ export class ReviewService {
         catch { throw error; }
         if (signal.aborted || baseUrl !== this.immich.baseUrl || apiKey !== this.immich.apiKey ||
             !confirmsAvailable(asset, id)) throw error;
+        this.repo.rememberOwner(id, asset.ownerId);
       }
       // No transaction spans an Immich read. Retry once, from the beginning,
       // so a stale selection or expired Undo rolls back the entire change.
@@ -341,7 +348,8 @@ export class ReviewService {
     } else if (head && head.attempts > 0 && head.lastError) {
       lastError = `${head.action} for ${head.assetIds.length} asset(s) failing (attempt ${head.attempts}, will keep retrying): ${head.lastError}`;
     }
-    return { pending, dead: this.repo.deadSyncJobCount(), lastError, lastCompletedAt: this._syncLastCompletedAt };
+    return { pending, waiting: this.repo.waitingDecisionCount(), needsUserRead: Boolean(this.repo.writers?.needsPermission),
+      dead: this.repo.deadSyncJobCount(), lastError, lastCompletedAt: this._syncLastCompletedAt };
   }
 
   deadSyncJobs() {
@@ -412,6 +420,10 @@ export class ReviewService {
           this._decisionPrunedAt = Date.now();
         }
         job = this.repo.nextSyncJob();
+        if (!job && this.repo.writers?.idleRetryDue) {
+          await beginPhotoWrite(this.repo, this.immich);
+          continue;
+        }
       } catch (error) {
         const message = sanitizeDiagnostic(error instanceof Error ? error.message : error, {
           secrets: configuredSecrets(this.config, this.immich),
@@ -486,13 +498,21 @@ export class ReviewService {
   }
 
   async pushDecisionToImmich(job) {
+    const write = await beginPhotoWrite(this.repo, this.immich);
+    if (!write.current() || !write.forOwner(this.repo.syncJobOwner(job.id))) throw retrySelection();
     try {
-      const batches = await this.#withTagWrites(() => this.#writeDecisionToImmich(job));
+      const batches = await this.#withTagWrites(() => this.#writeDecisionToImmich(job, { write }));
       for (const batch of batches) {
         // Settling happens outside the write lane. Re-acquire it for each
         // verification/repair pass, and reject stale snapshots before repair.
         await this.verifyAndRepairTags(batch, {
-          localTagsByAsset: batch.localTagsByAsset,
+          immich: write.client, localTagsByAsset: batch.localTagsByAsset,
+          checkOwner: (id, owner) => {
+            if (!write.forOwner(owner)) {
+              this.repo.splitSyncJob(job.id, new Map([[owner, [id]]]));
+              throw retrySelection();
+            }
+          },
           verifyAiRemovals: Object.keys(batch.localTagsByAsset).length > 0,
           checkAvailability: true,
           runExclusive: work => this.#withTagWrites(work),
@@ -504,8 +524,14 @@ export class ReviewService {
       // A photo may disappear between the availability read and a bulk
       // mutation. Identify it before parking; a tag endpoint's own 404 is
       // not evidence that every photo in this batch is unavailable.
-      if ([404,410].includes(error.status) && error.code !== 'decision_asset_unavailable')
-        await this.#withTagWrites(() => this.#readAvailableAssets(job.assetIds));
+      if ([404,410].includes(error.status) && error.code !== 'decision_asset_unavailable') {
+        await this.#withTagWrites(() => {
+          const active = write.enabled
+            ? job.assetIds.filter(id => this.repo.decisions.pendingFor(id).length || this.#hasAiWork(job, id))
+            : job.assetIds;
+          return this.#readAvailableAssets(active, write.client);
+        });
+      }
       throw error;
     }
   }
@@ -514,7 +540,14 @@ export class ReviewService {
     return this.tagWrites ? this.tagWrites.run(work, { priority:2 }) : work();
   }
 
-  async #writeDecisionToImmich(job, { inlineFrame = false } = {}) {
+  #hasAiWork(job, id) {
+    return !job.action.startsWith('frame_') && Boolean(this.repo.db.prepare('SELECT 1 FROM latest_success WHERE asset_id=?').get(id));
+  }
+
+  async #writeDecisionToImmich(job, { write, inlineFrame = false }) {
+    const immich = write.client;
+    if (!write.current()) throw retrySelection();
+    if (!write.forOwner(this.repo.syncJobOwner(job.id))) throw retrySelection(true);
     if (job.assetIds.length > SYNC_ASSET_BATCH_SIZE) {
       throw new Error(`Review sync work exceeded the ${SYNC_ASSET_BATCH_SIZE}-asset worker slice.`);
     }
@@ -525,7 +558,7 @@ export class ReviewService {
       if (!rows.length) {
         // Frame may have completed the human portion of older Curate work.
         // Its separately owned AI projection must still reach Immich.
-        if (!job.action.startsWith('frame_') && this.repo.db.prepare('SELECT 1 FROM latest_success WHERE asset_id=?').get(id)) aiOnly.push(id);
+        if (this.#hasAiWork(job, id)) aiOnly.push(id);
         continue; // completed/superseded work cannot reassert old human tags
       }
       const add = rows.filter(r => r.present).map(r => r.tag);
@@ -558,16 +591,35 @@ export class ReviewService {
         }
       };
     }
+    // Read all active batches before the first mutation. A superseded
+    // member with no AI work must not become a waiting or failed job.
+    let slice;
+    if (write.enabled && batches.size && !this.repo.syncJobOwner(job.id)) {
+      const activeIds = [...batches.values()].flatMap(batch => batch.assetIds);
+      slice = await this.#readAvailableAssets(activeIds, immich);
+      const groups = new Map();
+      for (const id of activeIds) push(groups, this.repo.assetOwner(id) || ownerId(slice.get(id)?.ownerId), id);
+      if (!write.current()) throw retrySelection();
+      const [owner] = groups.keys();
+      const waiting = !write.forOwner(owner);
+      if (groups.size > 1 || waiting) {
+        this.repo.splitSyncJob(job.id, groups);
+        throw retrySelection(waiting);
+      }
+      if (owner && !this.repo.syncJobOwner(job.id)) {
+        this.repo.rememberJobOwner(job.id, owner, activeIds.length);
+      }
+    }
     for (const batch of batches.values()) {
       batch.assertCurrent({ beforeRead: true });
       // Availability is an observation, not cross-system atomicity. Refuse a
       // known unavailable asset before mutations; failures after a partial
       // remote write leave durable intent pending for explicit recovery.
-      const remoteAssets = await this.#readAvailableAssets(batch.assetIds);
+      const remoteAssets = slice ?? await this.#readAvailableAssets(batch.assetIds, immich);
       batch.assertCurrent();
-      const existingTagIds = batch.rows.length ? tagMap(await this.immich.listTags()) : {};
+      const existingTagIds = batch.rows.length ? tagMap(await immich.listTags()) : {};
       const tagIds = { ...existingTagIds };
-      if (batch.add.length) Object.assign(tagIds, await ensureImmichTagIds(this.immich, batch.add));
+      if (batch.add.length) Object.assign(tagIds, await ensureImmichTagIds(immich, batch.add));
       batch.assertCurrent();
       // Two Frame taps can agree on a tag or change independent tags. For
       // the inline, single-photo write, skip only superseded changes. The
@@ -575,25 +627,36 @@ export class ReviewService {
       const stillWanted = (tag, present) => !inlineFrame ||
         this.repo.decisions.intent(batch.assetIds[0], tag)?.present === present;
       for (const tag of batch.remove) if (existingTagIds[tag] && stillWanted(tag, 0)) {
-        await this.immich.untagAssets({ tagId: existingTagIds[tag], assetIds: batch.assetIds });
+        await immich.untagAssets({ tagId: existingTagIds[tag], assetIds: batch.assetIds });
         batch.assertCurrent();
       }
       const additions = batch.add.filter(tag => stillWanted(tag, 1));
-      if (additions.length) await this.immich.tagAssetsBulk({ assetIds: batch.assetIds, tagIds: additions.map(tag => tagIds[tag]) });
+      if (additions.length) {
+        const result = await immich.tagAssetsBulk({ assetIds: batch.assetIds, tagIds: additions.map(tag => tagIds[tag]) });
+        // Only a single photo is sent inline. A zero count can mean either
+        // a duplicate or an inaccessible photo. Never wait for repair here.
+        if (inlineFrame && !write.legacy && !(Number.isSafeInteger(result?.count) && result.count > 0)) {
+          const asset = await this.#readAvailableAsset(batch.assetIds[0], immich);
+          const tags = new Set(asset.tags?.map(tagValue));
+          if (!additions.every(tag => tags.has(tag)) || batch.remove.some(tag => stillWanted(tag, 0) && tags.has(tag))) {
+            throw new Error('Immich did not confirm the requested tags.');
+          }
+        }
+      }
       // Frame commands own only their decision patch. Curate also syncs
       // AI tags for photos with a successful local enrichment.
       if (includeAi) await this.syncAiTagsForAssets(batch.assetIds, tagIds, {
-        remoteAssets, localTagsByAsset: batch.localTagsByAsset, assertCurrent: batch.assertCurrent,
+        immich, remoteAssets, localTagsByAsset: batch.localTagsByAsset, assertCurrent: batch.assertCurrent,
       });
     }
     return [...batches.values()];
   }
 
-  async #readAvailableAssets(assetIds) {
+  async #readAvailableAssets(assetIds, immich) {
     const assets = new Map();
     const unavailable = [];
     for (const id of assetIds) {
-      try { assets.set(id, await this.#readAvailableAsset(id)); }
+      try { assets.set(id, await this.#readAvailableAsset(id, immich)); }
       catch (error) {
         if (error.code !== 'decision_asset_unavailable') throw error;
         unavailable.push(id);
@@ -603,13 +666,13 @@ export class ReviewService {
     return assets;
   }
 
-  async #readAvailableAsset(id) {
+  async #readAvailableAsset(id, immich) {
     try {
       const flags = this.repo.decisions.unavailableMembers([id]);
       if (flags[0]?.missing_since) throw unavailablePhotos([id]);
-      const { baseUrl, apiKey } = this.immich;
+      const { baseUrl, apiKey } = immich;
       let asset;
-      try { asset = await this.immich.getAsset(id); }
+      try { asset = await immich.getAsset(id); }
       catch (error) {
         if (flags.length) throw unavailablePhotos([id]);
         throw error;
@@ -621,6 +684,8 @@ export class ReviewService {
       }
       this.repo.decisions.assertAvailable([id]);
       if (asset?.isTrashed || asset?.isOffline) throw unavailablePhotos([id]);
+      if (asset?.id && asset.id !== id) throw new Error('Immich returned a different photo.');
+      if (asset?.id === id) this.repo.rememberOwner(id, asset.ownerId);
       return asset;
     } catch (error) {
       if (error.code === 'curate_unavailable' || [404,410].includes(error.status)) throw unavailablePhotos([id]);
@@ -629,6 +694,7 @@ export class ReviewService {
   }
 
   async frameDecision(assetId, action) {
+    const write = await beginPhotoWrite(this.repo, this.immich);
     const rule = SYNC_ACTION_RULES[action];
     const jobId = await this.#retryFlagged(() => {
       validateAssetBatch([assetId]);
@@ -640,16 +706,23 @@ export class ReviewService {
       // Frame success follows the remote mutation, not the settle/verification
       // sleep. Keep durable intent pending until the worker verifies it. Do not
       // wake that worker ahead of this inline attempt for the same photo.
+      if (write.current() && !write.forOwner(this.repo.syncJobOwner(jobId))) throw retrySelection(true);
       const push = async () => {
-        await this.#writeDecisionToImmich({ id:jobId, assetIds:[assetId], action }, { inlineFrame: true });
-        const tags = await this.immich.listTags();
+        await this.#writeDecisionToImmich({ id:jobId, assetIds:[assetId], action }, { inlineFrame: true, write });
+        const tags = await write.client.listTags();
         const primary = tags.find(t => tagValue(t) === rule.add[0]);
         const eligible = tags.find(t => tagValue(t) === 'frame/eligible') ?? null;
         return action === 'frame_favorite' ? { assetId, tag:primary } : { assetId, addedTag:primary, removedTag:eligible };
       };
       return await (this.tagWrites ? this.tagWrites.run(push, { priority:3 }) : push());
     } catch (error) {
-      this.repo.recordSyncJobFailure(jobId, sanitizeDiagnostic(error.message, { secrets:configuredSecrets(this.config,this.immich) }));
+      if (error.waiting) {
+        error.pendingMessage = action === 'frame_hide'
+          ? "Saved in Pictaria. Frame can't hide this photo yet, because it belongs to another Immich account."
+          : "Saved in Pictaria. It can't be marked in Immich, because the photo belongs to another Immich account.";
+      } else if (error.code !== 'decision_sync_changed') {
+        this.repo.recordSyncJobFailure(jobId, sanitizeDiagnostic(error.message, { secrets:configuredSecrets(this.config,write.client) }));
+      }
       error.savedLocally = true;
       throw error;
     } finally {
@@ -664,19 +737,20 @@ export class ReviewService {
   // must not complete while the remote photo is still eligible.
   async verifyAndRepairTags(job, {
     localTagsByAsset = this.repo.loadAiTagsForSync(job.assetIds),
-    verifyAiRemovals = false, checkAvailability = false,
+    immich = capturePhotoClient(this.immich), verifyAiRemovals = false, checkAvailability = false,
+    checkOwner = () => {},
     runExclusive = work => work(), assertCurrent = () => {}, refused = null,
   } = {}) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await sleep(this.verifyDelayMs);
       const verified = await runExclusive(() => this.#verifyAndRepairPass(job, {
-        localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, refused, attempt,
+        immich, localTagsByAsset, verifyAiRemovals, checkAvailability, checkOwner, assertCurrent, refused, attempt,
       }));
       if (verified || withoutRefused(job.assetIds, refused).length === 0) return;
     }
   }
 
-  async #verifyAndRepairPass(job, { localTagsByAsset, verifyAiRemovals, checkAvailability, assertCurrent, refused, attempt }) {
+  async #verifyAndRepairPass(job, { immich, localTagsByAsset, verifyAiRemovals, checkAvailability, checkOwner, assertCurrent, refused, attempt }) {
     assertCurrent({ beforeRead: true });
     // The second pass leaves out photos whose repair Immich refused.
     const checkedIds = withoutRefused(job.assetIds, refused);
@@ -687,7 +761,8 @@ export class ReviewService {
     const retainedByAsset = new Map();
     const retainedTagIdsByAsset = new Map();
     for (const assetId of checkedIds) {
-      const remoteAsset = checkAvailability ? await this.#readAvailableAsset(assetId) : await this.immich.getAsset(assetId);
+      const remoteAsset = checkAvailability ? await this.#readAvailableAsset(assetId, immich) : await immich.getAsset(assetId);
+      if (remoteAsset?.id === assetId) checkOwner(assetId, ownerId(remoteAsset.ownerId));
       if (!Array.isArray(remoteAsset?.tags)) {
         throw new Error(
           'Immich did not expose asset tags. Enable Tags under Account Settings → Features for the API-key account, confirm the key includes tag.read, tag.create, and tag.asset, then retry.',
@@ -748,18 +823,18 @@ export class ReviewService {
       }
       for (const [retainedTagId, assetIds] of assetsByTagId) {
         assertCurrent();
-        await sendTagWrite(assetIds, refused, (ids) => this.immich.untagAssets({ tagId: retainedTagId, assetIds: ids }));
+        await sendTagWrite(assetIds, refused, (ids) => immich.untagAssets({ tagId: retainedTagId, assetIds: ids }));
       }
     }
     if (missingByAsset.size > 0) {
       const resolved = {};
       await sendTagWrite([...missingByAsset.keys()], refused, async (ids) => {
         const missing = [...new Set(ids.flatMap((assetId) => missingByAsset.get(assetId)))].sort();
-        Object.assign(resolved, await ensureImmichTagIds(this.immich, missing));
+        Object.assign(resolved, await ensureImmichTagIds(immich, missing));
       });
       for (const [assetId, missing] of missingByAsset) {
         assertCurrent();
-        await sendTagWrite([assetId], refused, (ids) => this.immich.tagAssetsBulk({
+        await sendTagWrite([assetId], refused, (ids) => immich.tagAssetsBulk({
           assetIds: ids,
           tagIds: missing.map((tag) => resolved[tag]).filter(Boolean),
         }));
@@ -773,17 +848,17 @@ export class ReviewService {
   // `refused` is only for AI tag sync; see sendTagWrite.
   async syncAiTagsForAssets(assetIds, knownTagIds, {
     localTagsByAsset = this.repo.loadAiTagsForSync(assetIds), remoteAssets = null, assertCurrent = () => {},
-    refused = null,
+    immich = capturePhotoClient(this.immich), refused = null,
   } = {}) {
     const tagIds = { ...knownTagIds };
     const taggedIds = assetIds.filter((assetId) => localTagsByAsset[assetId]?.length > 0);
     await sendTagWrite(taggedIds, refused, async (ids) => {
       const localTags = [...new Set(ids.flatMap((assetId) => localTagsByAsset[assetId]))].sort();
-      Object.assign(tagIds, await ensureImmichTagIds(this.immich, localTags));
+      Object.assign(tagIds, await ensureImmichTagIds(immich, localTags));
     });
 
     const remoteMaps = await mapWithConcurrency(assetIds, REMOTE_FETCH_CONCURRENCY, async (assetId) => {
-      const remoteAsset = remoteAssets?.get(assetId) ?? await this.immich.getAsset(assetId);
+      const remoteAsset = remoteAssets?.get(assetId) ?? await immich.getAsset(assetId);
       return tagMap(Array.isArray(remoteAsset?.tags) ? remoteAsset.tags : []);
     });
 
@@ -813,7 +888,7 @@ export class ReviewService {
 
     for (const [immichTagId, ids] of [...removalsByTagId.entries()].sort()) {
       assertCurrent();
-      await sendTagWrite(ids, refused, (photoIds) => this.immich.untagAssets({ tagId: immichTagId, assetIds: photoIds }));
+      await sendTagWrite(ids, refused, (photoIds) => immich.untagAssets({ tagId: immichTagId, assetIds: photoIds }));
     }
     // Group assets sharing the same addition set into one bulk call: fewer
     // mutation events per asset means Immich's background jobs cannot race.
@@ -823,7 +898,7 @@ export class ReviewService {
     }
     for (const [signature, ids] of [...assetsByAdditionSet.entries()].sort()) {
       assertCurrent();
-      await sendTagWrite(ids, refused, (photoIds) => this.immich.tagAssetsBulk({ assetIds: photoIds, tagIds: JSON.parse(signature) }));
+      await sendTagWrite(ids, refused, (photoIds) => immich.tagAssetsBulk({ assetIds: photoIds, tagIds: JSON.parse(signature) }));
     }
   }
 }

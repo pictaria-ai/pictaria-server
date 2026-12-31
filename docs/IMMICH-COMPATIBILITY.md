@@ -67,6 +67,38 @@ The Frame and Server use separate Immich API keys with different permissions:
 Granting Immich's **All** option works, but grants more access than either
 product needs.
 
+### Identifying the key's account
+
+On Immich 4 and later, Server can read a photo through Partner Sharing or
+a shared album without being allowed to change it. For library searches,
+turn on each sharing partner in the main account's timeline. An album
+alone does not add its photos to library searches.
+
+The optional `user.read` permission lets Server ask Immich which account
+owns the key. Without it, Server can use an album owned by that account
+or check tag access on an available photo. Server keeps only the account
+ID in memory and checks again after a restart, key change or address change.
+No extra key is needed. Keep the Server and Pictaria Frame keys on the same
+account so Frame sees that account's decision tags.
+
+If the key lacks `user.read` and the other checks cannot identify its
+account, Enrich and Curate say “Pictaria can't tell
+which Immich account its key belongs to. Add the user.read permission to
+the key.” This is especially useful for an account with no photos or albums
+of its own. Until identification succeeds, Server continues trying writes
+with the configured key. It retries identification at most once a minute
+while there is work. It checks access again each time and tries another
+photo if the previous one is unavailable. If the first check found no
+photos to try, Server checks once more after a minute in case the first
+write supplied an owner. A connection error alone does not trigger the
+permission message.
+
+When you add `user.read` to the same key, the next fresh connection check
+from an open page clears the prompt and lets Server check the account
+again, even with no queued work. Allow up to a minute for the connection
+check and reload the page. Immich 2 and 3 keep the previous queue and
+Frame behavior.
+
 ### Replacing or rotating an API key
 
 After replacing or rotating the Server's key in Immich, save the new value in

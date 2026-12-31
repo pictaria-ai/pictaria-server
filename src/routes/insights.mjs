@@ -326,6 +326,9 @@ export function createInsightsRoutes({ collector, repo, immich, config, settings
   };
 }
 
+// Internal to slice resolution. Grid JSON must not expose account IDs.
+const photoOwner = Symbol('ownerId');
+
 function mapPhotoItems(result) {
   const items = result?.assets?.items;
   if (!Array.isArray(items)) {
@@ -334,6 +337,7 @@ function mapPhotoItems(result) {
   return items.map((asset) => ({
     id: asset.id,
     type: asset.type ?? 'IMAGE',
+    [photoOwner]: asset.ownerId,
     // The same capture time Insights counts the photo by, so the day the
     // grid shows is the day of the card that opened it.
     takenAt: pickCaptureTime(asset),
@@ -424,6 +428,7 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
       seenIds.add(item.id);
     }
     const images = items.filter((item) => item.type === 'IMAGE'); // enrichment analyzes images only
+    for (const image of images) if (image[photoOwner]) image.ownerId = image[photoOwner];
     scannedImages += images.length;
     let wanted = images;
     if (filterNeedsWork && images.length > 0) {
@@ -439,7 +444,7 @@ export async function resolveSliceAssetIds({ immich, rawFilters, max = 1000, fil
         break;
       }
       ids.push(item.id);
-      assets.push({ id: item.id, originalPath: item.originalPath, fileCreatedAt: item.fileCreatedAt });
+      assets.push({ id: item.id, ...(item.ownerId && { ownerId: item.ownerId }), originalPath: item.originalPath, fileCreatedAt: item.fileCreatedAt });
     }
     if (truncated || next === null) {
       break;

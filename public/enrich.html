@@ -454,7 +454,10 @@
         profileUI.sync(status.activeProfile, profileEpoch);
         const sync = status.tagSync;
         el('tagSyncStatus').textContent = !sync ? 'Sync status unavailable.'
-          : `${sync.paused ? 'Paused — Enrich is turned off. ' : ''}${sync.pending} pending · ${sync.failed} failed${sync.skipped ? ` · ${sync.skipped} not shown by Immich` : ''}`;
+          : `${sync.paused ? 'Paused — Enrich is turned off. ' : ''}${sync.pending.toLocaleString('en-US')} pending · ${sync.failed.toLocaleString('en-US')} failed`
+            + (sync.waiting ? ` · ${sync.waiting.toLocaleString('en-US')} waiting: these photos belong to another Immich account.` : '')
+            + (sync.skipped ? ` · ${sync.skipped} not shown by Immich` : '')
+            + (sync.needsUserRead ? " Pictaria can't tell which Immich account its key belongs to. Add the user.read permission to the key." : '');
         el('tagSyncError').hidden = !sync?.lastError;
         el('tagSyncError').textContent = sync?.lastError
           ? (/^Immich\b/i.test(sync.lastError) ? sync.lastError : `Immich: ${sync.lastError}`) : '';

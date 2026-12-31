@@ -1689,6 +1689,7 @@ test('health validates the Immich version, key, and required permissions', async
   const keys = {
     'good-key': { permissions: ['all'] },
     'limited-key': { permissions: ['asset.read', 'tag.read'] },
+    'same-key': { permissions: ['asset.read'] },
     'missing-capability-key': { permissions: ['all'], missingCapability: true },
     'malformed-permissions-key': { permissions: 'all' },
   };
@@ -1721,6 +1722,8 @@ test('health validates the Immich version, key, and required permissions', async
       response.writeHead(200, { 'content-type': 'application/json' });
       if (keyName === 'v1-key') {
         response.end('{"major":1,"minor":132,"patch":3,"prerelease":null}');
+      } else if (keyName === 'same-key') {
+        response.end('{"major":4,"minor":0,"patch":1}');
       } else if (keyName === 'malformed-version-key') {
         response.end('{"major":"3","minor":1,"patch":0}');
       } else {
@@ -1790,6 +1793,18 @@ test('health validates the Immich version, key, and required permissions', async
     assert.equal(body.immich, 'connected');
     assert.equal(body.immichVersion, '3.1.0');
     assert.deepEqual(body.immichMissingPermissions, []);
+  });
+
+  await t.test('a fresh health check clears the permission prompt when the existing key gains user.read', async () => {
+    await patchSettings({ immichApiKey: 'same-key' });
+    const status = async () => (await fetch(`${server.base}/api/review/sync-status`, { headers: authed })).json();
+    const response = await fetch(`${server.base}/api/assets/10000000-0000-4000-8000-000000000001/favorite`,
+      { method: 'POST', headers: authed });
+    assert.equal(response.status, 502);
+    assert.equal((await status()).needsUserRead, true);
+    keys['same-key'].permissions.push('user.read');
+    await health();
+    assert.equal((await status()).needsUserRead, false);
   });
 
   await t.test('an invalid key is unauthorized, not unreachable', async () => {
@@ -1921,6 +1936,7 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const json = value => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+    if (req.method === 'GET' && pathname === '/api/server/version') return json({ major: 3, minor: 4, patch: 0 });
     // Saving any setting nudges the existing Insights sweep, which pages
     // the people directory. Do not permit any per-photo recognition fetch.
     if (req.url === '/api/people?page=1&size=500&withHidden=false') return json({ people: [], total: 0, hasNextPage: false });
@@ -2004,7 +2020,7 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
   await assertIdle();
   const { upgrade } = JSON.parse(readFileSync(join(dir, 'persistent-state.json')));
   assert.equal(upgrade.recoveryPoint.fromStateVersion, 28);
-  assert.equal(upgrade.stateVersion, 29);
+  assert.equal(upgrade.stateVersion, 30);
   assert.deepEqual(calls, []);
   assert.deepEqual(downloads, []);
   const run = await request('/api/enrich/run', 'POST', { assetIds: ids, sendToCurate: true });
