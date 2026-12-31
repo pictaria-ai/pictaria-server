@@ -289,6 +289,9 @@ to know which upgrade caused it.
 
 ## Upgrading to v1.4.0
 
+If you are upgrading from v1.2.7 or earlier, read the
+[v1.3.0 upgrade notes](#upgrading-to-v130) before you start.
+
 From 1.3.1, Enrich moves from schema **23** to **24** and persistent
 state from **29** to **30**. Settings stay at **12**. Allow room for the
 automatic snapshot and the new indexes. The migration adds columns and

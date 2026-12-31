@@ -17,8 +17,8 @@ All notable changes to Pictaria Server are documented here. This project follows
 - On Immich 4 and later, Settings shows waiting captions separately from
   failed ones. If Server can't identify its account, Enrich, Settings and
   Curate can suggest adding `user.read` to the key (PIC-600).
-- If you save location labels to Immich, Server skips photos it knows
-  belong to another account (PIC-600).
+- On Immich 4 and later, Server skips photos it knows belong to another
+  account when saving location labels to Immich (PIC-600).
 - On Immich 4 and later, Favorite and Never show in Pictaria Frame save
   decisions about other accounts’ photos in Pictaria and explain why they
   haven't reached Immich. The photo can still appear in Frame (PIC-600).
