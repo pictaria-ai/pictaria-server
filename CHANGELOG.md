@@ -22,6 +22,10 @@ All notable changes to Pictaria Server are documented here. This project follows
   version 29 to 30. Settings stay at version 12. To return to 1.3.1,
   [restore the complete pre-migration snapshot](docs/UPGRADING.md#photo-ownership-unreleased).
   This discards later Pictaria changes, including decisions (PIC-600).
+- The first Daily Enrich or Library sweep after the upgrade reads the whole
+  library list once to learn who owns each photo. Failed AI tags and captions
+  for another account's photos then show as waiting. No photo is analyzed
+  again (PIC-604).
 
 ## 1.3.1 - 2026-12-27
 
