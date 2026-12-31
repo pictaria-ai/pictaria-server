@@ -785,6 +785,7 @@ export class Repository {
   rememberOwner(id, value) {
     const owner = ownerId(value);
     if (owner) {
+      this.writers?.observeOwner(owner);
       this.fillOwner ??= this.db.prepare("UPDATE assets SET owner_id=? WHERE asset_id=? AND owner_id=''");
       this.fillOwner.run(owner, id);
     }
@@ -861,7 +862,10 @@ export class Repository {
           Number(Object.hasOwn(asset, 'duplicateId')),
         );
       // Caption rows can predate the asset itself (no foreign key).
-      if (ownerId(asset.ownerId)) this.rememberCaptionOwner(asset.id, asset.ownerId);
+      if (ownerId(asset.ownerId)) {
+        this.writers?.observeOwner(asset.ownerId);
+        this.rememberCaptionOwner(asset.id, asset.ownerId);
+      }
       if (observe) this.decisions.observeAvailability(asset);
     };
     return observe ? this.transaction(write) : write();
@@ -1485,10 +1489,11 @@ export class Repository {
     );
     this.transaction(() => {
       for (const { id, originalPath, fileCreatedAt, stored, ownerId: owner } of assets) {
-        refresh.run(
+        const result = refresh.run(
           id, originalPath, fileCreatedAt, now, now, ownerId(owner),
           stored?.original_path ?? null, stored?.file_created_at ?? null, stored?.missing_since ?? null,
         );
+        if (result.changes && ownerId(owner)) this.writers?.observeOwner(owner);
       }
     });
     this.#reviewStateChanged();
@@ -1546,6 +1551,10 @@ export class Repository {
 
   hasCaptionWork() {
     return Boolean(this.db.prepare("SELECT 1 FROM caption_writeback WHERE status IN ('pending','failed') LIMIT 1").get());
+  }
+
+  hasFailedCaptions() {
+    return Boolean(this.db.prepare("SELECT 1 FROM caption_writeback WHERE status='failed' LIMIT 1").get());
   }
 
   captionOwner(id) {

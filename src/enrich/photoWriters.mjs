@@ -19,7 +19,7 @@ export class PhotoWriters {
   reset() {
     this.#state = { baseUrl: this.client.baseUrl, apiKey: this.client.apiKey,
       user: '', enabled: false, legacy: false, retryAt: 0, checking: null,
-      needsPermission: false, samples: null, retryOnIdle: false };
+      needsPermission: false, samples: null, rotate: false, retryOnIdle: false };
   }
 
   get state() {
@@ -33,6 +33,21 @@ export class PhotoWriters {
   get idleRetryDue() {
     const state = this.state;
     return state.retryOnIdle && !state.checking && Date.now() >= state.retryAt;
+  }
+
+  // Health already reads permissions for open pages. A new grant can
+  // retire the prompt, but only a fresh identity check can select a user.
+  observePermissions(permissions) {
+    const state = this.state;
+    if (state.needsPermission && (permissions.includes('all') || permissions.includes('user.read'))) {
+      state.needsPermission = false;
+      state.retryOnIdle = true;
+    }
+  }
+
+  observeOwner(owner) {
+    const state = this.#state;
+    if (state.samples && !Object.hasOwn(state.samples, owner)) state.rotate = true;
   }
 
   async identify(client) {
@@ -72,18 +87,24 @@ export class PhotoWriters {
           user = albumOwner(await ask('/albums?isOwned=true'));
         }
         if (!user && permissions.includes('tag.read') && permissions.includes('asset.read')) {
-          const samples = this.repo.ownerSamples(state.samples);
-          // The first write after an upgrade may itself supply the first
-          // owner. Allow one more check after the cooldown even if idle.
-          state.retryOnIdle = !state.samples && !samples.length;
-          state.samples = Object.fromEntries(samples.map(({ id, owner }) => [owner, id]));
-          for (const { id, owner } of samples) {
+          // Reuse only candidate IDs, never an access result. An account
+          // owning no photos need not rescan the database every minute.
+          if (!state.samples || state.rotate) {
+            const samples = this.repo.ownerSamples(state.samples);
+            // The first write after an upgrade may supply the first owner.
+            state.retryOnIdle = !state.samples && !samples.length;
+            state.samples = Object.fromEntries(samples.map(({ id, owner }) => [owner, id]));
+            state.rotate = false;
+          }
+          for (const [owner, id] of Object.entries(state.samples)) {
             if (signal.aborted || this.state !== state) return;
-            if (!ownerId(id) || !ownerId(owner)) continue;
+            let available = false;
             try {
+              if (!ownerId(id) || !ownerId(owner)) continue;
               const asset = await client.getAsset(id, { signal });
               if (asset?.id !== id || asset.type !== 'IMAGE' || asset.ownerId !== owner ||
                   asset.isTrashed !== false || asset.isOffline !== false || asset.visibility === 'locked') continue;
+              available = true;
               const tags = await ask('/tags/assets/search', { method: 'POST', body: { assetIds: [id] } });
               if (Array.isArray(tags) && tags.every(t => ownerId(t?.tagId) &&
                   Array.isArray(t.assetIds) && t.assetIds.length === 1 && t.assetIds[0] === id)) {
@@ -93,6 +114,8 @@ export class PhotoWriters {
             } catch (error) {
               // A refusal for one photo says nothing about the next owner.
               if (!(error instanceof ImmichApiError && [400, 403, 404].includes(error.status))) return;
+            } finally {
+              if (!available) state.rotate = true;
             }
           }
         }

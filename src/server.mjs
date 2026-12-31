@@ -1070,6 +1070,7 @@ async function immichStatus() {
         return immichPing;
       }
       const granted = key.permissions;
+      if (version.major >= 4 && immichPing === previous) repo.writers.observePermissions(granted);
       const missing = missingImmichPermissions(granted);
       immichPing = {
         at: Date.now(),

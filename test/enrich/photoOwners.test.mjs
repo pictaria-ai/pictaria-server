@@ -11,9 +11,12 @@ import { TagWriteCoordinator } from '../../src/enrich/tagWriteCoordinator.mjs';
 import { AiTagSyncService } from '../../src/enrich/aiTagSync.mjs';
 import { CaptionWritebackService } from '../../src/enrich/captionWriteback.mjs';
 import { EnrichDiscovery } from '../../src/enrich/discovery.mjs';
+import { runBatch } from '../../src/enrich/runner.mjs';
+import { backfillAssetVisuals } from '../../src/enrich/visualBackfill.mjs';
 import { ImmichApiError } from '../../src/immich.mjs';
+import { resolveSliceAssetIds, searchCitiesPage } from '../../src/routes/insights.mjs';
 import { createVoiceRoutes } from '../../src/routes/voice.mjs';
-import { loadV1Taxonomy } from './helpers.mjs';
+import { loadV1Taxonomy, sampleOutput } from './helpers.mjs';
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [main, partnerA, partnerB] = [10001, 10002, 10003].map(uuid);
@@ -229,6 +232,46 @@ test('a transient identity error never asks for permission, and an empty first s
   } finally { await f.review.stopSyncWorker(); }
 });
 
+test('identity retries reuse readable samples, recheck access and notice newly observed owners', async t => {
+  const f = fixture(t);
+  f.remote.permissions = tagPermissions;
+  f.seed(one, partnerA);
+  const scans = t.mock.method(f.repo, 'ownerSamples');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (let i = 0; i < 3; i++) {
+    await f.identify();
+    assert.equal(f.repo.mainUser, '');
+    now += 60_001;
+  }
+  assert.equal(f.calls.filter(c => c === '/tags/assets/search').length, 3);
+  assert.equal(scans.mock.callCount(), 1);
+  f.seed(two, main);
+  await f.identify();
+  assert.equal(f.repo.mainUser, main);
+});
+
+test('the idle worker can identify the unchanged key after a newly observed grant', async t => {
+  const f = fixture(t);
+  f.remote.permissions = tagPermissions;
+  f.seed(one, partnerA);
+  await f.identify();
+  assert.equal(f.review.syncStatus().needsUserRead, true);
+  f.remote.permissions = ['user.read'];
+  f.repo.writers.observePermissions(f.remote.permissions);
+  assert.equal(f.review.syncStatus().needsUserRead, false);
+  assert.equal(f.repo.mainUser, '', 'the permission alone does not prove identity');
+  assert.equal(f.repo.writers.idleRetryDue, false);
+  const later = Date.now() + 60_001;
+  t.mock.method(Date, 'now', () => later);
+  f.review.startSyncWorker();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.repo.mainUser, main);
+    assert.equal(f.calls.filter(c => c === '/users/me').length, 1);
+  } finally { await f.review.stopSyncWorker(); }
+});
+
 test('with no photo to try after the idle retry, suggest user.read and stop probing until more work arrives', async t => {
   const f = fixture(t);
   f.remote.permissions = tagPermissions;
@@ -309,6 +352,41 @@ test('AI and caption queues copy owners in either order, on requeue, backfill an
   await f.captions.pushOne({assetId:orphan,caption:'Test'});
   assert.equal(repo.captionOwner(orphan),partnerA);
   assert.equal(f.captions.status().waiting,4);
+});
+
+test('Insights and visual backfill fill missing owners without exposing them in grid JSON', async t => {
+  const f = fixture(t);
+  f.seed(one, partnerA, false);
+  f.seed(two, partnerB, false);
+  const filters = { cities: ['Sample'] };
+  const immich = { searchMetadata: async () => ({ assets: { items: [{ id: one, ownerId: partnerA }], nextPage: null } }) };
+  const grid = await searchCitiesPage({ immich, filters, size: 10 });
+  assert.equal(grid.items[0].id, one);
+  assert.ok(!JSON.stringify(grid).includes(partnerA));
+  const slice = await resolveSliceAssetIds({ immich, rawFilters: filters });
+  f.repo.refreshAssets(f.repo.changedAssets(slice.assets));
+  assert.equal(f.repo.assetOwner(one), partnerA);
+  assert.deepEqual(f.repo.changedAssets(slice.assets), []);
+  immich.searchMetadata = async () => ({ assets: { items: [{ id: two, ownerId: partnerB }], nextPage: null } });
+  await backfillAssetVisuals({ repo: f.repo, immich });
+  assert.equal(f.repo.assetOwner(two), partnerB);
+});
+
+test('inline Enrich publishes only writable tags and queues the other owner without repeating analysis', async t => {
+  const f = fixture(t);
+  f.seed(one, main);
+  f.seed(two, partnerA);
+  f.remote.getAssetThumbnail = async () => ({ data: Buffer.from('synthetic'), contentType: 'image/jpeg' });
+  f.remote.upsertTags = async names => names.map(tag);
+  const provider = { providerName: 'local_lmstudio', modelName: 'fixture',
+    async analyzeImage() { return { rawOutput: {}, normalizedOutput: sampleOutput() }; } };
+  const { counters } = await runBatch({ repo: f.repo, immich: f.remote, provider, assetIds: [one, two],
+    taxonomy: loadV1Taxonomy(), systemPrompt: 'test', userTemplate: '{approved_tags}', applyTags: true, dryRun: false });
+  assert.equal(counters.succeeded, 2);
+  assert.deepEqual(f.calls.filter(c => c[0] === 'add').map(c => c[3]), [[one]]);
+  assert.equal(f.ai.status().waiting, 1);
+  assert.equal(f.ai.status().pending, 0);
+  assert.equal(await f.ai.tick(), false);
 });
 
 test('1,000 older waiting items leave all ten writable photos in the first AI and caption batches', async t => {
@@ -479,6 +557,27 @@ test('splitting a legacy 51-photo job preserves its unread tail and all operatio
   assert.deepEqual(f.calls.filter(c => c[0] === 'add').map(c => c[3]), [[ids.at(-1)]]);
 });
 
+test('a legacy Curate slice ignores a superseded, synced member even when it is now trashed or shared', async t => {
+  for (const trashed of [true, false]) {
+    const f = fixture(t);
+    f.seed(one, main, false);
+    f.seed(two, partnerA, false).isTrashed = trashed;
+    f.review.applyDecision({ action: 'approve', assetIds: [one, two] });
+    f.repo.setManualFrameTags({ assetIds: [two], action: 'reject',
+      addTags: ['frame/never-show', 'frame/reviewed'], removeTags: ['frame/eligible'] });
+    assert.equal(f.repo.decisions.pendingFor(two).length, 0);
+    const add = f.remote.tagAssetsBulk;
+    f.remote.tagAssetsBulk = async () => { throw new ImmichApiError('tag service unavailable', 404); };
+    await assert.rejects(f.review.pushDecisionToImmich(f.repo.nextSyncJob()), { status: 404 });
+    f.remote.tagAssetsBulk = add;
+    await f.drain();
+    assert.ok(!f.calls.some(c => c[0] === 'read' && c[1] === two));
+    assert.ok(f.photos.get(one).tags.has('frame/eligible'));
+    assert.equal(f.review.syncStatus().waiting, 0);
+    assert.equal(f.review.syncStatus().dead, 0);
+  }
+});
+
 test('Undo and a later decision while waiting publish only the current intent, and dismissal survives reopen and key changes', async t => {
   const f=fixture(t);
   f.seed(two,partnerA); f.seed(three,partnerA);
@@ -525,6 +624,26 @@ test('caption refusal is terminal only for the exact 400 and a second confirmed 
   await f.identify();
   assert.equal(f.captions.status().waiting,1);
   assert.equal(f.captions.status().failed,1);
+});
+
+test('an outage followed by an all-waiting caption queue clears the worker diagnostic', async t => {
+  const f = fixture(t);
+  f.seed(one, partnerA);
+  f.queue(one);
+  const { requestJson, getAsset } = f.remote;
+  f.remote.requestJson = f.remote.getAsset = async () => { throw new ImmichApiError('offline', 503); };
+  f.captions.start();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(f.captions.status().lastError, /offline/);
+    Object.assign(f.remote, { requestJson, getAsset });
+    const later = Date.now() + 60_001;
+    t.mock.method(Date, 'now', () => later);
+    f.captions.wake();
+    await new Promise(resolve => setImmediate(resolve));
+    const { pending, failed, waiting, lastError } = f.captions.status();
+    assert.deepEqual([pending, failed, waiting, lastError], [0, 0, 1, null]);
+  } finally { await f.captions.stop(); }
 });
 
 async function route(t,f) {

@@ -118,6 +118,9 @@ export class CaptionWritebackService {
       }
       const batch = this.repo.captionWritebackNext(BATCH_SIZE);
       if (batch.length === 0) {
+        // Identification can move the last pending caption to waiting.
+        // No successful write will follow to clear a previous outage.
+        if (this._lastError && this.repo.mainUser && !this.repo.hasFailedCaptions()) this._lastError = null;
         await this.#sleep(IDLE_POLL_MS);
         continue;
       }

@@ -1689,6 +1689,7 @@ test('health validates the Immich version, key, and required permissions', async
   const keys = {
     'good-key': { permissions: ['all'] },
     'limited-key': { permissions: ['asset.read', 'tag.read'] },
+    'same-key': { permissions: ['asset.read'] },
     'missing-capability-key': { permissions: ['all'], missingCapability: true },
     'malformed-permissions-key': { permissions: 'all' },
   };
@@ -1721,6 +1722,8 @@ test('health validates the Immich version, key, and required permissions', async
       response.writeHead(200, { 'content-type': 'application/json' });
       if (keyName === 'v1-key') {
         response.end('{"major":1,"minor":132,"patch":3,"prerelease":null}');
+      } else if (keyName === 'same-key') {
+        response.end('{"major":4,"minor":0,"patch":1}');
       } else if (keyName === 'malformed-version-key') {
         response.end('{"major":"3","minor":1,"patch":0}');
       } else {
@@ -1790,6 +1793,18 @@ test('health validates the Immich version, key, and required permissions', async
     assert.equal(body.immich, 'connected');
     assert.equal(body.immichVersion, '3.1.0');
     assert.deepEqual(body.immichMissingPermissions, []);
+  });
+
+  await t.test('a fresh health check clears the permission prompt when the existing key gains user.read', async () => {
+    await patchSettings({ immichApiKey: 'same-key' });
+    const status = async () => (await fetch(`${server.base}/api/review/sync-status`, { headers: authed })).json();
+    const response = await fetch(`${server.base}/api/assets/10000000-0000-4000-8000-000000000001/favorite`,
+      { method: 'POST', headers: authed });
+    assert.equal(response.status, 502);
+    assert.equal((await status()).needsUserRead, true);
+    keys['same-key'].permissions.push('user.read');
+    await health();
+    assert.equal((await status()).needsUserRead, false);
   });
 
   await t.test('an invalid key is unauthorized, not unreachable', async () => {

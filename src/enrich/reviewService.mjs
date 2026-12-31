@@ -524,14 +524,24 @@ export class ReviewService {
       // A photo may disappear between the availability read and a bulk
       // mutation. Identify it before parking; a tag endpoint's own 404 is
       // not evidence that every photo in this batch is unavailable.
-      if ([404,410].includes(error.status) && error.code !== 'decision_asset_unavailable')
-        await this.#withTagWrites(() => this.#readAvailableAssets(job.assetIds, write.client));
+      if ([404,410].includes(error.status) && error.code !== 'decision_asset_unavailable') {
+        await this.#withTagWrites(() => {
+          const active = write.enabled
+            ? job.assetIds.filter(id => this.repo.decisions.pendingFor(id).length || this.#hasAiWork(job, id))
+            : job.assetIds;
+          return this.#readAvailableAssets(active, write.client);
+        });
+      }
       throw error;
     }
   }
 
   #withTagWrites(work) {
     return this.tagWrites ? this.tagWrites.run(work, { priority:2 }) : work();
+  }
+
+  #hasAiWork(job, id) {
+    return !job.action.startsWith('frame_') && Boolean(this.repo.db.prepare('SELECT 1 FROM latest_success WHERE asset_id=?').get(id));
   }
 
   async #writeDecisionToImmich(job, { write, inlineFrame = false }) {
@@ -548,7 +558,7 @@ export class ReviewService {
       if (!rows.length) {
         // Frame may have completed the human portion of older Curate work.
         // Its separately owned AI projection must still reach Immich.
-        if (!job.action.startsWith('frame_') && this.repo.db.prepare('SELECT 1 FROM latest_success WHERE asset_id=?').get(id)) aiOnly.push(id);
+        if (this.#hasAiWork(job, id)) aiOnly.push(id);
         continue; // completed/superseded work cannot reassert old human tags
       }
       const add = rows.filter(r => r.present).map(r => r.tag);
@@ -581,13 +591,14 @@ export class ReviewService {
         }
       };
     }
-    // A legacy job can mix accounts and patches. Read the entire slice
-    // before its first mutation so a split never follows a partial write.
+    // Read all active batches before the first mutation. A superseded
+    // member with no AI work must not become a waiting or failed job.
     let slice;
     if (write.enabled && batches.size && !this.repo.syncJobOwner(job.id)) {
-      slice = await this.#readAvailableAssets(job.assetIds, immich);
+      const activeIds = [...batches.values()].flatMap(batch => batch.assetIds);
+      slice = await this.#readAvailableAssets(activeIds, immich);
       const groups = new Map();
-      for (const id of job.assetIds) push(groups, this.repo.assetOwner(id) || ownerId(slice.get(id)?.ownerId), id);
+      for (const id of activeIds) push(groups, this.repo.assetOwner(id) || ownerId(slice.get(id)?.ownerId), id);
       if (!write.current()) throw retrySelection();
       const [owner] = groups.keys();
       const waiting = !write.forOwner(owner);
@@ -596,7 +607,7 @@ export class ReviewService {
         throw retrySelection(waiting);
       }
       if (owner && !this.repo.syncJobOwner(job.id)) {
-        this.repo.rememberJobOwner(job.id, owner, job.assetIds.length);
+        this.repo.rememberJobOwner(job.id, owner, activeIds.length);
       }
     }
     for (const batch of batches.values()) {

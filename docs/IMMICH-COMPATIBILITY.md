@@ -87,11 +87,17 @@ which Immich account its key belongs to. Add the user.read permission to
 the key.” This is especially useful for an account with no photos or albums
 of its own. Until identification succeeds, Server continues trying writes
 with the configured key. It retries identification at most once a minute
-while there is work, choosing another photo per owner when possible. If
-the first check found no photos to try, Server checks once more after a
-minute in case the first write supplied an owner. A connection error
-alone does not trigger the permission message. Immich 2 and 3 keep the
-previous queue and Frame behavior.
+while there is work. It checks access again each time and tries another
+photo if the previous one is unavailable. If the first check found no
+photos to try, Server checks once more after a minute in case the first
+write supplied an owner. A connection error alone does not trigger the
+permission message.
+
+When you add `user.read` to the same key, the next fresh connection check
+from an open page clears the prompt and lets Server check the account
+again, even with no queued work. Allow up to a minute for the connection
+check and reload the page. Immich 2 and 3 keep the previous queue and
+Frame behavior.
 
 ### Replacing or rotating an API key
 
