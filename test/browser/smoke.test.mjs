@@ -2432,6 +2432,39 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
       await page.evaluate('document.getElementById("openAiSpeechNote").textContent'),
       /January 6, 2027/,
     );
+    for (const [field, text] of [['f-openAiTtsVoice', /coral in place of fable, nova and onyx/], ['f-openAiTtsSpeed', /fastest speed is 1\.5/]]) {
+      assert.match(
+        await page.evaluate(`document.getElementById(document.getElementById('${field}').getAttribute('aria-describedby')).textContent`),
+        text,
+      );
+    }
+  });
+
+  await t.test('Settings: the OpenAI speech model is saved only when it was changed', async () => {
+    const savedVoice = (edits) => page.evaluate(`(async () => {
+      const edits = ${JSON.stringify(edits)};
+      const realFetch = window.fetch;
+      let sent = null;
+      window.fetch = async (url, options) => {
+        sent = JSON.parse(options.body).voice;
+        return new Response('{"error":{"message":"made up"}}', { status: 400 });
+      };
+      const before = {};
+      for (const [id, value] of Object.entries(edits)) {
+        before[id] = document.getElementById(id).value;
+        document.getElementById(id).value = value;
+      }
+      await saveVoiceSettings();
+      for (const [id, value] of Object.entries(before)) document.getElementById(id).value = value;
+      updateVoiceDirty();
+      window.fetch = realFetch;
+      return sent;
+    })()`);
+    const speedOnly = await savedVoice({ 'f-openAiTtsSpeed': '1.3' });
+    assert.equal(speedOnly.openAiTtsSpeed, '1.3');
+    assert.equal('openAiTtsModel' in speedOnly, false);
+    const withModel = await savedVoice({ 'f-openAiTtsModel': 'made-up-model' });
+    assert.equal(withModel.openAiTtsModel, 'made-up-model');
   });
 
   await t.test('Settings: the Voice TTS tester uses the authenticated JSON POST route', async () => {

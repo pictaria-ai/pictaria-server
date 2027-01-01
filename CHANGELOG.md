@@ -7,13 +7,18 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Changed
 
-- OpenAI shuts down its speech models on January 6, 2027. Settings → Voice TTS
-  now says so when OpenAI is selected. To keep spoken answers, choose
-  ElevenLabs. To see answers as text, set Response Mode to Overlay in Pictaria
-  Frame (PIC-620).
+- OpenAI speech is always WAV. `OPENAI_TTS_FORMAT` no longer has an effect
+  (PIC-620).
 - When OpenAI can't speak an answer, Server gives a short reason, and stops
   waiting after 25 seconds. A rejected OpenAI key no longer makes the speech
   test in Settings ask for the Pictaria password (PIC-620).
+
+### Fixed
+
+- Spoken answers with OpenAI keep working after OpenAI shuts down its earlier
+  speech models on January 6, 2027. Server now uses `gpt-realtime-2.1-mini`,
+  also when an earlier model is saved. It needs a paid OpenAI account and can
+  sometimes change a word (PIC-620).
 
 ## 1.5.0 - 2027-01-01
 

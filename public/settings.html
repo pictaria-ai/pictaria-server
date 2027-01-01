@@ -603,18 +603,20 @@
         </div>
 
         <div id="group-openai" hidden>
-          <div id="openAiSpeechNote" class="request-limit-note">OpenAI shuts down its speech models on January 6, 2027. OpenAI speech then stops working in this version. To keep spoken answers, choose ElevenLabs. To see answers as text, set Response Mode to Overlay in Pictaria Frame.</div>
+          <div id="openAiSpeechNote" class="request-limit-note">OpenAI shuts down its earlier speech models on January 6, 2027. Pictaria now uses gpt-realtime-2.1-mini, even if an earlier model is saved here. It can sometimes change a word. It needs a paid OpenAI account.</div>
           <div class="field">
             <label for="f-openAiTtsModel">Model <span id="src-openAiTtsModel" class="p-chip from-env" hidden>env</span></label>
             <input id="f-openAiTtsModel" class="p-input" type="text">
           </div>
           <div class="field">
             <label for="f-openAiTtsVoice">Voice <span id="src-openAiTtsVoice" class="p-chip from-env" hidden>env</span></label>
-            <input id="f-openAiTtsVoice" class="p-input" type="text">
+            <input id="f-openAiTtsVoice" class="p-input" type="text" aria-describedby="openAiVoiceHelp">
+            <div id="openAiVoiceHelp" class="setting-desc">alloy, ash, ballad, coral, echo, sage, shimmer, verse, marin or cedar. Pictaria uses coral in place of fable, nova and onyx.</div>
           </div>
           <div class="field">
             <label for="f-openAiTtsSpeed">Speech speed (0.5–2) <span id="src-openAiTtsSpeed" class="p-chip from-env" hidden>env</span></label>
-            <input id="f-openAiTtsSpeed" class="p-input" type="number" step="0.01" min="0.5" max="2" style="width: 110px">
+            <input id="f-openAiTtsSpeed" class="p-input" type="number" step="0.01" min="0.5" max="2" style="width: 110px" aria-describedby="openAiSpeedHelp">
+            <div id="openAiSpeedHelp" class="setting-desc">OpenAI&rsquo;s fastest speed is 1.5. Higher numbers count as 1.5.</div>
           </div>
           <div class="field">
             <label for="f-openAiTtsInstructions">Voice instructions <span id="src-openAiTtsInstructions" class="p-chip from-env" hidden>env</span></label>
@@ -1798,6 +1800,10 @@
     async function saveVoiceSettings() {
       const voice = {};
       for (const key of TEXT_FIELDS) voice[key] = el(`f-${key}`).value;
+      // Saving another field must not store the default model: after a return
+      // to Server 1.5.0 or earlier, that version would ask for a model it
+      // can't use.
+      if (voice.openAiTtsModel === cleanVoice.openAiTtsModel) delete voice.openAiTtsModel;
       for (const key of SECRET_FIELDS) {
         const value = el(`f-${key}`).value.trim();
         if (value) voice[key] = value;   // blank = leave unchanged

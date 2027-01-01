@@ -203,10 +203,10 @@ See [docs/BACKUP.md](BACKUP.md) for the full guide.
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `TTS_PROVIDER` | *(empty = TTS off)* | `openai` or `elevenlabs`. Lives under Settings → Voice TTS. **UI** |
-| `OPENAI_TTS_MODEL` | `gpt-4o-mini-tts` | OpenAI shuts down its speech models on January 6, 2027. OpenAI speech then stops working in this version. Lives under Settings → Voice TTS. **UI** |
-| `OPENAI_TTS_VOICE` | `coral` | Lives under Settings → Voice TTS. **UI** |
-| `OPENAI_TTS_SPEED` | `1.17` | 0.5–2. Lives under Settings → Voice TTS. **UI** |
-| `OPENAI_TTS_FORMAT` | `mp3` | Audio format returned to Frame. |
+| `OPENAI_TTS_MODEL` | `gpt-realtime-2.1-mini` | Lives under Settings → Voice TTS. The earlier models `gpt-4o-mini-tts`, `tts-1` and `tts-1-hd` are replaced by this one when used. **UI** |
+| `OPENAI_TTS_VOICE` | `coral` | Lives under Settings → Voice TTS. `fable`, `nova` and `onyx` are replaced by `coral`. **UI** |
+| `OPENAI_TTS_SPEED` | `1.17` | 0.5–2. OpenAI's fastest speed is 1.5, so higher values count as 1.5. Lives under Settings → Voice TTS. **UI** |
+| `OPENAI_TTS_FORMAT` | | No longer used. OpenAI speech is always WAV. |
 | `OPENAI_TTS_INSTRUCTIONS` | *(empty)* | Voice style instructions under Settings → Voice TTS. **UI** |
 | `OPENAI_REQUEST_TIMEOUT_MS` | `30000` | Timeout for OpenAI TTS requests, up to 25 seconds. Spoken prose answers use `VOICE_PROSE_TIMEOUT_MS` instead. |
 | `ELEVENLABS_API_KEY` | *(empty)* | Credential under Settings → AI Providers; used only for TTS. **UI** |

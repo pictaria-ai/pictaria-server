@@ -1,5 +1,6 @@
 import { fetchWithTimeout, RequestTimeoutError } from '../fetchWithTimeout.mjs';
 import { configuredSecrets, sanitizeDiagnostic, structuredUpstreamDiagnostic } from '../diagnostics.mjs';
+import { OpenAiSpeechError, resolveOpenAiSpeech, speakWithOpenAi } from './openAiSpeech.mjs';
 
 const SUPPORTED_PROVIDERS = new Set(['openai', 'elevenlabs']);
 
@@ -23,7 +24,7 @@ export async function synthesizeSpeech({ config, text, provider, model, voice, f
   }
 
   if (selectedProvider === 'openai') {
-    return synthesizeWithOpenAi({ config, text, model, voice, format });
+    return synthesizeWithOpenAi({ config, text, model, voice });
   }
 
   if (selectedProvider === 'elevenlabs') {
@@ -39,7 +40,7 @@ export async function synthesizeSpeech({ config, text, provider, model, voice, f
 export function resolveTtsIdentity(config, { provider, model } = {}) {
   const selectedProvider = normalizeProvider(provider || config.ttsProvider);
   const selectedModel = selectedProvider === 'openai'
-    ? model || config.openAiTtsModel
+    ? resolveOpenAiSpeech(config, { model }).model
     : selectedProvider === 'elevenlabs'
       ? model || config.elevenLabsTtsModel
       : null;
@@ -76,59 +77,40 @@ export function validateTtsRequest(body) {
   };
 }
 
-async function synthesizeWithOpenAi({ config, text, model, voice, format }) {
+// OpenAI speech is always WAV, so a requested format has no effect here.
+async function synthesizeWithOpenAi({ config, text, model, voice }) {
   if (!config.openAiApiKey) {
     throw new TtsProviderError('OPENAI_API_KEY is not configured.', 503);
   }
 
-  const selectedModel = model || config.openAiTtsModel;
-  const selectedVoice = voice || config.openAiTtsVoice;
-  const selectedFormat = format || config.openAiTtsFormat;
-  const body = {
-    model: selectedModel,
-    voice: selectedVoice,
-    input: text,
-    response_format: selectedFormat,
-    speed: clampSpeed(config.openAiTtsSpeed),
-  };
-
-  if (config.openAiTtsInstructions) {
-    body.instructions = config.openAiTtsInstructions;
-  }
-
-  let response;
+  const selected = resolveOpenAiSpeech(config, { model, voice });
+  let audio;
 
   try {
-    response = await fetchWithTimeout(
-      'https://api.openai.com/v1/audio/speech',
-      {
-        method: 'POST',
-        ...(config.fetchImpl ? { fetchImpl: config.fetchImpl } : {}),
-        headers: {
-          Authorization: `Bearer ${config.openAiApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      },
-      openAiSpeechWaitMs(config),
-      'OpenAI TTS request',
-    );
+    audio = await speakWithOpenAi({
+      ...selected,
+      apiKey: config.openAiApiKey,
+      text,
+      instructions: config.openAiTtsInstructions,
+      timeoutMs: openAiSpeechWaitMs(config),
+      ...(config.webSocketImpl ? { WebSocketImpl: config.webSocketImpl } : {}),
+    });
   } catch (error) {
-    throw error instanceof RequestTimeoutError ? openAiSpeechTimeout() : openAiConnectionError();
-  }
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    // Some errors come without a code and name only their type.
-    throw openAiSpeechError(body?.error?.code || body?.error?.type);
+    if (!(error instanceof OpenAiSpeechError)) {
+      throw error;
+    }
+    if (error.reason === 'timeout') {
+      throw openAiSpeechTimeout();
+    }
+    throw error.reason === 'connection' ? openAiConnectionError() : openAiSpeechError(error.code);
   }
 
   return {
-    audio: Buffer.from(await response.arrayBuffer()),
-    contentType: contentTypeForOpenAiFormat(selectedFormat),
-    model: selectedModel,
+    audio,
+    contentType: 'audio/wav',
+    model: selected.model,
     provider: 'openai',
-    voice: selectedVoice,
+    voice: selected.voice,
   };
 }
 
@@ -224,36 +206,6 @@ async function readProviderError(response, fallback, secrets) {
   } catch {
     return fallback;
   }
-}
-
-function clampSpeed(value) {
-  const speed = Number(value);
-
-  if (!Number.isFinite(speed)) {
-    return 1;
-  }
-
-  return Math.min(4, Math.max(0.25, speed));
-}
-
-function contentTypeForOpenAiFormat(format) {
-  if (format === 'wav') {
-    return 'audio/wav';
-  }
-
-  if (format === 'opus') {
-    return 'audio/opus';
-  }
-
-  if (format === 'aac') {
-    return 'audio/aac';
-  }
-
-  if (format === 'flac') {
-    return 'audio/flac';
-  }
-
-  return 'audio/mpeg';
 }
 
 function contentTypeForElevenLabsFormat(format) {
