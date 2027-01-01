@@ -539,6 +539,22 @@ test('HTTP surface with a password set', async (t) => {
     assert.ok(body.uptimeSeconds >= 0);
   });
 
+  await t.test('health shows the OpenAI speech model and voice really used', async () => {
+    const headers = { 'Content-Type': 'application/json', 'X-App-Password': 'test-secret' };
+    const save = async (voice) => {
+      const response = await fetch(`${server.base}/api/settings`, {
+        method: 'PATCH', headers, body: JSON.stringify({ voice }),
+      });
+      assert.equal(response.status, 200);
+    };
+    await save({ ttsProvider: 'openai', openAiTtsModel: 'gpt-4o-mini-tts', openAiTtsVoice: 'nova' });
+    const body = await (await fetch(`${server.base}/api/health`, { headers })).json();
+    await save({ ttsProvider: null, openAiTtsModel: null, openAiTtsVoice: null });
+    assert.deepEqual(body.providers.tts, {
+      provider: 'openai', model: 'gpt-realtime-2.1-mini', voice: 'coral', configured: false,
+    });
+  });
+
   await t.test('authenticated health carries the protocol handshake', async () => {
     const response = await fetch(`${server.base}/api/health`, {
       headers: { 'X-App-Password': 'test-secret' },

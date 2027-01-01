@@ -50,18 +50,17 @@ test('treats unsupported configured tts provider as not configured', async () =>
   );
 });
 
-test('TTS errors expose only bounded allowlisted detail with credentials redacted', async () => {
+test('ElevenLabs errors expose only bounded allowlisted detail with credentials redacted', async () => {
   const secret = 'tts:test/+ key';
   await assert.rejects(
     synthesizeSpeech({
       config: {
-        ttsProvider: 'openai',
-        openAiApiKey: secret,
-        openAiTtsModel: 'test-model',
-        openAiTtsVoice: 'test-voice',
-        openAiTtsFormat: 'mp3',
-        openAiTtsSpeed: 1,
-        openAiRequestTimeoutMs: 1000,
+        ttsProvider: 'elevenlabs',
+        elevenLabsApiKey: secret,
+        elevenLabsTtsModel: 'test-model',
+        elevenLabsVoiceId: 'test-voice',
+        elevenLabsOutputFormat: 'mp3_44100_128',
+        elevenLabsRequestTimeoutMs: 1000,
         fetchImpl: async () => ({
           ok: false,
           status: 401,
@@ -78,6 +77,7 @@ test('TTS errors expose only bounded allowlisted detail with credentials redacte
       text: 'Hello there.',
     }),
     (error) => {
+      assert.equal(error.status, 401, 'ElevenLabs keeps its own status');
       assert.match(error.message, /code: bad_key/);
       assert.doesNotMatch(error.message, /tts:test|tts%3Atest|reflected-value|headers/i);
       assert.ok(Buffer.byteLength(error.message, 'utf8') <= 512);

@@ -50,6 +50,7 @@ import { createVoiceRoutes } from './routes/voice.mjs';
 import { createWakeWordRoutes } from './routes/wakeword.mjs';
 import { createAmbientRoutes } from './routes/ambient.mjs';
 import { MIN_APP_PROTOCOL, PROTOCOL_VERSION, SERVER_CAPABILITIES } from './protocol.mjs';
+import { resolveOpenAiSpeech } from './voice/openAiSpeech.mjs';
 import { canDescribeImages, resolveProseProvider } from './voice/prose.mjs';
 import { createSessionTokenCodec, loadOrCreateSessionSecret, SESSION_TTL_MS } from './sessionTokens.mjs';
 import { createClientAddressResolver } from './trustedProxy.mjs';
@@ -1135,10 +1136,11 @@ function describeTtsProvider(voiceConfig) {
     return null;
   }
   if (voiceConfig.ttsProvider === 'openai') {
+    const { model, voice } = resolveOpenAiSpeech(voiceConfig);
     return {
       provider: 'openai',
-      model: voiceConfig.openAiTtsModel,
-      voice: voiceConfig.openAiTtsVoice,
+      model,
+      voice,
       configured: Boolean(voiceConfig.openAiApiKey),
     };
   }

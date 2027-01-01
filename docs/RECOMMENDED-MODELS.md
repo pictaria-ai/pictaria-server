@@ -22,7 +22,7 @@ documentation below.
 | Curate AI referee | Venice | `qwen3-vl-235b-a22b` | Cloud | Vision, structured output, and multiple images in one request. The reference installation leaves the referee set to **Follow Enrich provider**, so it uses this same model. |
 | Voice photo answers (Interesting) | OpenAI | `gpt-5.5` | Cloud | Accepts image input and structured output. The model is chosen under Settings → Voice TTS. |
 | Voice general questions (Ask) | OpenAI | `gpt-5.4-nano` | Cloud | A small, fast text model for a command whose answer is spoken while someone waits. |
-| Text to speech | OpenAI | `gpt-4o-mini-tts` | Cloud | Purpose-built speech output; voice, speed, and format remain separate choices under Settings → Voice TTS. |
+| Text to speech | OpenAI | `gpt-realtime-2.1-mini` | Cloud | Reads answers aloud through OpenAI's Realtime API. It can sometimes change a word. Needs a paid OpenAI account. Voice and speed are under Settings → Voice TTS. |
 
 Provider references:
 
@@ -36,7 +36,7 @@ Provider references:
   [`gpt-5.5`](https://developers.openai.com/api/docs/models/gpt-5.5),
   [`gpt-5.4-nano`](https://developers.openai.com/api/docs/models/gpt-5.4-nano),
   and
-  [`gpt-4o-mini-tts`](https://developers.openai.com/api/docs/models/gpt-4o-mini-tts).
+  [`gpt-realtime-2.1-mini`](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini).
 
 ## Local and alternate starting points
 

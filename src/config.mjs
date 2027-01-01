@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { HISTORY_LIMITS } from './enrich/historyRetention.mjs';
 
 import { ANTHROPIC_DEFAULT_MODEL } from './enrich/anthropicContract.mjs';
+import { OPENAI_SPEECH_MODEL } from './voice/openAiSpeech.mjs';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -176,9 +177,8 @@ export function loadConfig(env = process.env) {
       interestingMaxOutputTokens: parseInteger(env.OPENAI_INTERESTING_MAX_OUTPUT_TOKENS, 420),
       openAiAskModel: env.OPENAI_ASK_MODEL || 'gpt-5.4-nano',
       askMaxOutputTokens: parseInteger(env.OPENAI_ASK_MAX_OUTPUT_TOKENS, 600),
-      openAiTtsModel: env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
+      openAiTtsModel: env.OPENAI_TTS_MODEL || OPENAI_SPEECH_MODEL,
       openAiTtsVoice: env.OPENAI_TTS_VOICE || 'coral',
-      openAiTtsFormat: env.OPENAI_TTS_FORMAT || 'mp3',
       // Clamped like the Settings field: an out-of-range env value would
       // otherwise pass straight through to the provider.
       openAiTtsSpeed: clamp(parseFloatEnv(env.OPENAI_TTS_SPEED, 1.17), 0.5, 2),

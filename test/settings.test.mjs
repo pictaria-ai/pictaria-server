@@ -16,6 +16,7 @@ import {
   settingsContract,
   validateSettingsPersistentState,
 } from '../src/settings.mjs';
+import { PERSISTENT_STATE_VERSION } from '../src/upgradeSafety.mjs';
 
 function makeConfig() {
   return {
@@ -38,7 +39,7 @@ function makeConfig() {
     voice: {
       ttsProvider: 'openai',
       openAiApiKey: 'env-key',
-      openAiTtsModel: 'gpt-4o-mini-tts',
+      openAiTtsModel: 'gpt-realtime-2.1-mini',
       openAiTtsVoice: 'coral',
       openAiTtsSpeed: 1.17,
       openAiTtsInstructions: '',
@@ -1365,6 +1366,28 @@ test('unknown same-version fields fail with downgrade-safe guidance', () => {
 test('the persisted settings contract matches the frozen version 13 snapshot', () => {
   const expected = JSON.parse(readFileSync(new URL('./fixtures/upgrades/settings-contract-v13.json', import.meta.url), 'utf8'));
   assert.deepEqual(settingsContract(), expected);
+});
+
+test('moving OpenAI speech to another model changes no saved setting and no state version (PIC-620)', () => {
+  assert.equal(SETTINGS_VERSION, 13);
+  assert.equal(PERSISTENT_STATE_VERSION, 31);
+  const dir = mkdtempSync(join(tmpdir(), 'pictaria-settings-'));
+  try {
+    const path = join(dir, 'settings.json');
+    const voice = { ttsProvider: 'openai', openAiTtsModel: 'gpt-4o-mini-tts', openAiTtsVoice: 'nova', openAiTtsSpeed: 2 };
+    const saved = `${JSON.stringify({ version: 13, credentialBindings: {}, voice })}\n`;
+    writeFileSync(path, saved, { mode: 0o600 });
+
+    const config = makeConfig();
+    new SettingsStore({ filePath: path, config, env: {} }).load();
+
+    for (const [name, value] of Object.entries(voice)) {
+      assert.equal(config.voice[name], value);
+    }
+    assert.equal(readFileSync(path, 'utf8'), saved);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('version 6 migrates without overriding history defaults or environment preferences', () => {

@@ -91,7 +91,7 @@ test('voice activity never receives transcripts, questions, or TTS text', async 
   assert.deepEqual(events, [
     { type: 'command', label: 'unrecognized', deviceId: 'kitchen' },
     { type: 'answer', kind: 'tell-me', provider: null, model: null, outcome: 'fallback' },
-    { type: 'tts', provider: 'openai', model: 'gpt-4o-mini-tts', outcome: 'failed' },
+    { type: 'tts', provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'failed' },
   ]);
   assert.deepEqual(usage, [{ label: 'unrecognized', deviceId: 'kitchen' }]);
   assert.doesNotMatch(JSON.stringify(events), /PRIVATE SPOKEN WORDS/);
