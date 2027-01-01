@@ -57,7 +57,7 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
   await page.navigate(`${server.base}/settings.html#sec-providers`);
   await signIn(page);
   const field = key => `document.querySelector("#f2-providers-${key}RequestLimit")`;
-  const type = async (key, value) => page.evaluate(`(()=>{const i=${field(key)};i.value=${JSON.stringify(value)};i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  const type = async (key, value) => page.evaluate(`(()=>{const i=${field(key)};i.value="${value}";i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const message = key => page.evaluate(`(()=>{const m=document.querySelector("#f2-providers-${key}RequestLimit-message");return m.hidden?'':m.textContent})()`);
   const save = () => page.evaluate('document.querySelector("#save-providers").click()');
   const note = () => page.evaluate('document.querySelector("#note-providers").textContent');
