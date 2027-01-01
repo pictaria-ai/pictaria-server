@@ -145,3 +145,92 @@ test('legacy unavailable pauses count down from the recorded failure time', t =>
   f.limits.finish(f.limits.startProvider(key), new ProviderRequestError('timeout', { timeout: true }));
   assert.equal(f.limits.providerStatus(key).retryAt, f.now + cooldown);
 });
+
+// One ticket for several open requests: record() while it is out, release() once.
+const held = f => { const ticket = f.limits.startProvider(key); return { ticket, store: error => f.limits.record(ticket, error) }; };
+
+test('record() judges an answer as finish() does, and keeps the ticket out', t => {
+  for (const [name, [error, ordinary]] of Object.entries(answers)) {
+    if (!error) continue;
+    const f = fixture(t), { ticket, store } = held(f), { own, stored } = store(error);
+    assert.equal(describe(own, f.now), ordinary, name);
+    assert.equal(stored === null, ordinary === 'ready', name);
+    assert.equal(f.limits.providerStatus(key).state, 'busy', name);
+    assert.equal(f.limits.startProvider(key).state, 'provider-busy', name);
+    f.limits.release(ticket);
+    assert.equal(describe(f.limits.providerStatus(key), f.now), ordinary, name);
+  }
+});
+
+test('a stored problem only gets worse, in every order', t => {
+  const wait = seconds => problem({ status: 429, retryAfterMs: seconds * 1000 }), rejectedKey = problem({ status: 401 });
+  for (const [errors, expected] of [
+    [[wait(60), wait(300)], 'cooldown/unavailable/300000'],
+    [[wait(300), wait(60)], 'cooldown/unavailable/300000'],
+    [[wait(60), problem({ status: 500 })], 'cooldown/unavailable/60000'],
+    [[wait(3600), rejectedKey], 'paused/auth/3600000'],
+    [[rejectedKey, wait(3600)], 'paused/auth/3600000'],
+    [[rejectedKey, problem({ status: 404 })], 'paused/auth'],
+    [[wait(60), problem({ cancelled: true }), problem({ status: 400 })], 'cooldown/unavailable/60000'],
+  ]) {
+    const f = fixture(t), { ticket, store } = held(f);
+    errors.forEach(store);
+    f.limits.release(ticket);
+    assert.equal(describe(f.limits.providerStatus(key), f.now), expected);
+  }
+});
+
+test('a record or release with an old ticket changes nothing', t => {
+  const f = fixture(t), old = held(f);
+  f.restart(); f.tick(30_000);
+  const current = f.limits.startProvider(key);
+  assert.equal(old.store(problem({ status: 401 })).stored, null);
+  f.limits.release(old.ticket);
+  assert.equal(f.limits.providerStatus(key).state, 'busy');
+  assert.equal(f.limits.finish(current), true);
+  assert.equal(f.limits.providerStatus(key).state, 'ready');
+});
+
+test('a rejected key with a wait: no check before the wait ends, also after a restart', t => {
+  const f = fixture(t), { ticket, store } = held(f);
+  store(problem({ status: 429, retryAfterMs: 3_600_000 })); store(problem({ status: 401 }));
+  const retryAt = f.now + 3_600_000;
+  f.tick(1000); f.restart(); // the process ended with requests open
+  assert.equal(f.limits.finish(ticket), false);
+  assert.deepEqual(f.limits.providerStatus(key), { state: 'paused', reason: 'auth', retryAt });
+  assert.equal(f.limits.startProvider(key, { verification: true }).state, 'provider-paused');
+  f.tick(retryAt - f.now);
+  assert.deepEqual(f.limits.providerStatus(key), { state: 'paused', reason: 'auth' });
+  assert.equal(f.limits.startProvider(key).state, 'provider-paused', 'ordinary work still waits for the check');
+  assert.equal(f.limits.finish(f.limits.startProvider(key, { verification: true })), true);
+  assert.deepEqual(f.limits.providerStatus(key), { state: 'ready', reason: null });
+});
+
+test('a restart keeps a later deadline that was stored while requests were open', t => {
+  const f = fixture(t), { store } = held(f);
+  store(problem({ status: 429, retryAfterMs: 3_600_000 }));
+  const retryAt = f.now + 3_600_000;
+  f.tick(1000); f.restart();
+  assert.deepEqual(f.limits.providerStatus(key), { state: 'cooldown', reason: 'interrupted', retryAt });
+});
+
+test('restart recovery is unchanged for a run that sends one request at a time', t => {
+  // finish() is the only writer at 1. It never leaves a future deadline under
+  // an open ticket, so "the later deadline wins" cannot change the result.
+  for (const [prepare, expected] of [
+    [() => {}, 'cooldown/interrupted/30000'],
+    [f => { f.limits.finish(f.limits.startProvider(key), problem({ status: 429, retryAfterMs: 60_000 })); f.tick(60_000); }, 'cooldown/interrupted/900000'],
+    [f => { f.limits.finish(f.limits.startProvider(key), problem({ status: 500 })); f.tick(30_000); }, 'cooldown/interrupted/900000'],
+  ]) {
+    const f = fixture(t);
+    prepare(f);
+    f.limits.startProvider(key);
+    f.restart();
+    assert.equal(describe(f.limits.providerStatus(key), f.now), expected);
+  }
+  const f = fixture(t);
+  f.limits.finish(f.limits.startProvider(key), problem({ status: 401 }));
+  f.limits.startProvider(key, { verification: true });
+  f.restart();
+  assert.equal(describe(f.limits.providerStatus(key), f.now), 'paused/auth');
+});

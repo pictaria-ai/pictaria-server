@@ -23,6 +23,7 @@ export class EnrichJobRunner {
     this.aiConnections = aiConnections;
     this.activeProvider = null;
     this.aiSession = null;
+    this.requestGate = null; // only while a run may send several requests
     this.state = idleState();
     this.runPromise = null;
     this.runLifecycle = null;
@@ -47,6 +48,7 @@ export class EnrichJobRunner {
     }
     return {
       ...this.state,
+      ...(this.state.aiRequests ? { aiRequests: { ...this.state.aiRequests, open: this.requestGate?.open ?? 0 } } : {}),
       aiConnection,
       scheduling: this.aiSession?.status() ?? { state: 'idle', reason: null },
       activeProfile: this.profiles?.list().find(p => p.isActive) ?? null,
@@ -248,6 +250,7 @@ export class EnrichJobRunner {
         listForReview: fixedOptions.sendToCurate,
         syncAiTags: true,
         captionWriteback: Boolean(this.config.captionWriteback),
+        requestLimit: this.config.providers[providerName].requestLimit,
       },
     });
     return { provider, configuration, options: fixedOptions, immich: captureClient(this.immich) };
@@ -421,8 +424,11 @@ export class EnrichJobRunner {
 
     // Fail before claiming the runner if durable timing cannot be started.
     const timingRunId = this.repo.timings?.startRun(configuration) ?? null;
+    const { requestLimit } = configuration.snapshot.processing;
     this.state = {
       ...idleState(),
+      // Only for a run that may send several requests at once.
+      ...(requestLimit > 1 ? { aiRequests: { limit: requestLimit, steppedDown: false } } : {}),
       timingRunId,
       running: true,
       startedAt: new Date().toISOString(),
@@ -529,6 +535,9 @@ export class EnrichJobRunner {
         // Read at run start; the background worker also checks the live
         // setting, so a mid-run toggle just pauses the queue, not the run.
         captionWriteback: configuration.snapshot.processing.captionWriteback,
+        requestLimit: configuration.snapshot.processing.requestLimit ?? 1,
+        onRequestGate: (gate) => { this.requestGate = gate; },
+        onStepDown: () => { this.state.aiRequests.steppedDown = true; },
         shouldStop: () => this.state.cancelRequested,
         signal: lifecycle.providerAbortController.signal,
         log: (message) => this.#onProgress(message),
@@ -545,6 +554,7 @@ export class EnrichJobRunner {
     } finally {
       aiSession?.close();
       if (this.aiSession === aiSession) this.aiSession = null;
+      this.requestGate = null;
       this.state.running = false;
       this.state.cancelRequested = false;
       try {
