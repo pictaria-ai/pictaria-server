@@ -470,6 +470,9 @@
         el('enrichDot').className = status.running ? 'p-dot ok' : status.error ? 'p-dot bad' : 'p-dot';
         const analyzed = status.liveCounters.succeeded + status.liveCounters.failed;
         const connectionText = aiConnectionMessage(status.aiConnection);
+        const connectionNote = el('aiConnectionNote');
+        connectionNote.hidden = !['paused', 'cooldown', 'recovery-ready', 'not-configured'].includes(status.aiConnection?.state);
+        connectionNote.querySelector('span').textContent = connectionText;
         // Two lines: what's running (or ran) on top, its numbers below —
         // long titles wrap without tangling with the counters.
         let statusLine1;
@@ -493,7 +496,7 @@
           if (!status.options?.targeted && !status.progress && !status.cancelRequested) statusLine2 = 'Finding photos to enrich…';
         } else if (status.finishedAt) {
           // A rejected key can put the same explanation in the connection line.
-          const failure = status.error === connectionText ? 'failed' : `failed: ${status.error}`;
+          const failure = !connectionNote.hidden && status.error === connectionText ? 'failed' : `failed: ${status.error}`;
           statusLine1 = 'Last run: ' + [
             status.cancelled ? 'cancelled' : status.error ? failure : 'finished',
             status.title,
@@ -504,9 +507,6 @@
         } else {
           statusLine1 = 'Idle — ready to analyze photos';
         }
-        const connectionNote = el('aiConnectionNote');
-        connectionNote.hidden = !['paused', 'cooldown', 'recovery-ready', 'not-configured'].includes(status.aiConnection?.state);
-        connectionNote.querySelector('span').textContent = connectionText;
         el('enrichStatusLine').textContent = statusLine1;
         el('enrichStatusLine').title = status.running && status.cancelRequested
           ? 'Stopping the active model request. An interrupted photo and the queue item stay for the next run.'

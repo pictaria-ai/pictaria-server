@@ -165,6 +165,16 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
   assert.equal(await page.evaluate("enrichFormat.photoOutcomes({succeeded:11,failed:1}, 'finished')"), '11 enriched · 1 failed');
   assert.equal(await page.evaluate("enrichFormat.photoOutcomes({succeeded:1,failed:6,stopped:{failed:0,interrupted:6}}, 'cancelled')"),
     '1 enriched and saved · 6 interrupted (can retry)');
+  for (const [state, message] of [
+    ['paused', 'AI connection paused: check the API key, then verify the connection in Settings → AI Providers.'],
+    ['busy', 'AI request in progress.'],
+  ]) {
+    await show({ running: false, finishedAt: new Date().toISOString(), title: 'Library sweep', error: message,
+      aiConnection: { state, message } }, state);
+    assert.equal(await page.evaluate('document.querySelector("#aiConnectionNote").hidden'), state === 'busy');
+    assert.equal(await page.evaluate('document.querySelector("#enrichStatusLine").textContent'),
+      state === 'busy' ? `Last run: failed: ${message} · Library sweep` : 'Last run: failed · Library sweep');
+  }
 
   // --- The run ends; its details name the number ---
   hold = false; for (const answer of held.splice(0)) answer();

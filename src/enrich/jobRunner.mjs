@@ -11,19 +11,19 @@ import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 
 const LOG_TAIL_LIMIT = 500;
 
-function terminalCounters(report, status, maxAnalyzed) {
-  const { counters, refused, interrupted, pending, total } = report;
+function terminalCounters(report, status) {
+  const { counters, refused, interrupted, pending, selectionSize } = report;
+  report.selectionSize = null; // Release the batch's selection after this snapshot.
   if (status === 'finished') return { ...counters };
 
   // Keep the raw failed count for retry lookup and the runner's stop rule.
   // A sent photo without a result at the cutoff has no failure row.
   const stopped = { failed: counters.failed - refused - interrupted, refused, interrupted: interrupted + pending };
-  if (total !== null) {
-    const skipped = counters.skippedSuccessful + counters.skippedFailureLimit + counters.skippedDiscarded;
-    const selected = Math.min(total - skipped, maxAnalyzed ?? total);
-    const notStarted = selected - counters.succeeded - counters.failed - pending;
-    if (notStarted > 0) stopped.notStarted = notStarted;
-  }
+  let selected;
+  try { selected = selectionSize?.(); }
+  catch { /* A failed eligibility lookup must not lose the run's other counts. */ }
+  const accounted = counters.succeeded + counters.failed + pending;
+  if (selected != null && selected > accounted) stopped.notStarted = selected - accounted;
   return { ...counters, stopped };
 }
 
@@ -196,7 +196,7 @@ export class EnrichJobRunner {
     if (lifecycle.terminalRecorded) return false;
     // Freeze the view at the first terminal write, including a shutdown
     // that gave up waiting for the batch to return.
-    this.state.counters ??= terminalCounters(lifecycle.report, status, this.state.options.maxAnalyzed);
+    this.state.counters ??= terminalCounters(lifecycle.report, status);
     this.repo.timings?.finishRun(lifecycle.timingRunId, status);
     this.repo.recordJobRun({
       timingRunId: lifecycle.timingRunId,
@@ -509,7 +509,7 @@ export class EnrichJobRunner {
       interruptedAt: null,
       terminalRecorded: false,
       terminalStatus: null,
-      report: { counters: emptyCounters(), refused: 0, interrupted: 0, pending: 0, total: null },
+      report: { counters: emptyCounters(), refused: 0, interrupted: 0, pending: 0, selectionSize: null },
       providerAbortController: new AbortController(),
     };
     this.runLifecycle = lifecycle;

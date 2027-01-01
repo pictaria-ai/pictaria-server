@@ -427,19 +427,30 @@ async function executeBatch({
     if (signal?.aborted) gate.close();
   }
 
+  // Only a stopped job asks for this count. A partial fetch or one page
+  // of a budgeted scan cannot tell us how many eligible photos are left.
+  if (report && !window.stopped && (discovery || assetIds || maxAnalyzed === null)) {
+    report.selectionSize = () => {
+      if (discovery) {
+        // Live validation may have rejected the last candidates while
+        // other requests were open. Use only the buffer still in hand.
+        return !discovery.reconciled && analyzed + discovery.buffer.length >= maxAnalyzed ? maxAnalyzed : null;
+      }
+      // Fixed selections can include already enriched photos, especially
+      // on re-open. Check only the unvisited part, locally, after the stop.
+      const skipped = counters.skippedSuccessful + counters.skippedFailureLimit + counters.skippedDiscarded;
+      if (analyzed + skipped === assets.length || analyzed === maxAnalyzed) return analyzed;
+      const tail = assets.slice(analyzed + skipped).map(asset => asset.id);
+      const { needy } = repo.assetIdsNeedingWork(tail, { runKey, skipAnySuccessful, maxFailuresPerAsset });
+      return Math.min(analyzed + needy.size, maxAnalyzed ?? assets.length);
+    };
+  }
+
   // The one place that picks photos. Every worker asks this generator, and a
   // generator answers one call at a time, so no photo is handed out twice.
   async function* selectPhotos() {
     while (true) {
       const scanTotal = discovery ? maxAnalyzed : scanned + assets.length;
-      if (report) {
-        // Discovery's progress denominator is a budget. Only use it when
-        // the selection already in hand covers it, without fetching more.
-        const known = discovery
-          ? !discovery.reconciled && scanned + assets.length + discovery.buffer.length >= scanTotal
-          : assetIds || maxAnalyzed === null || window.fetchedCount < limit || scanTotal >= maxAnalyzed;
-        report.total = known ? scanTotal : null;
-      }
       for (const [index, asset] of assets.entries()) {
         if (shouldStop()) {
           log('stopping early: cancellation requested');
