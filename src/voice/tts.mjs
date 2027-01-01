@@ -122,15 +122,20 @@ function openAiSpeechWaitMs(config) {
 // Frame shows these sentences in place of the answer. They always go out as
 // 502 or 504: Settings reads a 401 as a wrong Pictaria password, and Frame
 // reads a 404 as an outdated Pictaria Server. OpenAI's short error code is
-// kept, its message is not.
+// kept, its message is not. A rejected key gets its own sentence.
 function openAiSpeechError(code) {
+  if (code === 'invalid_api_key') {
+    return new TtsProviderError(
+      'OpenAI rejected the API key. Check it in Pictaria Server under Settings → AI Providers.',
+    );
+  }
   const detail = typeof code === 'string' && /^[a-z][a-z0-9_]{0,59}$/.test(code) ? ` (${code})` : '';
   return new TtsProviderError(`OpenAI could not speak this answer${detail}.`);
 }
 
 function openAiConnectionError() {
   return new TtsProviderError(
-    'Could not connect to OpenAI speech. Check your OpenAI key and account, and the server’s internet connection.',
+    'Could not connect to OpenAI speech. Check the server’s internet connection, then your OpenAI key and account.',
   );
 }
 

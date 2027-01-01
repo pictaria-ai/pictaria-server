@@ -108,9 +108,10 @@ export function speakWithOpenAi({
       finish(new OpenAiSpeechError('failed', code));
     }
 
-    // A refused connection carries no status or reason, so a wrong key and a
-    // network fault look the same here. Node's client may itself repeat a
-    // handshake once after a 401. The text has not been sent by then.
+    // A refused connection carries no status or reason. OpenAI reports a wrong
+    // key differently: it accepts the connection and sends an error event.
+    // Node's client may itself repeat a handshake once after a 401. The text
+    // has not been sent by then.
     function disconnected() {
       finish(new OpenAiSpeechError(opened ? 'failed' : 'connection'));
     }

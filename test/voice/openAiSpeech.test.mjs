@@ -17,7 +17,8 @@ const KEY = 'made-up-key';
 const ANSWER = 'This photo was taken near Lake Tahoe.';
 const COULD_NOT_SPEAK = 'OpenAI could not speak this answer.';
 const COULD_NOT_CONNECT =
-  'Could not connect to OpenAI speech. Check your OpenAI key and account, and the server’s internet connection.';
+  'Could not connect to OpenAI speech. Check the server’s internet connection, then your OpenAI key and account.';
+const KEY_REJECTED = 'OpenAI rejected the API key. Check it in Pictaria Server under Settings → AI Providers.';
 
 const audio = (...bytes) => ({ type: 'response.output_audio.delta', delta: Buffer.from(bytes).toString('base64') });
 const done = (status = 'completed', details = null) => ({
@@ -291,6 +292,10 @@ test('an answer OpenAI does not finish is an error, never partial audio', async 
       [audio(1, 2), { type: 'error', error: { code: 'rate_limit_exceeded', message: privateDetail } }],
       'OpenAI could not speak this answer (rate_limit_exceeded).',
     ],
+    'no credit left': [
+      [{ type: 'error', error: { code: 'insufficient_quota', message: privateDetail } }],
+      'OpenAI could not speak this answer (insufficient_quota).',
+    ],
     'error event without a code': [
       [{ type: 'error', error: { type: 'invalid_request_error', code: null, message: privateDetail } }],
       'OpenAI could not speak this answer (invalid_request_error).',
@@ -337,6 +342,20 @@ test('an answer OpenAI does not finish is an error, never partial audio', async 
     });
     await assertFails(voiceConfig({ webSocketImpl }), 502, COULD_NOT_SPEAK);
   });
+});
+
+// OpenAI accepts the connection even with a wrong key, and then says so.
+test('a key OpenAI rejects has its own explanation, and the answer is not sent', async (t) => {
+  const { seen, webSocketImpl } = await fakeOpenAi(t, null, {
+    onSettings: (api) => {
+      api.say({ type: 'error', error: { code: 'invalid_api_key', message: `Incorrect API key provided: ${KEY}` } });
+      api.socket.end(Buffer.from([0x88, 0x00]));
+    },
+  });
+  await assertFails(voiceConfig({ webSocketImpl }), 502, KEY_REJECTED);
+  await eventually(() => seen.disconnected === 1);
+  assert.equal(seen.requests.length, 1, 'no retry');
+  assert.deepEqual(seen.events.map(({ type }) => type), ['session.update']);
 });
 
 test('a connection OpenAI refuses gives one explanation, and the answer is never sent', async (t) => {
@@ -561,7 +580,7 @@ test('the speech route sends WAV, and keeps the answer and the key out of activi
   }));
   assert.equal(failed.status, 502);
   assert.deepEqual(JSON.parse(failed.body), {
-    error: { code: 'tts_provider_error', message: 'OpenAI could not speak this answer (invalid_api_key).' },
+    error: { code: 'tts_provider_error', message: KEY_REJECTED },
   });
   assert.deepEqual(failed.activity, [
     { provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'failed' },
