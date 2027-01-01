@@ -3,6 +3,10 @@ import { configuredSecrets, sanitizeDiagnostic, structuredUpstreamDiagnostic } f
 
 const SUPPORTED_PROVIDERS = new Set(['openai', 'elevenlabs']);
 
+// Pictaria Frame stops waiting for speech after 30 seconds. Answering earlier
+// lets it show why speech failed.
+const OPENAI_SPEECH_MAX_WAIT_MS = 25000;
+
 export class TtsProviderError extends Error {
   constructor(message, status = 502) {
     super(message);
@@ -106,24 +110,17 @@ async function synthesizeWithOpenAi({ config, text, model, voice, format }) {
         },
         body: JSON.stringify(body),
       },
-      config.openAiRequestTimeoutMs,
+      openAiSpeechWaitMs(config),
       'OpenAI TTS request',
     );
   } catch (error) {
-    if (error instanceof RequestTimeoutError) {
-      throw new TtsProviderError(error.message, 504);
-    }
-    throw new TtsProviderError(sanitizeDiagnostic(error instanceof Error ? error.message : error, {
-      secrets: configuredSecrets(config),
-      fallback: 'OpenAI TTS request failed.',
-    }));
+    throw error instanceof RequestTimeoutError ? openAiSpeechTimeout() : openAiConnectionError();
   }
 
   if (!response.ok) {
-    throw new TtsProviderError(
-      await readProviderError(response, 'OpenAI TTS request failed.', configuredSecrets(config)),
-      response.status,
-    );
+    const body = await response.json().catch(() => null);
+    // Some errors come without a code and name only their type.
+    throw openAiSpeechError(body?.error?.code || body?.error?.type);
   }
 
   return {
@@ -133,6 +130,30 @@ async function synthesizeWithOpenAi({ config, text, model, voice, format }) {
     provider: 'openai',
     voice: selectedVoice,
   };
+}
+
+function openAiSpeechWaitMs(config) {
+  const configured = Number(config.openAiRequestTimeoutMs);
+  return configured > 0 ? Math.min(configured, OPENAI_SPEECH_MAX_WAIT_MS) : OPENAI_SPEECH_MAX_WAIT_MS;
+}
+
+// Frame shows these sentences in place of the answer. They always go out as
+// 502 or 504: Settings reads a 401 as a wrong Pictaria password, and Frame
+// reads a 404 as an outdated Pictaria Server. OpenAI's short error code is
+// kept, its message is not.
+function openAiSpeechError(code) {
+  const detail = typeof code === 'string' && /^[a-z][a-z0-9_]{0,59}$/.test(code) ? ` (${code})` : '';
+  return new TtsProviderError(`OpenAI could not speak this answer${detail}.`);
+}
+
+function openAiConnectionError() {
+  return new TtsProviderError(
+    'Could not connect to OpenAI speech. Check your OpenAI key and account, and the server’s internet connection.',
+  );
+}
+
+function openAiSpeechTimeout() {
+  return new TtsProviderError('OpenAI speech took too long.', 504);
 }
 
 async function synthesizeWithElevenLabs({ config, text, model, voice, format }) {

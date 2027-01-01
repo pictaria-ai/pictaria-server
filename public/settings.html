@@ -592,17 +592,18 @@
         </div>
 
         <h3>Text to speech</h3>
-        <div class="setting-desc">Turns Pictaria&rsquo;s answer into audio for Frame. Choose None to disable spoken replies.</div>
+        <div class="setting-desc">Turns Pictaria&rsquo;s answer into audio for Frame. If you choose None, also set Response Mode to Overlay in Pictaria Frame to see answers as text.</div>
         <div class="field">
           <label for="f-ttsProvider">TTS provider <span id="src-ttsProvider" class="p-chip from-env" hidden>env</span></label>
           <select id="f-ttsProvider" class="p-select">
-            <option value="">None (voice replies disabled)</option>
+            <option value="">None (no spoken answers)</option>
             <option value="openai">OpenAI</option>
             <option value="elevenlabs">ElevenLabs</option>
           </select>
         </div>
 
         <div id="group-openai" hidden>
+          <div id="openAiSpeechNote" class="request-limit-note">OpenAI shuts down its speech models on January 6, 2027. OpenAI speech then stops working in this version. To keep spoken answers, choose ElevenLabs. To see answers as text, set Response Mode to Overlay in Pictaria Frame.</div>
           <div class="field">
             <label for="f-openAiTtsModel">Model <span id="src-openAiTtsModel" class="p-chip from-env" hidden>env</span></label>
             <input id="f-openAiTtsModel" class="p-input" type="text">

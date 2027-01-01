@@ -22,7 +22,7 @@ documentation below.
 | Curate AI referee | Venice | `qwen3-vl-235b-a22b` | Cloud | Vision, structured output, and multiple images in one request. The reference installation leaves the referee set to **Follow Enrich provider**, so it uses this same model. |
 | Voice photo answers (Interesting) | OpenAI | `gpt-5.5` | Cloud | Accepts image input and structured output. The model is chosen under Settings → Voice TTS. |
 | Voice general questions (Ask) | OpenAI | `gpt-5.4-nano` | Cloud | A small, fast text model for a command whose answer is spoken while someone waits. |
-| Text to speech | OpenAI | `gpt-4o-mini-tts` | Cloud | Purpose-built speech output; voice, speed, and format remain separate choices under Settings → Voice TTS. |
+| Text to speech | ElevenLabs | `eleven_multilingual_v2` | Cloud | Reads answers aloud. Needs a voice ID under Settings → Voice TTS. OpenAI shuts down its speech models on January 6, 2027. |
 
 Provider references:
 
@@ -33,10 +33,13 @@ Provider references:
   `anonymized` hides identity but still exposes request content to the model
   provider.
 - OpenAI documents the modalities and features for
-  [`gpt-5.5`](https://developers.openai.com/api/docs/models/gpt-5.5),
+  [`gpt-5.5`](https://developers.openai.com/api/docs/models/gpt-5.5) and
   [`gpt-5.4-nano`](https://developers.openai.com/api/docs/models/gpt-5.4-nano),
-  and
-  [`gpt-4o-mini-tts`](https://developers.openai.com/api/docs/models/gpt-4o-mini-tts).
+  and the end of its speech models under
+  [deprecations](https://developers.openai.com/api/docs/deprecations).
+- ElevenLabs lists
+  [`eleven_multilingual_v2`](https://elevenlabs.io/docs/models) with its
+  current models.
 
 ## Local and alternate starting points
 

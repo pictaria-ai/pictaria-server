@@ -2413,6 +2413,27 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     );
   });
 
+  await t.test('Settings: the OpenAI speech notice shows only when OpenAI is selected', async () => {
+    const noticeVisible = (provider) => page.evaluate(`(() => {
+      document.getElementById('sec-voice').open = true;
+      const select = document.getElementById('f-ttsProvider');
+      const before = select.value;
+      select.value = ${JSON.stringify(provider)};
+      select.dispatchEvent(new Event('change'));
+      const visible = document.getElementById('openAiSpeechNote').checkVisibility();
+      select.value = before;
+      select.dispatchEvent(new Event('change'));
+      return visible;
+    })()`);
+    assert.equal(await noticeVisible('openai'), true);
+    assert.equal(await noticeVisible('elevenlabs'), false);
+    assert.equal(await noticeVisible(''), false);
+    assert.match(
+      await page.evaluate('document.getElementById("openAiSpeechNote").textContent'),
+      /January 6, 2027/,
+    );
+  });
+
   await t.test('Settings: the Voice TTS tester uses the authenticated JSON POST route', async () => {
     await page.evaluate(`
       window.__ttsRequest = null;
