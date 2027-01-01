@@ -5,13 +5,22 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+## 1.5.1 - 2027-01-01
+
 ### Changed
 
 - OpenAI speech is always WAV. `OPENAI_TTS_FORMAT` no longer has an effect
   (PIC-620).
+- For OpenAI speech, Pictaria uses `coral` in place of `fable`, `nova` and
+  `onyx`. Speeds above 1.5 count as 1.5. Your saved settings stay the same.
+  The health response shows the model and voice Server uses (PIC-620).
+- Settings → Voice TTS explains how to see answers as text in Pictaria Frame
+  if you choose **None** (PIC-620).
 - When OpenAI can't speak an answer, Server gives a short reason, and stops
   waiting after 25 seconds. A rejected OpenAI key no longer makes the speech
   test in Settings ask for the Pictaria password (PIC-620).
+- For OpenAI speech failures, Server returns HTTP 502 or, for a timeout,
+  HTTP 504 (PIC-620).
 
 ### Fixed
 
