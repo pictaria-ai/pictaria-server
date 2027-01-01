@@ -54,6 +54,43 @@ test('an unexpected adapter fault pauses ordinary work until the configuration i
   assert.equal(f.limits.providerStatus(key).state, 'ready');
 });
 
+// Every kind of answer, for an ordinary request, a recovery request and an
+// explicit verification that crosses a rejected key.
+const problem = (options, message = 'made-up failure') => new ProviderRequestError(message, options);
+const answers = {
+  success: [null, 'ready', 'ready', 'ready'],
+  'rejected key 401': [problem({ status: 401 }), 'paused/auth', 'paused/auth', 'paused/auth'],
+  'rejected key 403': [problem({ status: 403 }), 'paused/auth', 'paused/auth', 'paused/auth'],
+  'wrong address 404': [problem({ status: 404 }), 'paused/configuration', 'paused/configuration', 'paused/configuration'],
+  'wrong method 405': [problem({ status: 405 }), 'paused/configuration', 'paused/configuration', 'paused/configuration'],
+  'configuration reason': [problem({ status: 400, connectionReason: 'configuration' }), 'paused/configuration', 'paused/configuration', 'paused/configuration'],
+  'unreadable answer': [problem({ status: 200, invalidResponse: true }), 'ready', 'ready', 'ready'],
+  'photo refused 400': [problem({ status: 400 }), 'ready', 'ready', 'ready'],
+  cancelled: [problem({ cancelled: true }), 'ready', 'cooldown/interrupted/900000', 'paused/auth'],
+  'rate limit 429': [problem({ status: 429 }), 'cooldown/unavailable/30000', 'cooldown/unavailable/900000', 'paused/auth'],
+  '429 asking for 60 s': [problem({ status: 429, retryAfterMs: 60_000 }), 'cooldown/unavailable/60000', 'cooldown/unavailable/900000', 'paused/auth'],
+  '503 asking for 1 h': [problem({ status: 503, retryAfterMs: 3_600_000 }), 'cooldown/unavailable/3600000', 'cooldown/unavailable/3600000', 'paused/auth'],
+  'server error 500': [problem({ status: 500 }), 'cooldown/unavailable/30000', 'cooldown/unavailable/900000', 'paused/auth'],
+  timeout: [problem({ timeout: true }), 'cooldown/unavailable/30000', 'cooldown/unavailable/900000', 'paused/auth'],
+  'impossible deadline': [problem({ status: 429, retryAfterMs: Number.MAX_SAFE_INTEGER }), 'paused/configuration', 'paused/configuration', 'paused/auth'],
+  'unknown fault': [new Error('adapter fault'), 'paused/configuration', 'paused/configuration', 'paused/configuration'],
+};
+const describe = (status, now) => [status.state, status.reason, status.retryAt && status.retryAt - now].filter(Boolean).join('/');
+
+for (const [name, [error, ordinary, recovery, verification]] of Object.entries(answers)) {
+  test(`one answer decides the connection state: ${name}`, t => {
+    const finish = (prepare, options) => {
+      const f = fixture(t);
+      prepare(f);
+      assert.equal(f.limits.finish(f.limits.startProvider(key, options), error), true);
+      return describe(f.limits.providerStatus(key), f.now);
+    };
+    assert.equal(finish(() => {}), ordinary, 'ordinary request');
+    assert.equal(finish(f => { f.limits.finish(f.limits.startProvider(key), problem({ status: 500 })); f.tick(30_000); }), recovery, 'recovery request');
+    assert.equal(finish(f => f.limits.finish(f.limits.startProvider(key), problem({ status: 401 })), { verification: true }), verification, 'verification');
+  });
+}
+
 for (const interruption of ['cancellation', 'crash']) {
   test(`verification ${interruption} preserves the original pause across restart`, t => {
     for (const [reason, status] of [['interrupted', null], ['auth', 401], ['configuration', 404]]) {
