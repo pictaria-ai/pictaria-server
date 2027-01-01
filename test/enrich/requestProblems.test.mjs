@@ -240,6 +240,45 @@ for (const [which, reach] of Object.entries(lone)) {
   }));
 }
 
+test('a stricter-prompt retry next to other open requests fails first or finishes last: it counts as open until its own answer', async () => {
+  const answers = {
+    429: { give: request => request.fail(429, 120), connection: { state: 'cooldown', reason: 'unavailable', wait: 120_000 } },
+    401: { give: request => request.fail(401), connection: { state: 'paused', reason: 'auth', wait: null } },
+    ok: { give: request => request.ok(), connection: { state: 'ready', reason: null, wait: null } },
+  };
+  // In a full run, only the place that the first try just left is free. Near
+  // the end of the library, more places are.
+  for (const free of [false, true]) for (const [answer, last] of [['429', false], ['401', false], ['429', true], ['401', true], ['ok', true]]) {
+    await each(LIMITS, { provider: { retryValidationOnce: true } }, async world => {
+      await world.ramp();
+      while (free && (world.sent.length < PHOTOS || world.inFlight() > 2)) { world.open()[0].ok(); await settle(); }
+      const [first] = world.open(), open = world.inFlight();
+      first.ok({ not: 'the format' }); await settle();
+      const retry = world.open().find(request => request.photo === first.photo);
+      assert.ok(retry, 'the retry is out');
+      assert.equal(world.inFlight(), open, 'next to the others');
+      const others = () => world.open().filter(request => request !== retry);
+      // Last: the rest of the library is done before the retry is answered.
+      while (last && others().length) { others()[0].ok(); await settle(); }
+      assert.equal(world.inFlight(), last ? 1 : open);
+      assert.equal(world.sent.length, last || free ? PHOTOS + 1 : world.limit + 2);
+      assert.equal(world.runner.status().aiRequests.open, world.inFlight());
+      assert.deepEqual([world.connection().state, world.connection().held], ['ready', true], 'the ticket is still out');
+      const before = world.sent.length, { connection, give } = answers[answer];
+      give(retry); await settle();
+      assert.deepEqual(world.connection(), { ...connection, held: !last }, `${answer}: stored at once`);
+      for (const request of others()) { request.ok(); await settle(8); }
+      await settle();
+      assert.equal(world.sent.length, before, 'nothing new is sent');
+      assert.equal(world.runner.isRunning(), false);
+      if (answer === 'ok') return done(world);
+      assert.deepEqual(world.connection(), { ...connection, held: false });
+      assert.deepEqual(world.results(), { failed_infra: 1, succeeded: last || free ? PHOTOS - 1 : world.limit });
+      assert.match(world.runner.status().error, answer === '401' ? /check the API key/ : /^Rate limit reached with/);
+    });
+  }
+});
+
 test('a problem with one photo fails only that photo, also next to a refused one', async () => each(LIMITS, {}, async world => {
   const open = await world.ramp();
   open[0].fail(400); await settle();
@@ -298,6 +337,27 @@ test('from an error status on nothing new is sent, also while the text of the an
     assert.equal(world.inFlight(), world.limit);
     await world.finish();
     assert.deepEqual(world.results(), { failed: 1, succeeded: PHOTOS - 1 });
+  });
+});
+
+test('a slow 400 next to a slow 429: nothing new is sent, whichever text is there first', async () => {
+  for (const badPhotoFirst of [true, false]) await each(LIMITS, {}, async world => {
+    const open = await world.ramp(), before = world.sent.length;
+    const badPhoto = open[0].failSlowly(400), refused = open[1].failSlowly(429, 60);
+    await settle();
+    (badPhotoFirst ? badPhoto : refused)(); await settle();
+    assert.equal(world.runner.isRunning(), true);
+    assert.equal(world.connection().held, true);
+    assert.equal(world.connection().state, badPhotoFirst ? 'ready' : 'cooldown');
+    for (const request of open.slice(2)) { request.ok(); await settle(8); }
+    await settle();
+    assert.equal(world.sent.length, before, 'the other text is still missing');
+    (badPhotoFirst ? refused : badPhoto)(); await settle(60);
+    assert.equal(world.sent.length, before);
+    assert.equal(world.runner.isRunning(), false);
+    assert.deepEqual(world.connection(), { state: 'cooldown', reason: 'unavailable', wait: 60_000, held: false });
+    assert.deepEqual(world.results(), { failed: 1, failed_infra: 1, succeeded: world.limit - 1 }, 'only the 400 is a strike');
+    await (await nextRun(world)).completes();
   });
 });
 
