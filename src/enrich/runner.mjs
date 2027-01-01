@@ -126,6 +126,7 @@ export async function analyzeWithValidationRetry(provider, image, {
   retrySleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   overloadRetryLimit = PROVIDER_OVERLOAD_RETRY_LIMIT,
   onProviderResponse = () => {},
+  onSubmit = null,
   signal = null,
   photoTiming = null,
   aiSession = null,
@@ -147,12 +148,15 @@ export async function analyzeWithValidationRetry(provider, image, {
       let recoveringConnection = false;
       try {
         const analyze = async () => {
-          const submit = () => provider.analyzeImage(image, {
-            systemPrompt,
-            userPrompt: prompts[attemptIndex],
-            jsonSchema,
-            signal,
-          });
+          const submit = () => {
+            onSubmit?.();
+            return provider.analyzeImage(image, {
+              systemPrompt,
+              userPrompt: prompts[attemptIndex],
+              jsonSchema,
+              signal,
+            });
+          };
           // Read inside the scheduled turn, directly before synchronous
           // admission. A failed recovery must stop this run, not wait out the
           // longer cooldown or consume another photo as a provider probe.
@@ -255,6 +259,7 @@ async function executeBatch({
   aiConnections = null,
   requestLimit = 1,
   onRequestGate = () => {},
+  report = null,
 }) {
   immich = captureClient(immich);
   if (provider) provider = captureClient(provider);
@@ -385,7 +390,7 @@ async function executeBatch({
 
   const assetDecisions = {};
   const recordSkip = reason => repo.timings?.skip(timingSession.id, reason);
-  const counters = emptyCounters();
+  const counters = report?.counters ?? emptyCounters();
   let analyzed = 0;
   let scanned = 0;
   let stopped = false;
@@ -427,6 +432,14 @@ async function executeBatch({
   async function* selectPhotos() {
     while (true) {
       const scanTotal = discovery ? maxAnalyzed : scanned + assets.length;
+      if (report) {
+        // Discovery's progress denominator is a budget. Only use it when
+        // the selection already in hand covers it, without fetching more.
+        const known = discovery
+          ? !discovery.reconciled && scanned + assets.length + discovery.buffer.length >= scanTotal
+          : assetIds || maxAnalyzed === null || window.fetchedCount < limit || scanTotal >= maxAnalyzed;
+        report.total = known ? scanTotal : null;
+      }
       for (const [index, asset] of assets.entries()) {
         if (shouldStop()) {
           log('stopping early: cancellation requested');
@@ -507,6 +520,7 @@ async function executeBatch({
     let photoOutcome = 'failed';
     let photoErrorKind = null;
     let processingRunId = null;
+    let submitted = false;
     let stage = 'download';
     counters.analyzed += 1;
     log(`${position} analyzing ${assetId}`);
@@ -556,6 +570,12 @@ async function executeBatch({
           shouldStop,
           retrySleep,
           overloadRetryLimit,
+          // Count a photo once, even if it waits for a retry or is still
+          // open at shutdown. A download or denied turn never gets here.
+          onSubmit: () => {
+            if (report && !submitted) report.pending++;
+            submitted = true;
+          },
           onProviderResponse: noteProviderResponse,
           signal,
           photoTiming,
@@ -602,6 +622,7 @@ async function executeBatch({
       photoOutcome = 'succeeded';
       assetDecisions[assetId] = decisions;
       counters.succeeded += 1;
+      if (report && submitted) report.pending--;
       counters.retried += retryCount;
       log(`  tags${which}: ${decisions.map((decision) => decision.tag).join(', ') || '(none)'}`);
       log(`  caption${which}: ${typeof normalized.caption === 'string' && normalized.caption ? normalized.caption : '(none)'}`);
@@ -647,6 +668,13 @@ async function executeBatch({
         error: diagnostic,
       });
       counters.failed += 1;
+      if (report && submitted) {
+        report.pending--;
+        if (infrastructure && stage === 'provider') {
+          if (cancelledMidRequest || error?.timeout || error?.status == null) report.interrupted++;
+          else report.refused++;
+        }
+      }
       if (infrastructure) {
         infraFailed += 1;
       }

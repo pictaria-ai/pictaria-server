@@ -89,17 +89,20 @@ test('timeout, network failure or another server error: the run stops after the 
     await world.advance(301_000); // the provider's own time limit
     assert.equal(world.runner.isRunning(), false);
     assert.deepEqual(world.results(), { failed_infra: world.limit, succeeded: world.limit });
+    assert.equal(world.runner.status().counters.stopped.interrupted, world.limit);
   });
 });
 
 test('a rejected key or a wrong address: the connection pauses and the run stops', async () => {
-  for (const [status, reason, message] of [[401, 'auth', /check the API key/], [403, 'auth', /check the API key/], [404, 'configuration', /provider and model settings/]]) {
+  for (const [status, reason, message] of [[401, 'auth', /check the API key/], [403, 'auth', /check the API key/],
+    [404, 'configuration', /provider and model settings/], [405, 'configuration', /provider and model settings/]]) {
     for (const drain of [5, 40]) await each(LIMITS, {}, async world => {
       const before = await problem(world, request => request.fail(status), drain);
       assert.equal(world.runner.isRunning(), false);
       assert.equal(world.sent.length, before);
       assert.deepEqual(world.results(), { failed_infra: 1, succeeded: world.limit });
       assert.deepEqual(world.connection(), { state: 'paused', reason, wait: null, held: false });
+      assert.equal(world.runner.status().counters.stopped.refused, 1);
       assert.match(world.runner.status().error, message);
     });
   }
@@ -299,6 +302,8 @@ test('a provider that is down from the start costs one request at a time, as tod
   assert.equal(world.sent.length, 8);
   assert.equal(world.peak, 1);
   assert.match(world.runner.status().error, /the first 8 photos all failed/);
+  assert.deepEqual(world.runner.status().counters.stopped,
+    { failed: 8, refused: 0, interrupted: 0, notStarted: PHOTOS - 8 });
 }));
 
 test('a wait and a rejected key: each refused photo is recorded and offered for a retry', async () => {

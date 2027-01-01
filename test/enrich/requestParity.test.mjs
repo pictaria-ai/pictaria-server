@@ -1,4 +1,4 @@
-// A run with a limit of 1, or without one, does exactly what Server 1.4.0 did.
+// A run with a limit of 1, or without one, behaves as in Server 1.4.0.
 // The fixture holds what 1.4.0 itself did with the same made-up answers. To
 // make it again, run this file with TRACE_OUT=<file> inside a 1.4.0 checkout.
 import test from 'node:test';
@@ -60,9 +60,30 @@ if (process.env.TRACE_OUT) {
   writeFileSync(process.env.TRACE_OUT, `${JSON.stringify(all, null, 1)}\n`);
 } else {
   const before = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+  // Only these seven terminal summaries changed. Keep the recorded trace
+  // intact and compare every other field (including logs and timings).
+  const stopped = {
+    //                                saved, failed, refused, interrupted, not started
+    'a recovery request fails':       [2, 0, 1, 0, 9],
+    'a rejected key':                 [3, 0, 1, 0, 8],
+    'a server error':                 [4, 0, 1, 0, 7],
+    'a wait of one hour':             [1, 0, 1, 0, 10],
+    'the provider refuses every photo': [0, 8, 0, 0, 4],
+    'Cancel during a request':        [3, 0, 0, 1, 8],
+    'a network failure':              [1, 0, 0, 1, 10],
+  };
   for (const limit of [undefined, 1]) for (const name of Object.keys(scripts)) {
     test(`${limit === undefined ? 'no limit set' : 'a limit of 1'}: ${name}`, async () => {
-      assert.deepEqual(await trace(name, limit), before[name]);
+      const expected = structuredClone(before[name]);
+      if (stopped[name]) {
+        const [succeeded, failed, refused, interrupted, notStarted] = stopped[name];
+        const counters = { analyzed: 12 - notStarted, succeeded, failed: failed + refused + interrupted,
+          retried: 0, skippedSuccessful: 0, skippedFailureLimit: 0, skippedDiscarded: 0,
+          stopped: { failed, refused, interrupted, notStarted } };
+        expected.status.counters = counters;
+        expected.history[0].counters_json = JSON.stringify(counters);
+      }
+      assert.deepEqual(await trace(name, limit), expected);
     });
   }
 

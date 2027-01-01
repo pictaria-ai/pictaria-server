@@ -25,15 +25,20 @@ const enrichFormat = (() => {
   const rate = value => Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : '—';
   const photoOutcomes = (c, runStatus) => {
     if (!c) return 'Counts unavailable';
+    const { failed, refused, interrupted, notStarted } = c.stopped ?? c;
     const exceptions = [
       c.skippedFailureLimit > 0 ? `${c.skippedFailureLimit.toLocaleString()} at failure limit` : null,
       c.skippedDiscarded > 0 ? `${c.skippedDiscarded.toLocaleString()} discarded` : null,
     ].filter(Boolean);
-    if (!c.analyzed && !c.succeeded && !c.failed && !exceptions.length) {
+    if (!c.analyzed && !c.succeeded && !failed && !refused && !interrupted && !notStarted && !exceptions.length) {
       return runStatus === 'finished' ? 'No photos needed enrichment in the scanned selection.' : 'No photos were processed.';
     }
-    return [`${(c.succeeded ?? 0).toLocaleString()} enriched`,
-      c.failed > 0 ? `${c.failed.toLocaleString()} failed` : null, ...exceptions].filter(Boolean).join(' · ');
+    return [`${(c.succeeded ?? 0).toLocaleString()} enriched${c.stopped && c.succeeded ? ' and saved' : ''}`,
+      failed > 0 ? `${failed.toLocaleString()} failed` : null,
+      refused > 0 ? `${refused.toLocaleString()} refused (can retry)` : null,
+      interrupted > 0 ? `${interrupted.toLocaleString()} interrupted (can retry)` : null,
+      notStarted > 0 ? `${notStarted.toLocaleString()} not started` : null,
+      ...exceptions].filter(Boolean).join(' · ');
   };
   return { provider, status, when, duration, elapsed, rate, photoOutcomes };
 })();
