@@ -31,7 +31,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -52,7 +52,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.4.0` uses image tag `1.4.0`). Next, make a
+source release you selected (`v1.5.0` uses image tag `1.5.0`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -79,7 +79,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose build --no-cache && docker compose up -d
@@ -126,7 +126,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -145,8 +145,10 @@ step: Pictaria Server has zero npm dependencies. Do check the release notes
 for a raised Node requirement — `engines` is `^22.16.0 || >=23.8.0` today, and
 a build below it fails at boot rather than starting degraded.
 
-A run that is in flight when the process stops is recorded as *interrupted*;
-its queue item stays queued and resumes on the next run.
+If Server stops during an Enrich run, look in **Recent runs** for the photo
+counts. The run shows **Cancelled** if it finished cancelling in time or
+**Interrupted** if Server had to stop waiting. A queued job stays in the
+queue. Run it again to continue.
 
 ## What happens automatically on the first start
 
@@ -231,9 +233,9 @@ launchctl bootout gui/$(id -u) \
 For Docker, restore the previously versioned `docker-compose.previous.yml` as
 `docker-compose.yml` and pull that prior image. Confirm its `image:` line names
 the prior version before starting it. For a source install, switch to the prior
-version tag. The complete restore procedure, including the explicit
-destructive reset, is in [BACKUP.md](BACKUP.md), "Recovery before schema
-migrations."
+version tag. If you need to restore a snapshot, follow
+[Restoring](BACKUP.md#restoring) while Server is stopped. Do not reset the
+installation.
 
 After the prior version and, when required, the complete snapshot are in place,
 restart with the matching command:
@@ -287,19 +289,26 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
-## AI requests at once (Unreleased)
+## Upgrading to v1.5.0
+
+If you are upgrading from v1.3.1 or earlier, read the
+[v1.4.0 upgrade notes](#upgrading-to-v140) before you start.
 
 From 1.4.0, settings move from version **12** to **13** and persistent state
-from **30** to **31**. The Enrich database stays at schema **24**. The
-migration adds no value: every provider keeps sending one photo at a time
-until you raise **AI requests at once** under Settings → AI Providers.
+from **30** to **31**. The Enrich database stays at schema **24**. After the
+upgrade, **AI requests at once** is 1 for every provider. Enrich sends one
+photo at a time until you raise that number under Settings → AI Providers.
+Allow space for a complete copy of your Pictaria data in the backup folder.
 
 A run that is in progress when you upgrade stops, as before. Finished photos
-are kept. The photos that were open are analyzed again on the next run.
+are kept. Photos whose requests were interrupted can run again.
 
-**Returning to 1.4.0** requires a restore. The old Server refuses to open
-version 31. Stop Server and follow [Rolling back](#rolling-back) using the
-entire `pre-migration-v30-to-v31` snapshot, including `persistent-state.json`.
+**Returning to 1.4.0** requires a restore. If you start 1.4.0 on the
+upgraded data, it refuses to start because settings version 13 is newer
+than the version it supports (12). Restoring only `settings.json` would
+still leave persistent state at version 31, which 1.4.0 cannot open.
+Stop Server and follow [Rolling back](#rolling-back) using the entire
+`pre-migration-v30-to-v31` snapshot, including `persistent-state.json`.
 You lose decisions and other local changes made after the snapshot.
 Restoring Pictaria does not undo writes already made in Immich.
 

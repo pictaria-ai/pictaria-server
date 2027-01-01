@@ -52,7 +52,7 @@ Production installs should select an explicit reviewed release. The source
 tag and matching versioned GHCR image keep the deployment inputs aligned.
 
 ```sh
-PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
 mkdir pictaria-server && cd pictaria-server
 curl -fsSLO \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
@@ -69,10 +69,10 @@ docker compose up -d
 
 Open `http://your-host:4080`, enter your app password, and you're in.
 
-Pictaria Server 1.3 is built and tested for **Immich 4 and newer**. The newest
+Pictaria Server 1.5 is built and tested for **Immich 4 and newer**. The newest
 Immich release that Pictaria Server has been tested with is **Immich 4.0.1**.
 
-Pictaria Server 1.3 still connects to Immich 2 and 3, but it is no longer
+Pictaria Server 1.5 still connects to Immich 2 and 3, but it is no longer
 tested on them, so some features may not work there. Earlier Pictaria releases
 were tested with Immich 2.7.5 and 3.1.0.
 
@@ -96,7 +96,7 @@ at boot. Its inclusion of older patches and odd-numbered lines is not a
 security-update recommendation.
 
 ```sh
-PICTARIA_RELEASE=v1.4.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
 git clone --branch "$PICTARIA_RELEASE" --depth 1 \
   https://github.com/pictaria-ai/pictaria-server.git
 cd pictaria-server

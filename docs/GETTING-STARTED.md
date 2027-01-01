@@ -29,10 +29,10 @@ else waits on them.
   [Configuration](CONFIGURATION.md#immich-http-https-and-private-cas); Pictaria
   does not disable certificate validation.
 
-  Pictaria Server 1.3 is built and tested for **Immich 4 and newer**. The newest
+  Pictaria Server 1.5 is built and tested for **Immich 4 and newer**. The newest
   Immich release that Pictaria Server has been tested with is **Immich 4.0.1**.
 
-  Pictaria Server 1.3 still connects to Immich 2 and 3, but it is no longer
+  Pictaria Server 1.5 still connects to Immich 2 and 3, but it is no longer
   tested on them, so some features may not work there. Earlier Pictaria releases
   were tested with Immich 2.7.5 and 3.1.0.
 

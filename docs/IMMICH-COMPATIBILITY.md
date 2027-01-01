@@ -1,10 +1,10 @@
 # Immich compatibility
 
-Pictaria Server 1.3 is built and tested for **Immich 4 and newer**. The newest
+Pictaria Server 1.5 is built and tested for **Immich 4 and newer**. The newest
 Immich release that Pictaria Server has been tested with is **Immich 4.0.1**.
 [Immich 4.0](#immich-40) lists what was checked.
 
-Pictaria Server 1.3 still connects to Immich 2 and 3, but it is no longer
+Pictaria Server 1.5 still connects to Immich 2 and 3, but it is no longer
 tested on them, so some features may not work there. Earlier Pictaria releases
 were tested with Immich 2.7.5 and 3.1.0.
 
@@ -255,9 +255,25 @@ Planning an upgrade? Start with [Upgrading to Immich 4](#upgrading-to-immich-4)
 and the [upgrade checklist](#before-upgrading-immich).
 
 Pictaria Server works with Immich 4.0.0, with the change to ranked and Best of
-Smart Albums described below. Pictaria Server 1.2.7 and 1.3 were also tested
-with Immich 4.0.1. The full [release-validation checklist](#release-validation-checklist),
+Smart Albums described below. Pictaria Server 1.2.7, 1.3, 1.4 and 1.5 were
+also tested with Immich 4.0.1. The full [release-validation checklist](#release-validation-checklist),
 which includes Pictaria Frame, has not been run on either.
+
+The January 1, 2027 checks for Pictaria Server 1.5 used a disposable
+Immich 4.0.1 server, generated photos and made-up AI answers.
+
+- Upgrading from 1.4.0 with saved Enrich results, Curate decisions, a Smart
+  Album and two configured AI providers.
+- Library sweeps at one and four AI requests at once, AI tags and caption
+  writeback to Immich.
+- Photo counts after a rate limit, a rejected key, a timeout, Cancel and a
+  restart, and retries of refused and interrupted photos.
+- Returning to 1.4.0 by restoring the snapshot taken before the upgrade.
+
+Separate trials with cloud AI providers used preview images at 1, 4, 8 and
+16 requests at once. They covered a rate limit, retries, Cancel and a
+restart. These checks did not cover a local model server, very large
+originals or Pictaria Frame on a device.
 
 What was checked with Pictaria Server 1.3, on December 26 and 27, 2026. Both
 passes used a release candidate, Immich 4.0.1 and an API key with exactly the 15

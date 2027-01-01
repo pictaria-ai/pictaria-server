@@ -5,6 +5,8 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+## 1.5.0 - 2027-01-01
+
 ### Added
 
 - **Enrich can send several photos at once.** Each AI provider has its own
@@ -15,6 +17,13 @@ All notable changes to Pictaria Server are documented here. This project follows
   (PIC-506).
 - Above 1, the Enrich page shows how many AI requests are in progress. If a
   provider refuses a request, the run stops and the page says why (PIC-506).
+- Above 1, the first photo goes alone. A timeout or a failed connection also
+  stops the run. Finished photos are kept. **View run settings** and **View
+  details** show the limit for that run (PIC-506).
+- With very large images, Enrich may send fewer photos at once. Connection
+  checks wait for open requests to finish. If a provider rejects a key and
+  asks you to wait, Settings shows when you can verify that key again
+  (PIC-506).
 
 ### Fixed
 
@@ -22,12 +31,15 @@ All notable changes to Pictaria Server are documented here. This project follows
   results and counts refused or interrupted photos separately from failures,
   including after Cancel or a restart. Short AI connection waits now show
   seconds (PIC-615, PIC-614).
+- When Enrich knows how many photos were not started, it shows that count
+  too. The retry button says **Retry N photos** when it includes refused or
+  interrupted photos (PIC-615, PIC-614).
 
 ### Upgrade
 
 - Settings move from version 12 to 13 and saved state from version 30 to 31.
   The Enrich database stays at schema 24. To return to 1.4.0,
-  [restore the complete pre-migration snapshot](docs/UPGRADING.md#ai-requests-at-once-unreleased).
+  [restore the complete pre-migration snapshot](docs/UPGRADING.md#upgrading-to-v150).
   This discards later Pictaria changes, including decisions (PIC-506).
 
 ## 1.4.0 - 2026-12-31
