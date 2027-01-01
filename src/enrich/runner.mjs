@@ -1,8 +1,8 @@
 import { AiConnectionPaused } from '../ai/connections.mjs';
-import { PhotoDiscardedError, RequestGate } from '../ai/requestGate.mjs';
+import { RequestGate } from '../ai/requestGate.mjs';
 import { DEFAULT_MAX_RESPONSE_BYTES } from '../fetchWithTimeout.mjs';
 import { ImageRoom } from './imageRoom.mjs';
-import { steppedDownNotice, stoppedMessage } from './requestLimitText.mjs';
+import { stoppedMessage } from './requestLimitText.mjs';
 import { timingErrorKind } from './timing.mjs';
 import { beginPhotoWrite } from './photoWriters.mjs';
 import { EnrichDiscovery } from './discovery.mjs';
@@ -171,12 +171,7 @@ export async function analyzeWithValidationRetry(provider, image, {
         };
         return await (aiSession ? aiSession.run(request) : request());
       } catch (error) {
-        // With several requests open the gate keeps the wait and the order.
-        if (aiConnections?.retryAfterWait?.()) {
-          overloadRetryCount += 1;
-          continue;
-        }
-        if (isRetryableProviderOverload(error) && !aiConnections?.retryAfterWait && overloadRetryCount < overloadRetryLimit
+        if (isRetryableProviderOverload(error) && overloadRetryCount < overloadRetryLimit
             && (!aiConnections || (!recoveringConnection && overloadRetryCount < 1
               && aiConnections.status(provider).state === 'cooldown'))) {
           const retryIndex = overloadRetryCount;
@@ -260,7 +255,6 @@ async function executeBatch({
   aiConnections = null,
   requestLimit = 1,
   onRequestGate = () => {},
-  onStepDown = () => {},
 }) {
   immich = captureClient(immich);
   if (provider) provider = captureClient(provider);
@@ -359,7 +353,7 @@ async function executeBatch({
       // the retry strip; upsertAsset un-stamps any photo that reappears.
       repo.markAssetsMissing(targeted.missingIds);
     } else {
-      if (shouldStop()) return { assets: [], fetchedCount: 0, stopped: true };
+      if (ended()) return { assets: [], fetchedCount: 0, stopped: true };
       traversal.beginPage();
       fetched = await chargeImmichFetch(
         () => immich.listImageAssets({ limit, offset: windowOffset, shouldStop: ended }),
@@ -375,7 +369,7 @@ async function executeBatch({
     for (const asset of uniqueAssets) {
       repo.upsertAsset(asset);
     }
-    return { assets: uniqueAssets, fetchedCount: fetched.length, stopped: shouldStop() };
+    return { assets: uniqueAssets, fetchedCount: fetched.length, stopped: ended() };
   };
 
   let windowOffset = offset;
@@ -419,17 +413,13 @@ async function executeBatch({
   // Above 1, this one object decides when a photo may send its request. At 1
   // there is none, and each photo uses the scheduler session by itself.
   gate = requestLimit > 1 && aiSession && aiConnections
-    ? new RequestGate({ session: aiSession, connections: aiConnections, provider, limit: requestLimit,
-      waitCapMs: PROVIDER_RETRY_AFTER_CAP_MS, isOverload: isRetryableProviderOverload,
-      onWait: ms => log(`AI connection is cooling down — retrying in ${formatRetryDelay(ms)}`),
-      onStepDown: () => { log(steppedDownNotice(provider.providerName, requestLimit)); onStepDown(); } })
-    : null;
+    ? new RequestGate({ session: aiSession, connections: aiConnections, provider, limit: requestLimit }) : null;
   const room = gate ? new ImageRoom(Math.min(provider.maxImageBytes ?? Infinity,
     imageSource === 'original' ? ORIGINAL_MAX_RESPONSE_BYTES : DEFAULT_MAX_RESPONSE_BYTES)) : null;
   if (gate) {
     onRequestGate(gate);
-    signal?.addEventListener('abort', () => gate.close({ cancelled: true }), { once: true });
-    if (signal?.aborted) gate.close({ cancelled: true });
+    signal?.addEventListener('abort', () => gate.close(), { once: true });
+    if (signal?.aborted) gate.close();
   }
 
   // The one place that picks photos. Every worker asks this generator, and a
@@ -510,7 +500,7 @@ async function executeBatch({
   }
 
   const processPhoto = async ({ assetId, position }, space) => {
-    const seat = gate?.seat({ isDiscarded: () => repo.isAssetDiscarded(assetId) });
+    const seat = gate?.seat();
     // Results of several photos mix in the log, so each says which it is.
     const which = gate ? ` ${position}` : '';
     const photoTiming = repo.timings?.startPhoto(timingSession.id, assetId);
@@ -520,7 +510,8 @@ async function executeBatch({
     let stage = 'download';
     counters.analyzed += 1;
     log(`${position} analyzing ${assetId}`);
-    const overloadRetryLimit = overloadRetriesSuppressed ? 0 : PROVIDER_OVERLOAD_RETRY_LIMIT;
+    // Above 1 a refused request ends the run instead of waiting.
+    const overloadRetryLimit = gate || overloadRetriesSuppressed ? 0 : PROVIDER_OVERLOAD_RETRY_LIMIT;
     try {
       let image;
       // Preserve the existing original → preview fallback. A provider with
@@ -622,14 +613,6 @@ async function executeBatch({
         stopped = true;
         return;
       }
-      if (error instanceof PhotoDiscardedError) {
-        photoOutcome = 'cancelled';
-        counters.analyzed -= 1;
-        counters.skippedDiscarded += 1;
-        recordSkip('human_discard');
-        log(`${position} skipping ${assetId}; discarded from enrichment`);
-        return;
-      }
       photoErrorKind = stage === 'provider' ? timingErrorKind(error) : `${stage}_error`;
       if (error?.cancelled || error instanceof RetryWaitCancelledError) photoOutcome = 'cancelled';
       if (error instanceof RetryWaitCancelledError || error?.code === 'ai_schedule_cancelled') {
@@ -641,7 +624,7 @@ async function executeBatch({
       // Denied work was never submitted. Keep it queued without a failed-photo strike.
       if (error instanceof AiConnectionPaused) throw error;
       const cancelledMidRequest = error?.name === 'ProviderRequestError' && error.cancelled === true;
-      if (!gate && overloadRetryLimit > 0 && isRetryableProviderOverload(error)) {
+      if (overloadRetryLimit > 0 && isRetryableProviderOverload(error)) {
         exhaustedOverloadPhotos += 1;
         if (exhaustedOverloadPhotos >= PROVIDER_OVERLOAD_EXHAUSTION_LIMIT) {
           overloadRetriesSuppressed = true;
@@ -704,9 +687,7 @@ async function executeBatch({
   const photos = selectPhotos();
   const workers = [];
   let fatal = null;
-  let busy = 0;
   const work = async () => {
-    busy += 1;
     try {
       while (!stopped && !fatal) {
         const space = await room?.enter();
@@ -716,17 +697,12 @@ async function executeBatch({
           if (next.done || stopped || fatal) return;
           await processPhoto(next.value, space);
         } finally { space?.leave(); }
-        if (gate?.steppedDown) {
-          // One photo at a time again: the other workers leave.
-          if (busy > 1) return;
-          continue;
-        }
         while (gate && counters.succeeded > 0 && !stopped && !fatal && workers.length < requestLimit) workers.push(work());
       }
     } catch (error) {
       fatal ??= error;
       gate?.close();
-    } finally { busy -= 1; }
+    }
   };
   workers.push(work());
   for (const worker of workers) await worker;
@@ -736,8 +712,7 @@ async function executeBatch({
   if (fatal instanceof AiConnectionPaused && gate?.problem) {
     // Name the number only when several requests were really open and one of
     // them met the problem, not a connection check in between.
-    const several = gate.problem.state === 'cooldown' && gate.peak > 1 && !gate.steppedDown
-      && !(gate.cause instanceof AiConnectionPaused);
+    const several = gate.problem.state === 'cooldown' && gate.peak > 1 && !(gate.cause instanceof AiConnectionPaused);
     fatal = new AiConnectionPaused(gate.problem, several ? stoppedMessage(provider.providerName, requestLimit, gate.cause) : undefined);
   }
   fatal ??= gate?.fault ?? null;

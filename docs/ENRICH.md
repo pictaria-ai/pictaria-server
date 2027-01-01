@@ -436,12 +436,12 @@ Pictaria cannot look up the best number for you. To find it:
    at 1.
 3. Raise the number while runs keep getting faster. Go back one step when they
    stop.
-4. If runs time out or keep pausing, lower it.
+4. If runs time out or stop at a rate limit, lower it.
 
 **If the number is too high:** a local model server does not get faster, and
 photos that wait too long for an answer time out and stop the run. If a
-provider keeps refusing the extra requests, the rest of that run goes one
-photo at a time.
+provider refuses a request, the run stops. Finished photos are kept. Run it
+again after the wait.
 
 **You may see fewer requests than your number.** Photos are loaded from Immich
 one at a time, so fast answers or slow downloads leave places free. With very
@@ -816,12 +816,10 @@ in the standard SQLite backup and restore.
   With **AI requests at once** above 1, the same rules apply to the run as a
   whole. The first photo goes alone until one succeeds. After a shared failure
   nothing new is sent, and requests that are already open finish and are saved.
-  After a 429/503 with a wait of at most five minutes there is one wait for the
-  whole run, then one recovery request alone, then several again. A refused
-  photo can try again after each recovery. If the first requests after a
-  recovery are refused three times in a row, the rest of the run goes one photo
-  at a time. If a rejected key and a provider wait arrive together, the key can
-  be verified after the wait. A different key can be verified right away.
+  A 429/503 also stops the run, even when the wait is short. Refused photos can
+  run again. At 1, a run still waits up to five minutes and goes on by itself.
+  If a rejected key and a provider wait arrive together, the key can be
+  verified after the wait. A different key can be verified right away.
 
   Settings → AI Providers shows the pause reason and **Verify connection**.
   Cooldown messages in Settings and Enrich include the end time in your browser's

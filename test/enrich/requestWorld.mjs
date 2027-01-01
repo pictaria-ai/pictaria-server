@@ -91,22 +91,6 @@ export async function requestWorld({ limit, photos = 12, provider: extra = {}, c
         if (runner.isRunning() && !world.inFlight()) await world.advance(1000);
       }
     },
-    // A provider with a fixed time per answer. `refuse` decides per request.
-    async serve({ seconds = 10, refuse = () => false, until = () => false } = {}) {
-      const busy = world.busy ??= new Map(), seen = world.seen ??= new Set();
-      for (let i = 0; i < 20_000 && runner.isRunning() && !until(); i++) {
-        for (const [request, at] of [...busy]) if (request.closed || Date.now() >= at) { busy.delete(request); request.ok(); }
-        for (const request of sent) if (!seen.has(request)) {
-          seen.add(request);
-          if (refuse(request, busy.size)) request.fail(429); else busy.set(request, Date.now() + seconds * 1000);
-        }
-        await settle(8);
-        const { state } = world.connection() ?? {};
-        if (state === 'cooldown' && world.lastState !== state) world.waits = (world.waits ?? 0) + 1;
-        world.lastState = state;
-        if (runner.isRunning() && !until()) await world.advance(1000);
-      }
-    },
   });
   try { return await body(world); }
   finally {
@@ -130,11 +114,6 @@ const scenes = {
   async wait(world) { const [first] = await world.ramp(); first.fail(429, 3600); await settle(); },
   async key(world) { const [first, second] = await world.ramp(); first.fail(429, 3600); await settle(); second.fail(401); await settle(); },
   async open(world) { await world.ramp(); },
-  // The provider allows one at a time, so the run has stepped down.
-  async steppedDown(world) {
-    await world.start();
-    await world.serve({ refuse: (_request, busy) => busy >= 1, until: () => world.runner.status().aiRequests?.steppedDown && world.inFlight() === 1 });
-  },
 };
 export async function killedRun(t, scene, { limit, photos }) {
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-killed-'));

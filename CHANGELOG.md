@@ -14,8 +14,7 @@ All notable changes to Pictaria Server are documented here. This project follows
   [Sending several photos at once](docs/ENRICH.md#sending-several-photos-at-once)
   (PIC-506).
 - Above 1, the Enrich page shows how many AI requests are in progress. If a
-  provider keeps refusing the extra requests, the rest of the run goes one
-  photo at a time, and the page and the run log say so (PIC-506).
+  provider refuses a request, the run stops and the page says why (PIC-506).
 
 ### Upgrade
 

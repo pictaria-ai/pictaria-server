@@ -77,8 +77,8 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
   }
   assert.equal(await message('lmStudio'), '');
   await type('lmStudio', '4'); await type('openAi', '4');
-  assert.match(await message('lmStudio'), /^Applies to Enrich only\. More requests at once need more memory on your model server\./);
-  assert.match(await message('openAi'), /^Applies to Enrich only\. More requests at once reach your provider’s rate limits sooner\./);
+  assert.equal(await message('lmStudio'), 'Applies to Enrich only. More requests at once need more memory on your model server. With very large images, fewer are sent. If runs time out or keep stopping, lower this number.');
+  assert.equal(await message('openAi'), 'Applies to Enrich only. More requests at once reach your provider’s rate limits sooner, and the run then stops. The price per photo stays the same. With very large images, fewer are sent. If runs keep stopping, lower this number.');
   for (const [name, width, height] of sizes) {
     await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await page.evaluate(`${field('lmStudio')}.scrollIntoView({block:"center"})`);
@@ -139,20 +139,15 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
     assert.equal(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `${name} ${size}`);
     await shot(page, `request-limit-${name}-${size}`);
   } });
-  const hint = 'If this keeps happening, lower “AI requests at once” for LM Studio.';
-  await show({ aiConnection: { state: 'cooldown', reason: 'unavailable', retryAt: Date.now() + 60_000, message: 'x' },
-    aiRequests: { limit: 4, steppedDown: false, open: 0, hint, notice: null } }, 'waiting');
-  assert.match(await page.evaluate('document.querySelector("#aiConnectionNote").textContent'), /^AI connection is cooling down until .+\. Eligible work can try again afterward\. If this keeps happening, lower “AI requests at once” for LM Studio\. AI Providers settings$/);
-  assert.equal(await page.evaluate('document.querySelector("#aiRequestNotice").hidden'), true);
-  const notice = 'LM Studio kept refusing requests with 4 at once, so the rest of this run went one at a time. Lower “AI requests at once” for LM Studio in Settings → AI Providers.';
-  await show({ aiRequests: { limit: 4, steppedDown: true, open: 1, hint: null, notice } }, 'stepped-down');
-  assert.equal(await page.evaluate('document.querySelector("#aiRequestNotice").textContent'), notice);
-  assert.equal(await page.evaluate('document.querySelector("#aiRequestNotice").hidden'), false);
+  const stop = 'Rate limit reached with 4 AI requests at once. If this repeats, lower that number for LM Studio in Settings → AI Providers.';
+  await show({ running: false, finishedAt: new Date().toISOString(), error: stop, aiRequests: { limit: 4, open: 0 },
+    aiConnection: { state: 'cooldown', reason: 'unavailable', retryAt: Date.now() + 60_000, message: 'x' } }, 'stopped');
+  assert.ok((await page.evaluate('document.querySelector("#enrichStatusLine").textContent')).startsWith(`Last run: failed: ${stop}`));
+  assert.match(await page.evaluate('document.querySelector("#aiConnectionNote").textContent'), /^AI connection is cooling down until .+\. Eligible work can try again afterward\. AI Providers settings$/);
 
   // --- The run ends; its details name the number ---
   hold = false; for (const answer of held.splice(0)) answer();
   await page.waitFor('(async()=>{await refresh();return document.querySelector("#enrichStatusLine").textContent.startsWith("Last run: finished")})()');
-  assert.equal(await page.evaluate('document.querySelector("#aiRequestNotice").hidden'), true);
   const run = await page.evaluate("fetch('/api/enrich/runs').then(r=>r.json()).then(body=>body.runs[0])");
   assert.equal(run.requestLimit, 4);
   await page.navigate(`${server.base}/enrich-performance.html#run=${run.id}`);

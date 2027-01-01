@@ -2,7 +2,6 @@ import { connectionMessage } from '../ai/connections.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { runBatch, loadPrompts, emptyCounters } from './runner.mjs';
 import { createProvider } from './providers.mjs';
-import { steppedDownNotice, waitingHint } from './requestLimitText.mjs';
 import { captureClient, captureRunConfiguration } from './runConfiguration.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 
@@ -50,7 +49,7 @@ export class EnrichJobRunner {
     }
     return {
       ...this.state,
-      ...(this.state.aiRequests ? { aiRequests: this.#aiRequests(aiConnection) } : {}),
+      ...(this.state.aiRequests ? { aiRequests: { ...this.state.aiRequests, open: this.requestGate?.open ?? 0 } } : {}),
       aiConnection,
       scheduling: this.aiSession?.status() ?? { state: 'idle', reason: null },
       activeProfile: this.profiles?.list().find(p => p.isActive) ?? null,
@@ -431,7 +430,7 @@ export class EnrichJobRunner {
     this.state = {
       ...idleState(),
       // Only for a run that may send several requests at once.
-      ...(requestLimit > 1 ? { aiRequests: { limit: requestLimit, steppedDown: false } } : {}),
+      ...(requestLimit > 1 ? { aiRequests: { limit: requestLimit } } : {}),
       timingRunId,
       running: true,
       startedAt: new Date().toISOString(),
@@ -540,7 +539,6 @@ export class EnrichJobRunner {
         captionWriteback: configuration.snapshot.processing.captionWriteback,
         requestLimit: configuration.snapshot.processing.requestLimit ?? 1,
         onRequestGate: (gate) => { this.requestGate = gate; },
-        onStepDown: () => { this.state.aiRequests.steppedDown = true; },
         shouldStop: () => this.state.cancelRequested,
         signal: lifecycle.providerAbortController.signal,
         log: (message) => this.#onProgress(message),
@@ -617,16 +615,6 @@ export class EnrichJobRunner {
         this.#log('run did not finish cleanly — the job stays queued; run it again to continue where it left off');
       }
     }
-  }
-
-  // What the page shows about a run that may send several requests at once.
-  #aiRequests(aiConnection) {
-    const { limit, steppedDown } = this.state.aiRequests, { provider, running } = this.state;
-    return {
-      limit, steppedDown, open: this.requestGate?.open ?? 0,
-      hint: running && !steppedDown && aiConnection?.state === 'cooldown' ? waitingHint(provider) : null,
-      notice: steppedDown ? steppedDownNotice(provider, limit) : null,
-    };
   }
 
   #onProgress(message) {

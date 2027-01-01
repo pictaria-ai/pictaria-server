@@ -771,8 +771,8 @@
     // How many requests one Enrich run may send at once. The note below the
     // field appears only above 1.
     const REQUEST_LIMIT_NOTES = {
-      local: 'Applies to Enrich only. More requests at once need more memory on your model server. With very large images, fewer are sent. If runs time out or keep pausing, lower this number.',
-      cloud: 'Applies to Enrich only. More requests at once reach your provider’s rate limits sooner. The price per photo stays the same. With very large images, fewer are sent. If runs keep pausing, lower this number.',
+      local: 'Applies to Enrich only. More requests at once need more memory on your model server. With very large images, fewer are sent. If runs time out or keep stopping, lower this number.',
+      cloud: 'Applies to Enrich only. More requests at once reach your provider’s rate limits sooner, and the run then stops. The price per photo stays the same. With very large images, fewer are sent. If runs keep stopping, lower this number.',
     };
     const requestLimitRow = (key, where, text, docs, docsLabel) => ({ key, sourceSection: 'enrich', type: 'requests', where, width: 80, placeholder: '1',
       desc: `How many photos Enrich may send at once, from 1 to 16. The default is 1. ${text}`, docs, docsLabel: `${docsLabel} ↗` });
