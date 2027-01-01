@@ -31,7 +31,7 @@ Pictaria backups do not include Immich's data.
 ## Upgrade — Docker
 
 ```sh
-PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.1 # replace with the release you are installing
 curl -fsSL -o docker-compose.release.yml \
   "https://raw.githubusercontent.com/pictaria-ai/pictaria-server/${PICTARIA_RELEASE}/docker-compose.yml"
 diff -u docker-compose.yml docker-compose.release.yml
@@ -52,7 +52,7 @@ docker compose -f docker-compose.release.yml config --images
 ```
 
 The printed image must end in the numeric image version corresponding to the
-source release you selected (`v1.5.0` uses image tag `1.5.0`). Next, make a
+source release you selected (`v1.5.1` uses image tag `1.5.1`). Next, make a
 rollback definition from the currently running Compose file. It should already
 resolve to the version you noted under Settings → Server; verify it before
 replacing the active definition:
@@ -79,7 +79,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.1 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 docker compose build --no-cache && docker compose up -d
@@ -126,7 +126,7 @@ test -z "$(git status --porcelain)" || {
   echo "Stop: preserve or reconcile local changes before upgrading."
   exit 1
 }
-PICTARIA_RELEASE=v1.5.0 # replace with the release you are installing
+PICTARIA_RELEASE=v1.5.1 # replace with the release you are installing
 git fetch --tags --prune
 git switch --detach "$PICTARIA_RELEASE"
 ```
@@ -289,6 +289,28 @@ pre-flight checklist — see
 
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
+
+## Upgrading to v1.5.1
+
+From v1.5.0, nothing changes in your saved data. The Enrich database stays
+at schema **24**, settings at version **13** and persistent state at version
+**31**. Server takes no pre-migration snapshot. If you are upgrading from
+v1.4.0 or earlier, read the [v1.5.0 upgrade notes](#upgrading-to-v150)
+before you start.
+
+**If you use OpenAI for spoken answers, update before January 6, 2027.**
+OpenAI shuts down its earlier speech models that day. You do not need to
+change any settings. Pictaria now uses `gpt-realtime-2.1-mini`, even if an
+earlier model is saved. It needs a paid OpenAI account and can sometimes
+change a word.
+
+Pictaria uses `coral` in place of `fable`, `nova` and `onyx`. Speeds above
+1.5 count as 1.5. OpenAI speech is always WAV. `OPENAI_TTS_FORMAT` no
+longer has an effect. ElevenLabs is unchanged.
+
+**Going back to v1.5.0.** Stop Server and start v1.5.0 with the same data.
+You do not need to restore a backup. OpenAI speech stops working on
+v1.5.0 on January 6, 2027.
 
 ## Upgrading to v1.5.0
 
