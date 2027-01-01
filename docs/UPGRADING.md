@@ -145,10 +145,11 @@ step: Pictaria Server has zero npm dependencies. Do check the release notes
 for a raised Node requirement — `engines` is `^22.16.0 || >=23.8.0` today, and
 a build below it fails at boot rather than starting degraded.
 
-If Server stops during an Enrich run, look in **Recent runs** for the photo
-counts. The run shows **Cancelled** if it finished cancelling in time or
-**Interrupted** if Server had to stop waiting. A queued job stays in the
-queue. Run it again to continue.
+If Server stops during an Enrich run, look in **Recent runs** after the
+restart. The run shows **Cancelled** if it finished cancelling in time or
+**Interrupted** if Server had to stop waiting. A run stopped by 1.4.0 or
+earlier may show **Counts unavailable** or count interrupted photos as
+failed. A queued job stays in the queue. Run it again to continue.
 
 ## What happens automatically on the first start
 
@@ -292,7 +293,10 @@ to know which upgrade caused it.
 ## Upgrading to v1.5.0
 
 If you are upgrading from v1.3.1 or earlier, read the
-[v1.4.0 upgrade notes](#upgrading-to-v140) before you start.
+[v1.4.0 upgrade notes](#upgrading-to-v140) before you start. If you skip
+1.4.0, use the snapshot from your direct upgrade to return to your
+previous version. For example, from 1.3.1 the snapshot name ends in
+`pre-migration-v29-to-v31`.
 
 From 1.4.0, settings move from version **12** to **13** and persistent state
 from **30** to **31**. The Enrich database stays at schema **24**. After the
