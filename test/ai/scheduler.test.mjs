@@ -154,7 +154,8 @@ test('session close and explicit yield release unused time; completed sessions l
   e.close();c.close();await turn();assert.equal(s.sessions.size,0);assert.equal(s.resources.size,0);
 }));
 
-// extend(): several Enrich requests inside one turn.
+// extend(): several Enrich requests inside one turn. The one that waits in the
+// Curate lane is a connection check: the referee is not eligible during a run.
 test('a turn may grow without a limit while nobody waits, then hands over after ten requests', async () => fixture(async s => {
   const e=s.session(provider(),'enrich'), c=s.session(provider(),'curate'), gate=deferred(), order=[];
   assert.equal(e.extend(),false,'no turn, nothing to extend');
@@ -162,8 +163,8 @@ test('a turn may grow without a limit while nobody waits, then hands over after 
   for (let i=2;i<=9;i++) assert.equal(e.extend(),true);
   const check=c.run(()=>order.push('c')); await turn();
   assert.equal(e.extend(),true,'the tenth request still fits');
-  assert.equal(e.extend(),false,'Curate waits and the ten are used');
-  assert.deepEqual(order,[],'Curate never overlaps the open turn');
+  assert.equal(e.extend(),false,'a check waits and the ten are used');
+  assert.deepEqual(order,[],'the check never overlaps the open turn');
   gate.resolve(); await active; await check;
   const fresh=deferred(), second=e.run(()=>fresh.promise); await turn();
   const again=c.run(()=>order.push('c')); await turn();
@@ -177,7 +178,7 @@ test('a turn may grow without a limit while nobody waits, then hands over after 
   alone.resolve(); await third; await late;
 }));
 
-test('a turn stops growing after five minutes when Curate waits', async () => fixture(async (s,t) => {
+test('a turn stops growing after five minutes when a connection check waits', async () => fixture(async (s,t) => {
   const e=s.session(provider(),'enrich'), c=s.session(provider(),'curate'), gate=deferred();
   const active=e.run(()=>gate.promise); await turn(); const waiting=c.run(()=>{}); await turn();
   t.advance(299_999); assert.equal(e.extend(),true);
@@ -185,7 +186,7 @@ test('a turn stops growing after five minutes when Curate waits', async () => fi
   gate.resolve(); await active; await waiting;
 }));
 
-test('Curate work on another endpoint does not end a turn', async () => fixture(async s => {
+test('work on another endpoint does not end a turn', async () => fixture(async s => {
   const other=provider('http://other.test:8000/v1'), gate=deferred(), held=deferred();
   const e=s.session(provider(),'enrich'), busy=s.session(other,'curate'), waits=s.session(other,'curate');
   const active=e.run(()=>gate.promise), first=busy.run(()=>held.promise), second=waits.run(()=>{}); await turn();

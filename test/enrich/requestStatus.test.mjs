@@ -140,6 +140,18 @@ test('other stops keep their message: a rejected key, one request open at most, 
   });
 });
 
+test('the number is not named when a connection check met the problem', async () => requestWorld({ limit: 4, photos: 40 }, async world => {
+  await world.ramp();
+  const check = world.connections.verify('provider:openai_compatible');
+  await settle();
+  const mine = () => world.open().find(request => !request.photo);
+  for (let i = 0; i < 40 && !mine(); i++) { world.open()[0].ok(); await settle(); }
+  mine().fail(429, 3600);
+  assert.equal((await check).verified, false);
+  await settle();
+  assert.equal(stopped(world), 'AI connection is cooling down. Eligible work can try again afterward.');
+}));
+
 test('a rejected key with a running wait can be verified after the wait; a different key at once', async () => requestWorld({ limit: 4, photos: 40 }, async world => {
   const target = 'provider:openai_compatible';
   const shown = () => world.connections.describe().find(row => row.target === 'enrich');

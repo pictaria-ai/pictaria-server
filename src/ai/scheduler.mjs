@@ -71,8 +71,9 @@ export class AiRequestScheduler {
         this.#wake();
       },
       // The running turn may send one more request next to those already open,
-      // unless Curate waits and this turn has used its share. Counts it if so.
-      // Only an Enrich run with a limit above 1 asks.
+      // unless a request in the Curate lane waits and this turn has used its
+      // share. Counts it if so. Only an Enrich run with a limit above 1 asks,
+      // and during a run only a connection check can wait there.
       extend: () => {
         if (!s.active || s.closed || this.stopped || !this.#eligible(s)) return false;
         const { competing, due } = this.#handover(s);
@@ -105,7 +106,7 @@ export class AiRequestScheduler {
     catch { return false; }
   }
   #waiting() { return [...this.sessions].filter(s => s.pending && !s.closed); }
-  // An Enrich turn goes to Curate when Curate waits and the turn is due.
+  // An Enrich turn is handed over when the Curate lane waits and the turn is due.
   #handover(s) {
     return {
       competing: this.#waiting().some(w => w.key === s.key && w.lane === 'curate'),

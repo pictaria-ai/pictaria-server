@@ -167,7 +167,7 @@ export async function analyzeWithValidationRetry(provider, image, {
         };
         const request = () => {
           if (shouldStop() || signal?.aborted) throw new RetryWaitCancelledError();
-          return photoTiming ? photoTiming.analyze(analyze) : analyze();
+          return photoTiming ? photoTiming.analyze(analyze, aiConnections?.onStatus) : analyze();
         };
         return await (aiSession ? aiSession.run(request) : request());
       } catch (error) {
@@ -424,8 +424,8 @@ async function executeBatch({
     imageSource === 'original' ? ORIGINAL_MAX_RESPONSE_BYTES : DEFAULT_MAX_RESPONSE_BYTES)) : null;
   if (gate) {
     onRequestGate(gate);
-    signal?.addEventListener('abort', () => gate.close(), { once: true });
-    if (signal?.aborted) gate.close();
+    signal?.addEventListener('abort', () => gate.close({ cancelled: true }), { once: true });
+    if (signal?.aborted) gate.close({ cancelled: true });
   }
 
   // The one place that picks photos. Every worker asks this generator, and a
@@ -700,7 +700,8 @@ async function executeBatch({
         const space = await room?.enter();
         try {
           const next = stopped || fatal ? { done: true } : await photos.next();
-          if (next.done) return;
+          // The run may have ended while the next photo was looked up.
+          if (next.done || stopped || fatal) return;
           await processPhoto(next.value, space);
         } finally { space?.leave(); }
         if (gate?.steppedDown) {
@@ -721,8 +722,10 @@ async function executeBatch({
   // Requests that were still open may have met something worse than the
   // problem that stopped the run, such as a rejected key.
   if (fatal instanceof AiConnectionPaused && gate?.problem) {
-    // Name the number only when several requests were really open.
-    const several = gate.problem.state === 'cooldown' && gate.peak > 1 && !gate.steppedDown;
+    // Name the number only when several requests were really open and one of
+    // them met the problem, not a connection check in between.
+    const several = gate.problem.state === 'cooldown' && gate.peak > 1 && !gate.steppedDown
+      && !(gate.cause instanceof AiConnectionPaused);
     fatal = new AiConnectionPaused(gate.problem, several ? stoppedMessage(provider.providerName, requestLimit, gate.cause) : undefined);
   }
   fatal ??= gate?.fault ?? null;

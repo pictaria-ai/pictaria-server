@@ -1,6 +1,6 @@
 // Whole Enrich runs with several requests open: order, duplicates, photos that
 // are always refused, the step down to one at a time, Cancel and shutdown,
-// memory, and the turns of Curate.
+// memory, and other work that waits for the connection.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ImmichClient } from '../../src/immich.mjs';
@@ -127,7 +127,12 @@ for (const [name, { limit, photos, refused, atOnce = Infinity, waits }] of Objec
 })) {
   test(`always refused: ${name}. The run stops after few waits and blames no photo`, async () => requestWorld({ limit, photos }, async world => {
     await world.start();
-    await world.serve({ refuse: (request, busy) => refused.includes(request.photo) || busy >= atOnce });
+    const left = new Set(); // refused, and no answer since
+    await world.serve({ refuse: (request, busy) => {
+      const no = refused.includes(request.photo) || busy >= atOnce;
+      if (no) left.add(request.photo); else left.delete(request.photo);
+      return no;
+    } });
     assert.equal(world.runner.isRunning(), false);
     // After the step down the run ends like a run with a limit of 1.
     assert.match(world.runner.status().error, world.runner.status().aiRequests.steppedDown
@@ -135,7 +140,7 @@ for (const [name, { limit, photos, refused, atOnce = Infinity, waits }] of Objec
     assert.equal(world.runner.status().aiRequests.steppedDown, atOnce < limit);
     assert.ok(world.waits <= waits, `${world.waits} waits`);
     assert.equal(world.strikes(), 0);
-    assert.equal(world.results().failed_infra, 1);
+    assert.equal(world.results().failed_infra, left.size, 'each refused photo is offered for a retry');
     assert.equal(world.twice(), 0);
     assert.equal(world.connection().state, 'cooldown');
     assert.ok(world.connection().wait > 800_000);
@@ -168,6 +173,53 @@ test('after three refused tries in a row the run finishes one at a time', async 
   await world.start({ skipAnySuccessful: false, assetIds: ['n1', 'n2', 'n3'] });
   assert.deepEqual(world.runner.status().aiRequests, { limit: world.limit, steppedDown: false, open: 1, hint: null, notice: null });
 }));
+
+test('a slow refusal counts for the group it was sent with', async () => each([2, 4], { photos: 90 }, async world => {
+  await world.ramp();
+  for (let round = 1; round <= 3; round++) {
+    assert.equal(world.runner.status().aiRequests.steppedDown, false);
+    // The first request waits in the provider's own queue while the others
+    // finish more photos than the limit, and is refused after all.
+    const [slow] = world.open();
+    for (let i = 0; i < 2 * world.limit; i++) { world.open().find(request => request !== slow).ok(); await settle(); }
+    slow.fail(429);
+    await settle();
+    for (const request of world.open()) { request.ok(); await settle(6); }
+    await world.advance(31_000);
+    assert.equal(world.inFlight(), 1);
+    world.open()[0].ok(); await settle();
+  }
+  assert.equal(world.runner.status().aiRequests.steppedDown, true);
+  assert.equal(world.inFlight(), 1);
+  await world.finish();
+  assert.deepEqual(world.results(), { succeeded: 90 });
+}));
+
+test('a refused request that was open alone says nothing about the number', async () => {
+  // Nothing has succeeded yet, so the run still sends one at a time.
+  await each(LIMITS, {}, async world => {
+    await world.start();
+    for (let i = 0; i < 4; i++) {
+      world.open()[0].fail(429); await settle();
+      await world.advance(31_000);
+      world.open()[0].fail(400); await settle();
+    }
+    assert.equal(world.peak, 1);
+    assert.equal(world.runner.status().aiRequests.steppedDown, false);
+  });
+  // Images so large that only one fits.
+  await requestWorld({ limit: 4, photos: 10, config: { imageSource: 'original' } }, async world => {
+    world.download = async () => ({ data: Buffer.alloc(40 * MiB), contentType: 'image/jpeg' });
+    await world.start({ imageSource: 'original' });
+    for (let i = 0; i < 4; i++) {
+      world.open()[0].fail(429); await settle(80);
+      await world.advance(31_000); await settle(80);
+      world.open()[0].ok(); await settle(80);
+    }
+    assert.equal(world.peak, 1);
+    assert.deepEqual([world.runner.status().aiRequests.steppedDown, world.runner.status().aiRequests.notice], [false, null]);
+  });
+});
 
 test('tries that are not in a row do not add up', async () => each([4], { photos: 120 }, async world => {
   let refusals = 0, healthy = 0;
@@ -240,9 +292,10 @@ const stages = {
     await world.advance(61_000);
     assert.equal(world.inFlight(), 1);
   },
-  'while Curate has the turn': async world => {
-    world.curate = world.scheduler.session(world.provider, 'curate');
-    world.curate.run(() => new Promise(resolve => { world.release = resolve; })).catch(() => {});
+  // The referee starts nothing during a run, but its last request may still be open.
+  'while an earlier referee request is open': async world => {
+    world.referee = world.scheduler.session(world.provider, 'curate');
+    world.referee.run(() => new Promise(resolve => { world.release = resolve; })).catch(() => {});
     await settle();
     await world.start();
     assert.equal(world.sent.length, 0);
@@ -269,7 +322,7 @@ for (const [name, reach] of Object.entries(stages)) {
     assert.equal(status.scheduling.state, 'idle');
     // Everything works again afterwards.
     world.download = null;
-    world.curate?.close();
+    world.referee?.close();
     // A recovery request that was cancelled waits fifteen minutes, as today.
     if (world.connection()?.state === 'cooldown') await world.advance(world.connection().wait);
     await world.start();
@@ -288,7 +341,7 @@ for (const [name, reach] of Object.entries(stages)) {
       void world.runner.stop(3000).then(value => { drained = value; });
       await settle(60);
       // A run that only waits ends at once, even if the provider ignores us.
-      const waits = ['during the shared wait', 'while Curate has the turn'].includes(name);
+      const waits = ['during the shared wait', 'while an earlier referee request is open'].includes(name);
       assert.equal(drained, hangs && !waits ? null : true);
       await world.advance(3000);
       assert.equal(drained, !hangs || waits);
@@ -329,7 +382,19 @@ test('a failed download gives its room back', async () => each([4], {}, async wo
   assert.equal(world.runner.isRunning(), false);
 }));
 
-// --- The turns of Curate, and the connection while nothing is open. ---
+// --- Connection checks, and the connection while nothing is open. During a run
+// only a connection check can wait for a turn: the referee waits for its end. ---
+
+const checkConnection = world => {
+  const done = world.connections.verify('provider:openai_compatible');
+  const mine = () => world.open().find(request => !request.photo);
+  return { sent: () => Boolean(mine()), async passes() {
+    assert.equal(world.inFlight(), 1, 'alone on the connection');
+    mine().ok({ ok: true });
+    assert.equal((await done).verified, true);
+    await settle();
+  } };
+};
 
 test('the connection is free while no request is open, such as during a slow download', async () => each(LIMITS, {}, async world => {
   await world.ramp();
@@ -338,44 +403,36 @@ test('the connection is free while no request is open, such as during a slow dow
   for (let i = 0; i < 3; i++) { for (const request of world.open()) request.ok(); await settle(); }
   assert.equal(world.inFlight(), 0);
   assert.equal(world.connection().held, false);
-  // Curate gets the turn in the meantime, after five minutes as today.
-  let served = false;
-  const curate = world.scheduler.session(world.provider, 'curate');
-  void curate.run(() => { served = true; });
+  // A connection check gets the turn in the meantime, after five minutes as today.
+  const check = checkConnection(world);
   await world.advance(300_000);
-  assert.ok(served);
-  curate.close();
+  await check.passes();
   world.download = null; go(); await settle();
   await world.finish();
   assert.deepEqual(world.results(), { succeeded: 40 });
 }));
 
-test('Curate gets its turn after at most ten requests, again and again', async () => each(LIMITS, { photos: 90 }, async world => {
+test('a connection check gets its turn after at most ten requests, again and again', async () => each(LIMITS, { photos: 90 }, async world => {
   await world.ramp();
   for (let round = 0; round < 3; round++) {
     const from = world.sent.length;
-    let at = null;
-    const curate = world.scheduler.session(world.provider, 'curate');
-    const turn = curate.run(() => { at = world.sent.length; assert.equal(world.inFlight(), 0, 'alone on the connection'); });
+    const check = checkConnection(world);
     await settle();
-    for (let i = 0; i < 60 && at === null; i++) { world.open()[0]?.ok(); await settle(); }
-    await turn;
-    curate.close();
-    assert.ok(at - from <= 10, `${at - from} more requests`);
-    await settle();
+    for (let i = 0; i < 60 && !check.sent(); i++) { world.open()[0].ok(); await settle(); }
+    const more = world.sent.length - from - 1;
+    assert.ok(more <= 10, `${more} more photos`);
+    await check.passes();
   }
   await world.finish();
   assert.deepEqual(world.results(), { succeeded: 90 });
 }));
 
 // With 16 open the ten requests of a turn are used up before the time is.
-test('Curate waits no longer than five minutes for slow answers', async () => each([2, 4], {}, async world => {
+test('a connection check waits no longer than five minutes, plus the open requests', async () => each([2, 4], {}, async world => {
   await world.ramp();
   await world.advance(200_000);
   for (const request of world.open()) { request.ok(); await settle(6); }
-  let served = false;
-  const curate = world.scheduler.session(world.provider, 'curate');
-  void curate.run(() => { served = true; });
+  const check = checkConnection(world);
   await world.advance(99_000); // now just under five minutes
   const before = world.sent.length;
   world.open()[0].ok(); await settle();
@@ -383,9 +440,8 @@ test('Curate waits no longer than five minutes for slow answers', async () => ea
   await world.advance(1500);
   for (const request of world.open()) { request.ok(); await settle(6); }
   await settle();
-  assert.ok(served);
-  assert.equal(world.sent.length, before + 1 + world.inFlight(), 'the turn was over, so its places were not filled again');
-  curate.close();
+  assert.equal(world.sent.length, before + 2, 'the turn was over, so its places were not filled again');
+  await check.passes();
   await world.finish();
   assert.deepEqual(world.results(), { succeeded: 40 });
 }));
@@ -412,3 +468,45 @@ test('an error while storing the connection ends the run with that error and bla
     assert.equal(world.strikes(), 0, method);
   });
 });
+
+const failOnce = (limits, method) => {
+  const real = limits[method];
+  limits[method] = () => { limits[method] = real; throw new Error('made-up disk error'); };
+};
+
+test('a problem that cannot be stored keeps the connection closed until the next start, and blames no photo', async () => {
+  for (const [status, retryAfter] of [[429, 3600], [401, null], [404, null]]) await each(LIMITS, {}, async world => {
+    const open = await world.ramp();
+    failOnce(world.repo.aiLimits, 'record');
+    open[0].fail(status, retryAfter); await settle();
+    for (const request of world.open()) { request.ok(); await settle(8); }
+    await settle();
+    assert.match(world.runner.status().error, /made-up disk error/);
+    assert.deepEqual(world.results(), { succeeded: world.limit }, `${status}: no photo is blamed`);
+    const before = world.sent.length;
+    await world.start();
+    assert.equal(world.sent.length, before, 'the next run sends nothing');
+    // As after a single request whose result cannot be stored: the start of
+    // the server turns it into a short wait and one recovery request.
+    world.repo.aiLimits.recoverInterrupted();
+    await world.advance(31_000);
+    await world.start();
+    assert.equal(world.inFlight(), 1);
+    await world.finish();
+    assert.deepEqual(world.results(), { succeeded: 40 });
+  });
+});
+
+test('a group whose ticket cannot be claimed sends nothing at all', async () => each(LIMITS, {}, async world => {
+  for (const request of await world.ramp()) { request.fail(429); await settle(6); }
+  await world.advance(31_000);
+  const before = world.sent.length;
+  world.open()[0].ok(); // the recovery request; then the whole group waits to go
+  failOnce(world.repo.aiLimits, 'startProvider');
+  await settle(60);
+  assert.equal(world.sent.length, before);
+  assert.equal(world.runner.isRunning(), false);
+  assert.match(world.runner.status().error, /made-up disk error/);
+  assert.equal(world.strikes(), 0);
+  assert.deepEqual(world.connection(), ready);
+}));

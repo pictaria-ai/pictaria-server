@@ -44,6 +44,12 @@ export async function requestWorld({ limit, photos = 12, provider: extra = {}, c
         json: async () => ({ choices: [{ message: { content: JSON.stringify(output) } }] }) })),
       fail: close((status, retryAfter = null) => resolve({ ok: false, status,
         headers: new Headers(retryAfter === null ? {} : { 'Retry-After': String(retryAfter) }), text: async () => 'made-up failure' })),
+      // An error status whose text comes later, with the returned function.
+      failSlowly: (status, retryAfter = null) => {
+        const body = Promise.withResolvers();
+        resolve({ ok: false, status, headers: new Headers(retryAfter === null ? {} : { 'Retry-After': String(retryAfter) }), text: () => body.promise });
+        return close(() => body.resolve('made-up failure'));
+      },
       lose: close(() => reject(new Error('connect ECONNREFUSED'))),
       abort: close(() => reject(new Error('aborted'))),
     };

@@ -2,7 +2,7 @@
 // what its kind does in a run that sends one request at a time.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { killedRun, requestWorld, settle } from './requestWorld.mjs';
+import { killedRun, photoIds, requestWorld, settle } from './requestWorld.mjs';
 
 const LIMITS = [2, 4, 16];
 const PHOTOS = 40;
@@ -199,6 +199,94 @@ test('a provider that is down from the start costs one request at a time, as tod
   assert.equal(world.peak, 1);
   assert.match(world.runner.status().error, /the first 8 photos all failed/);
 }));
+
+test('a refused photo whose next try does not come is recorded and offered for a retry; Cancel records nothing', async () => {
+  // A wait and a rejected key, in both orders.
+  for (const order of [[429, 401], [401, 429]]) await each(LIMITS, {}, async world => {
+    const open = await world.ramp();
+    for (const [i, status] of order.entries()) { open[i].fail(status); await settle(); }
+    for (const request of world.open()) { request.ok(); await settle(8); }
+    await settle();
+    assert.equal(world.results().failed_infra, 2, order.join());
+    assert.equal(world.repo.listJobRuns()[0].retryableFailures, 2);
+    assert.equal(world.connection().reason, 'auth');
+  });
+  // Every open request is refused, and then the recovery request fails.
+  await each(LIMITS, {}, async world => {
+    for (const request of await world.ramp()) { request.fail(429); await settle(6); }
+    await world.advance(31_000);
+    world.open()[0].fail(500); await settle();
+    assert.deepEqual(world.results(), { failed_infra: world.limit, succeeded: 1 });
+    assert.equal(world.runner.isRunning(), false);
+  });
+  await each(LIMITS, {}, async world => {
+    for (const request of await world.ramp()) { request.fail(429); await settle(6); }
+    await world.advance(5000);
+    world.runner.cancel(); await settle(60);
+    assert.deepEqual(world.results(), { succeeded: 1 });
+  });
+});
+
+test('from an error status on nothing new is sent, also while the text of the answer is still coming', async () => {
+  for (const [status, retryAfter, state] of [[429, 3600, 'cooldown'], [401, null, 'paused'], [500, null, 'cooldown']]) await each(LIMITS, {}, async world => {
+    const open = await world.ramp(), before = world.sent.length;
+    const rest = open[0].failSlowly(status, retryAfter);
+    await settle();
+    for (const request of open.slice(1)) { request.ok(); await settle(8); }
+    await settle();
+    assert.equal(world.sent.length, before, `${status}: nothing new`);
+    rest(); await settle();
+    assert.equal(world.sent.length, before);
+    assert.equal(world.runner.isRunning(), false);
+    assert.deepEqual([world.connection().state, world.connection().held], [state, false]);
+  });
+  // A problem with one photo: the others go on when that is clear.
+  await each(LIMITS, {}, async world => {
+    const open = await world.ramp(), before = world.sent.length;
+    const rest = open[0].failSlowly(400);
+    await settle();
+    open[1].ok(); await settle();
+    assert.equal(world.sent.length, before);
+    rest(); await settle();
+    assert.equal(world.inFlight(), world.limit);
+    await world.finish();
+    assert.deepEqual(world.results(), { failed: 1, succeeded: PHOTOS - 1 });
+  });
+});
+
+test('a photo that was refused once does not take the recovery place with its stricter-prompt retry', async () => each([4], { provider: { retryValidationOnce: true } }, async world => {
+  const [p2, p3, p4, p5] = await world.ramp();
+  p2.fail(429); await settle(); p3.fail(429); await settle(); p4.ok(); p5.ok(); await settle();
+  await world.advance(31_000);
+  world.open()[0].ok(); await settle(); // p002 recovers, and p003 goes again
+  const [again, p6, ...others] = world.open();
+  assert.deepEqual([again.photo, p6.photo], ['p003', 'p006']);
+  p6.fail(429); await settle();
+  again.ok({ nonsense: true }); await settle();
+  for (const request of others) request.ok();
+  await settle(); await world.advance(31_000);
+  assert.deepEqual(world.open().map(request => request.photo), ['p006']);
+  await world.finish();
+  done(world);
+}));
+
+test('a run that ends while it looks for more photos loads and blames none of them', async () => {
+  let found;
+  const pages = new Promise(resolve => { found = resolve; });
+  const list = async ({ offset }) => { if (offset > 0) await pages; return photoIds(6).slice(offset, offset + 3).map(id => ({ id, originalPath: `${id}.jpg` })); };
+  await requestWorld({ limit: 2, photos: 6, immich: { listImageAssets: list } }, async world => {
+    const loaded = [];
+    world.download = async id => { loaded.push(id); if (loaded.length > 3) throw Object.assign(new Error('made-up download failure'), { name: 'ImmichApiError', status: 404 }); };
+    await world.start({ assetIds: undefined, limit: 3, maxAnalyzed: 6 });
+    world.open()[0].ok(); await settle();
+    world.open()[0].ok(); await settle(); // its place waits for the next page
+    world.open()[0].fail(401); await settle();
+    found(); await settle(60);
+    assert.equal(world.runner.isRunning(), false);
+    assert.deepEqual(loaded, ['p001', 'p002', 'p003']);
+    assert.deepEqual(world.results(), { failed_infra: 1, succeeded: 2 });
+  });
+});
 
 // --- The process ends while requests are open. ---
 

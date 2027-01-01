@@ -448,9 +448,9 @@ one at a time, so fast answers or slow downloads leave places free. With very
 large images, Pictaria also sends fewer at once to protect its memory. This
 matters most when Image source is **original**.
 
-**The Curate referee and connection checks** still take turns with Enrich.
-When it is their turn, they wait until every open Enrich request has finished,
-so they can wait longer than before.
+**Connection checks** still take turns with Enrich. When it is their turn, they
+wait until every open Enrich request has finished, so they can wait longer than
+before. The Curate referee still starts only when no Enrich run is active.
 
 ### Library discovery and freshness
 

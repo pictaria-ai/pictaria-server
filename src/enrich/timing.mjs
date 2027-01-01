@@ -210,8 +210,9 @@ class PhotoTiming {
       WHERE id = ? AND outcome = 'running'`).run(s.wallNow(), elapsed(this.start, s.monotonicNow), outcome, errorKind, processingRunId, this.id);
   }
 
-  async analyze(work) {
-    const context = { photo: this, lastRequestId: null };
+  // onStatus hears the HTTP status as soon as it arrives.
+  async analyze(work, onStatus = () => {}) {
+    const context = { photo: this, lastRequestId: null, onStatus };
     return invocation.run(context, async () => {
       try {
         const result = await work();
@@ -237,7 +238,7 @@ class PhotoTiming {
     const photo = s.db.prepare("SELECT attempt_count FROM enrich_photo_executions WHERE id = ? AND outcome = 'running'").get(this.id);
     // An abandoned request may unwind after shutdown recorded interruption.
     // It must not create new records or overwrite unknown measurements.
-    if (!photo) return work(() => {});
+    if (!photo) return work(context.onStatus);
     const id = s.atomic(() => {
       const id = Number(s.db.prepare(`INSERT INTO enrich_provider_attempts
         (photo_execution_id, ordinal, started_at) VALUES (?, ?, ?)`).run(this.id, photo.attempt_count + 1, s.wallNow()).lastInsertRowid);
@@ -255,7 +256,7 @@ class PhotoTiming {
     let outcome = 'response_received';
     let status = null;
     try {
-      return await work((value) => { status = value; });
+      return await work((value) => { status = value; context.onStatus(value); });
     } catch (error) {
       outcome = timingErrorKind(error);
       throw error;
