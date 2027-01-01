@@ -130,6 +130,7 @@ function createEnrichPerformance({ api, changed = () => {}, closed = () => {} })
     const c = run.counters; const m = snapshot?.runs.find(r => r.timingRunId === run.timingRunId)?.metrics;
     const runInfo = section('Run'); runInfo.add('Status', status(run.status));
     runInfo.add('Photos', enrichFormat.photoOutcomes(c, run.status));
+    if (run.requestLimit) runInfo.add('AI requests at once', String(run.requestLimit));
     runInfo.add('Total time', duration(runElapsed(run)));
     const throughput = Number.isFinite(run.throughput?.photosPerMinute) ? run.throughput : m?.throughputRuns ? m : null;
     runInfo.add('Throughput', throughput ? `${rate(throughput.photosPerMinute)} photos/min${Number.isFinite(throughput.secondsPerPhoto) ? ` · ${rate(throughput.secondsPerPhoto)} s/photo` : ''}` : 'Unavailable');

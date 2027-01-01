@@ -1,0 +1,2245 @@
+{
+ "every answer succeeds": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p004 at 6s",
+   "p005 at 8s",
+   "p006 at 10s",
+   "p007 at 12s",
+   "p008 at 14s",
+   "p009 at 16s",
+   "p010 at 18s",
+   "p011 at 20s",
+   "p012 at 22s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p004",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p005",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p006",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p007",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p008",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p009",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p010",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p011",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p012",
+    "status": "succeeded",
+    "error": null
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p005",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p006",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p007",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p008",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p009",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p010",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p011",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p012",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "ready",
+   "reason": null,
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "finished",
+    "error": null,
+    "counters_json": "{\"analyzed\":12,\"succeeded\":12,\"failed\":0,\"retried\":0,\"skippedSuccessful\":0,\"skippedFailureLimit\":0,\"skippedDiscarded\":0}"
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": {
+    "analyzed": 12,
+    "succeeded": 12,
+    "failed": 0,
+    "retried": 0,
+    "skippedSuccessful": 0,
+    "skippedFailureLimit": 0,
+    "skippedDiscarded": 0
+   },
+   "live": {
+    "succeeded": 12,
+    "failed": 0
+   },
+   "progress": {
+    "position": 12,
+    "total": 12
+   },
+   "error": null,
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[4/12] analyzing p004",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[5/12] analyzing p005",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[6/12] analyzing p006",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[7/12] analyzing p007",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[8/12] analyzing p008",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[9/12] analyzing p009",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[10/12] analyzing p010",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[11/12] analyzing p011",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[12/12] analyzing p012",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "AI tag sync continues in the background; see Immich tag sync on Enrich.",
+   "run complete"
+  ]
+ },
+ "one photo is refused for its content": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p004 at 6s",
+   "p005 at 8s",
+   "p006 at 10s",
+   "p007 at 12s",
+   "p008 at 14s",
+   "p009 at 16s",
+   "p010 at 18s",
+   "p011 at 20s",
+   "p012 at 22s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p004",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p005",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p006",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p007",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p008",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p009",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p010",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p011",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p012",
+    "status": "succeeded",
+    "error": null
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p005",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p006",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p007",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p008",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p009",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p010",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p011",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p012",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "ready",
+   "reason": null,
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "finished",
+    "error": null,
+    "counters_json": "{\"analyzed\":12,\"succeeded\":11,\"failed\":1,\"retried\":0,\"skippedSuccessful\":0,\"skippedFailureLimit\":0,\"skippedDiscarded\":0}"
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": {
+    "analyzed": 12,
+    "succeeded": 11,
+    "failed": 1,
+    "retried": 0,
+    "skippedSuccessful": 0,
+    "skippedFailureLimit": 0,
+    "skippedDiscarded": 0
+   },
+   "live": {
+    "succeeded": 11,
+    "failed": 1
+   },
+   "progress": {
+    "position": 12,
+    "total": 12
+   },
+   "error": null,
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "failed: openai_compatible request failed with status 400",
+   "[4/12] analyzing p004",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[5/12] analyzing p005",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[6/12] analyzing p006",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[7/12] analyzing p007",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[8/12] analyzing p008",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[9/12] analyzing p009",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[10/12] analyzing p010",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[11/12] analyzing p011",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[12/12] analyzing p012",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "AI tag sync continues in the background; see Immich tag sync on Enrich.",
+   "run complete"
+  ]
+ },
+ "a rate limit with one minute, then fine": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p003 at 66s",
+   "p004 at 68s",
+   "p005 at 70s",
+   "p006 at 72s",
+   "p007 at 74s",
+   "p008 at 76s",
+   "p009 at 78s",
+   "p010 at 80s",
+   "p011 at 82s",
+   "p012 at 84s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p004",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p005",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p006",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p007",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p008",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p009",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p010",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p011",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p012",
+    "status": "succeeded",
+    "error": null
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 2
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p005",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p006",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p007",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p008",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p009",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p010",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p011",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p012",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "ready",
+   "reason": null,
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "finished",
+    "error": null,
+    "counters_json": "{\"analyzed\":12,\"succeeded\":12,\"failed\":0,\"retried\":1,\"skippedSuccessful\":0,\"skippedFailureLimit\":0,\"skippedDiscarded\":0}"
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": {
+    "analyzed": 12,
+    "succeeded": 12,
+    "failed": 0,
+    "retried": 1,
+    "skippedSuccessful": 0,
+    "skippedFailureLimit": 0,
+    "skippedDiscarded": 0
+   },
+   "live": {
+    "succeeded": 12,
+    "failed": 0
+   },
+   "progress": {
+    "position": 12,
+    "total": 12
+   },
+   "error": null,
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "429 — retrying in 1m (1/2)",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[4/12] analyzing p004",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[5/12] analyzing p005",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[6/12] analyzing p006",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[7/12] analyzing p007",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[8/12] analyzing p008",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[9/12] analyzing p009",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[10/12] analyzing p010",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[11/12] analyzing p011",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[12/12] analyzing p012",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "AI tag sync continues in the background; see Immich tag sync on Enrich.",
+   "run complete"
+  ]
+ },
+ "a recovery request fails": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p003 at 66s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "failed_infra",
+    "error": "openai_compatible request failed with status 503"
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 2
+   }
+  ],
+  "connection": {
+   "state": "cooldown",
+   "reason": "unavailable",
+   "wait": 900000,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "failed",
+    "error": "AI connection is cooling down. Eligible work can try again afterward.",
+    "counters_json": null
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": null,
+   "live": {
+    "succeeded": 2,
+    "failed": 1
+   },
+   "progress": {
+    "position": 3,
+    "total": 12
+   },
+   "error": "AI connection is cooling down. Eligible work can try again afterward.",
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "503 — retrying in 1m (1/2)",
+   "failed: openai_compatible request failed with status 503",
+   "run failed: AI connection is cooling down. Eligible work can try again afterward."
+  ]
+ },
+ "a rejected key": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p004 at 6s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p004",
+    "status": "failed_infra",
+    "error": "openai_compatible request failed with status 401"
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "paused",
+   "reason": "auth",
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "failed",
+    "error": "AI connection paused: check the API key, then verify the connection in Settings → AI Providers.",
+    "counters_json": null
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": null,
+   "live": {
+    "succeeded": 3,
+    "failed": 1
+   },
+   "progress": {
+    "position": 4,
+    "total": 12
+   },
+   "error": "AI connection paused: check the API key, then verify the connection in Settings → AI Providers.",
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[4/12] analyzing p004",
+   "failed: openai_compatible request failed with status 401",
+   "run failed: AI connection paused: check the API key, then verify the connection in Settings → AI Providers."
+  ]
+ },
+ "a server error": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p004 at 6s",
+   "p005 at 8s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p004",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p005",
+    "status": "failed_infra",
+    "error": "openai_compatible request failed with status 500"
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p005",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "cooldown",
+   "reason": "unavailable",
+   "wait": 30000,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "failed",
+    "error": "AI connection is cooling down. Eligible work can try again afterward.",
+    "counters_json": null
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": null,
+   "live": {
+    "succeeded": 4,
+    "failed": 1
+   },
+   "progress": {
+    "position": 5,
+    "total": 12
+   },
+   "error": "AI connection is cooling down. Eligible work can try again afterward.",
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[4/12] analyzing p004",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[5/12] analyzing p005",
+   "failed: openai_compatible request failed with status 500",
+   "run failed: AI connection is cooling down. Eligible work can try again afterward."
+  ]
+ },
+ "a wait of one hour": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "failed_infra",
+    "error": "openai_compatible request failed with status 429"
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "cooldown",
+   "reason": "unavailable",
+   "wait": 3600000,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "failed",
+    "error": "AI connection is cooling down. Eligible work can try again afterward.",
+    "counters_json": null
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": null,
+   "live": {
+    "succeeded": 1,
+    "failed": 1
+   },
+   "progress": {
+    "position": 2,
+    "total": 12
+   },
+   "error": "AI connection is cooling down. Eligible work can try again afterward.",
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "failed: openai_compatible request failed with status 429",
+   "run failed: AI connection is cooling down. Eligible work can try again afterward."
+  ]
+ },
+ "the provider refuses every photo": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p004 at 6s",
+   "p005 at 8s",
+   "p006 at 10s",
+   "p007 at 12s",
+   "p008 at 14s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p002",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p003",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p004",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p005",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p006",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p007",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   },
+   {
+    "asset_id": "p008",
+    "status": "failed",
+    "error": "openai_compatible request failed with status 400"
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p005",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p006",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p007",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p008",
+    "outcome": "failed",
+    "error_kind": "http_error",
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "ready",
+   "reason": null,
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "failed",
+    "error": "the first 8 photos all failed — the provider looks unreachable or misconfigured (last error: openai_compatible request failed with status 400). Nothing succeeded, so the job can simply be run again once the provider is back.",
+    "counters_json": null
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": null,
+   "live": {
+    "succeeded": 0,
+    "failed": 8
+   },
+   "progress": {
+    "position": 8,
+    "total": 12
+   },
+   "error": "the first 8 photos all failed — the provider looks unreachable or misconfigured (last error: openai_compatible request failed with status 400). Nothing succeeded, so the job can simply be run again once the provider is back.",
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "failed: openai_compatible request failed with status 400",
+   "[2/12] analyzing p002",
+   "failed: openai_compatible request failed with status 400",
+   "[3/12] analyzing p003",
+   "failed: openai_compatible request failed with status 400",
+   "[4/12] analyzing p004",
+   "failed: openai_compatible request failed with status 400",
+   "[5/12] analyzing p005",
+   "failed: openai_compatible request failed with status 400",
+   "[6/12] analyzing p006",
+   "failed: openai_compatible request failed with status 400",
+   "[7/12] analyzing p007",
+   "failed: openai_compatible request failed with status 400",
+   "[8/12] analyzing p008",
+   "failed: openai_compatible request failed with status 400",
+   "run failed: the first 8 photos all failed — the provider looks unreachable or misconfigured (last error: openai_compatible request failed with status 400). Nothing succeeded, so the job can simply be run again once the provider is back."
+  ]
+ },
+ "an answer in the wrong format": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p002 at 4s",
+   "p003 at 6s",
+   "p004 at 8s",
+   "p005 at 10s",
+   "p006 at 12s",
+   "p007 at 14s",
+   "p008 at 16s",
+   "p009 at 18s",
+   "p010 at 20s",
+   "p011 at 22s",
+   "p012 at 24s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p004",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p005",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p006",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p007",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p008",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p009",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p010",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p011",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p012",
+    "status": "succeeded",
+    "error": null
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 2
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p005",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p006",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p007",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p008",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p009",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p010",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p011",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p012",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "ready",
+   "reason": null,
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "finished",
+    "error": null,
+    "counters_json": "{\"analyzed\":12,\"succeeded\":12,\"failed\":0,\"retried\":1,\"skippedSuccessful\":0,\"skippedFailureLimit\":0,\"skippedDiscarded\":0}"
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": {
+    "analyzed": 12,
+    "succeeded": 12,
+    "failed": 0,
+    "retried": 1,
+    "skippedSuccessful": 0,
+    "skippedFailureLimit": 0,
+    "skippedDiscarded": 0
+   },
+   "live": {
+    "succeeded": 12,
+    "failed": 0
+   },
+   "progress": {
+    "position": 12,
+    "total": 12
+   },
+   "error": null,
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "retrying with stricter local prompt after validation failure: AI output missing fields: [\"activities\",\"candidate_tags\",\"caption\",\"child_present\",\"composition\",\"exclusion_reasons\",\"has_license_plate\",\"has_people\",\"has_private_info\",\"is_document\",\"is_photo\",\"is_screenshot\",\"is_text_heavy\",\"needs_review\",\"people_count\",\"quality\",\"scene\",\"short_caption\",\"subjects\"]",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[4/12] analyzing p004",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[5/12] analyzing p005",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[6/12] analyzing p006",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[7/12] analyzing p007",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[8/12] analyzing p008",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[9/12] analyzing p009",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[10/12] analyzing p010",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[11/12] analyzing p011",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[12/12] analyzing p012",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "AI tag sync continues in the background; see Immich tag sync on Enrich.",
+   "run complete"
+  ]
+ },
+ "an answer in the wrong format, twice": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p002 at 4s",
+   "p003 at 6s",
+   "p004 at 8s",
+   "p005 at 10s",
+   "p006 at 12s",
+   "p007 at 14s",
+   "p008 at 16s",
+   "p009 at 18s",
+   "p010 at 20s",
+   "p011 at 22s",
+   "p012 at 24s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "failed",
+    "error": "AI output missing fields: [\"activities\",\"candidate_tags\",\"caption\",\"child_present\",\"composition\",\"exclusion_reasons\",\"has_license_plate\",\"has_people\",\"has_private_info\",\"is_document\",\"is_photo\",\"is_screenshot\",\"is_text_heavy\",\"needs_review\",\"people_count\",\"quality\",\"scene\",\"short_caption\",\"subjects\"]"
+   },
+   {
+    "asset_id": "p003",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p004",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p005",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p006",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p007",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p008",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p009",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p010",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p011",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p012",
+    "status": "succeeded",
+    "error": null
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "failed",
+    "error_kind": "invalid_response",
+    "attempt_count": 2
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p005",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p006",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p007",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p008",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p009",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p010",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p011",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p012",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "ready",
+   "reason": null,
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "finished",
+    "error": null,
+    "counters_json": "{\"analyzed\":12,\"succeeded\":11,\"failed\":1,\"retried\":0,\"skippedSuccessful\":0,\"skippedFailureLimit\":0,\"skippedDiscarded\":0}"
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": {
+    "analyzed": 12,
+    "succeeded": 11,
+    "failed": 1,
+    "retried": 0,
+    "skippedSuccessful": 0,
+    "skippedFailureLimit": 0,
+    "skippedDiscarded": 0
+   },
+   "live": {
+    "succeeded": 11,
+    "failed": 1
+   },
+   "progress": {
+    "position": 12,
+    "total": 12
+   },
+   "error": null,
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "retrying with stricter local prompt after validation failure: AI output missing fields: [\"activities\",\"candidate_tags\",\"caption\",\"child_present\",\"composition\",\"exclusion_reasons\",\"has_license_plate\",\"has_people\",\"has_private_info\",\"is_document\",\"is_photo\",\"is_screenshot\",\"is_text_heavy\",\"needs_review\",\"people_count\",\"quality\",\"scene\",\"short_caption\",\"subjects\"]",
+   "failed: AI output missing fields: [\"activities\",\"candidate_tags\",\"caption\",\"child_present\",\"composition\",\"exclusion_reasons\",\"has_license_plate\",\"has_people\",\"has_private_info\",\"is_document\",\"is_photo\",\"is_screenshot\",\"is_text_heavy\",\"needs_review\",\"people_count\",\"quality\",\"scene\",\"short_caption\",\"subjects\"]",
+   "[3/12] analyzing p003",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[4/12] analyzing p004",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[5/12] analyzing p005",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[6/12] analyzing p006",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[7/12] analyzing p007",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[8/12] analyzing p008",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[9/12] analyzing p009",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[10/12] analyzing p010",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[11/12] analyzing p011",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[12/12] analyzing p012",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "AI tag sync continues in the background; see Immich tag sync on Enrich.",
+   "run complete"
+  ]
+ },
+ "Cancel during a request": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s",
+   "p003 at 4s",
+   "p004 at 6s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p003",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p004",
+    "status": "failed_infra",
+    "error": "openai_compatible request failed: cancelled"
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p003",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p004",
+    "outcome": "cancelled",
+    "error_kind": "cancelled",
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "ready",
+   "reason": null,
+   "wait": null,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "cancelled",
+    "error": null,
+    "counters_json": "{\"analyzed\":4,\"succeeded\":3,\"failed\":1,\"retried\":0,\"skippedSuccessful\":0,\"skippedFailureLimit\":0,\"skippedDiscarded\":0}"
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": {
+    "analyzed": 4,
+    "succeeded": 3,
+    "failed": 1,
+    "retried": 0,
+    "skippedSuccessful": 0,
+    "skippedFailureLimit": 0,
+    "skippedDiscarded": 0
+   },
+   "live": {
+    "succeeded": 3,
+    "failed": 0
+   },
+   "progress": {
+    "position": 4,
+    "total": 12
+   },
+   "error": null,
+   "cancelled": true
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[3/12] analyzing p003",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[4/12] analyzing p004",
+   "cancel requested; stopping current photo",
+   "[4/12] cancelled mid-request; photo will retry next run",
+   "AI tag sync continues in the background; see Immich tag sync on Enrich.",
+   "run cancelled"
+  ]
+ },
+ "a network failure": {
+  "sent": [
+   "p001 at 0s",
+   "p002 at 2s"
+  ],
+  "peak": 1,
+  "rows": [
+   {
+    "asset_id": "p001",
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "asset_id": "p002",
+    "status": "failed_infra",
+    "error": "openai_compatible request failed: connect ECONNREFUSED"
+   }
+  ],
+  "timings": [
+   {
+    "asset_id": "p001",
+    "outcome": "succeeded",
+    "error_kind": null,
+    "attempt_count": 1
+   },
+   {
+    "asset_id": "p002",
+    "outcome": "failed",
+    "error_kind": "transport_error",
+    "attempt_count": 1
+   }
+  ],
+  "connection": {
+   "state": "cooldown",
+   "reason": "unavailable",
+   "wait": 30000,
+   "held": false
+  },
+  "history": [
+   {
+    "status": "failed",
+    "error": "AI connection is cooling down. Eligible work can try again afterward.",
+    "counters_json": null
+   }
+  ],
+  "status": {
+   "fields": [
+    "running",
+    "cancelRequested",
+    "cancelled",
+    "title",
+    "promptVersion",
+    "startedAt",
+    "finishedAt",
+    "provider",
+    "model",
+    "inferenceHostLabel",
+    "options",
+    "progress",
+    "liveCounters",
+    "counters",
+    "error",
+    "log",
+    "timingRunId",
+    "profile",
+    "configurationId",
+    "inferenceId",
+    "aiConnection",
+    "scheduling",
+    "activeProfile",
+    "defaults",
+    "available"
+   ],
+   "counters": null,
+   "live": {
+    "succeeded": 1,
+    "failed": 1
+   },
+   "progress": {
+    "position": 2,
+    "total": 12
+   },
+   "error": "AI connection is cooling down. Eligible work can try again afterward.",
+   "cancelled": false
+  },
+  "log": [
+   "targeted run: 12 assets from a slice",
+   "fetched 12 image assets (targeted)",
+   "[1/12] analyzing p001",
+   "AI tags queued for Immich",
+   "tags: ai/people/none, ai/quality/frame-worthy, ai/scene/mountains, ai/scene/water",
+   "caption: A mountain lake under a bright sky.",
+   "[2/12] analyzing p002",
+   "failed: openai_compatible request failed: connect ECONNREFUSED",
+   "run failed: AI connection is cooling down. Eligible work can try again afterward."
+  ]
+ }
+}

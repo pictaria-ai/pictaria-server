@@ -17,8 +17,8 @@ export function connectionMessage(status) {
 }
 
 export class AiConnectionPaused extends Error {
-  constructor(status) {
-    super(connectionMessage(status));
+  constructor(status, message = connectionMessage(status)) {
+    super(message);
     this.code = 'ai_connection_paused';
     this.status = status;
   }
@@ -88,7 +88,9 @@ export class AiConnections {
         const provider = this.provider(target), status = this.status(provider);
         return { target, provider: provider.providerName, model: provider.modelName, ...status,
           message: connectionMessage(status), verifying: this.verification?.target === target,
-          canVerify: !this.closed && !this.stopped() && !this.verification && !['busy', 'cooldown'].includes(status.state) };
+          // A rejected key can come with a wait that is still running.
+          canVerify: !this.closed && !this.stopped() && !this.verification && !['busy', 'cooldown'].includes(status.state)
+            && !(status.state === 'paused' && status.retryAt) };
       } catch {
         return { target, state: 'not-configured', reason: 'configuration', canVerify: false,
           message: 'Not configured. Complete the provider and model settings before verifying this connection.' };

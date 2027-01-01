@@ -71,11 +71,43 @@ OpenRouter's
 entry, and llama.cpp's
 [server guide](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
 
+## AI requests at once: what each provider allows
+
+**Checked on December 31, 2026, in each provider's own documentation.** These
+numbers change. Use this list to choose a starting point for
+[sending several photos at once](ENRICH.md#sending-several-photos-at-once).
+
+- **LM Studio:** **Max Concurrent Predictions**, which you choose when you load
+  the model. It is 4 by default. See
+  [LM Studio's docs](https://lmstudio.ai/docs/app/advanced/parallel-requests).
+- **Ollama:** `OLLAMA_NUM_PARALLEL` on your Ollama server. It is 1 by default,
+  except that Ollama picks a number itself for MLX models on a Mac. Extra
+  requests wait in a queue. See
+  [Ollama's docs](https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests).
+- **OpenAI-compatible:** the number is set on that server. llama.cpp uses
+  `--parallel`, which is automatic by default. See
+  [llama.cpp's docs](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md).
+- **Ollama Cloud:** 3 at once on Pay as you go and Pro, 10 on Max and Team.
+  Extra requests wait in a queue and are then refused. See
+  [Ollama's plans](https://ollama.com/pricing).
+- **OpenAI:** requests and tokens per minute, by account and model. See
+  [OpenAI's docs](https://developers.openai.com/api/docs/guides/rate-limits).
+- **Anthropic:** requests and tokens per minute, by account and model. Many
+  requests within a few seconds can also be refused. See
+  [Anthropic's docs](https://platform.claude.com/docs/en/api/rate-limits).
+- **OpenRouter:** free models allow 20 requests per minute, and new accounts
+  have a temporary limit on some paid models. Other limits depend on the model.
+  See [OpenRouter's docs](https://openrouter.ai/docs/api_reference/limits).
+- **Venice:** requests and tokens per minute, by model. See
+  [Venice's docs](https://docs.venice.ai/api-reference/rate-limiting).
+
+A local model server also needs more memory for each request it handles at once.
+
 ## Where each value goes
 
 - **Settings → AI Providers** holds reusable connections, credentials,
-  endpoints, and each provider's default model. Local Models and Cloud Models
-  are separated there.
+  endpoints, each provider's default model, and how many requests Enrich may
+  send to it at once. Local Models and Cloud Models are separated there.
 - The **Enrich page** chooses the provider for new enrichment runs. The choice
   is remembered across visits and restarts.
 - **Settings → Curate** may follow the Enrich provider or override both the

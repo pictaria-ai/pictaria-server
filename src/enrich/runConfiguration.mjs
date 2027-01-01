@@ -90,6 +90,9 @@ export function captureRunConfiguration({
       reopenDecided: processing.reopenDecided === true,
       captionWriteback: processing.captionWriteback === true,
       providerTimeoutMs: provider.timeoutMs ?? null,
+      // Recorded only above 1, so a run at 1 keeps the record it has today. It
+      // is not part of `inference`: changing it must not analyze photos again.
+      ...(processing.requestLimit > 1 ? { requestLimit: processing.requestLimit } : {}),
     },
   })));
   if (Buffer.byteLength(canonicalJson(snapshot)) > MAX_RUN_CONFIGURATION_BYTES) {

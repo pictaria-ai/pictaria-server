@@ -70,6 +70,17 @@ export class AiRequestScheduler {
         else this.#release(s);
         this.#wake();
       },
+      // The running turn may send one more request next to those already open,
+      // unless a request in the Curate lane waits and this turn has used its
+      // share. Counts it if so. Only an Enrich run with a limit above 1 asks,
+      // and during a run only a connection check can wait there.
+      extend: () => {
+        if (!s.active || s.closed || this.stopped || !this.#eligible(s)) return false;
+        const { competing, due } = this.#handover(s);
+        if (competing && due) return false;
+        s.calls++;
+        return true;
+      },
       close,
       ownsTurn: () => s.active && this.resources.get(s.key)?.owner === s,
       status: () => ({ state: s.active ? 'running' : s.pending ? 'waiting' : s.closed ? 'stopped' : 'idle',
@@ -93,6 +104,14 @@ export class AiRequestScheduler {
   #eligible(s) {
     try { return s.eligible() === true && !s.signal?.aborted; }
     catch { return false; }
+  }
+  #waiting() { return [...this.sessions].filter(s => s.pending && !s.closed); }
+  // An Enrich turn is handed over when the Curate lane waits and the turn is due.
+  #handover(s) {
+    return {
+      competing: this.#waiting().some(w => w.key === s.key && w.lane === 'curate'),
+      due: s.calls >= ENRICH_TURN_CALLS || this.now() - s.since >= ENRICH_TURN_MS,
+    };
   }
   #resource(s) {
     let resource = this.resources.get(s.key);
@@ -123,12 +142,11 @@ export class AiRequestScheduler {
     for (const s of this.sessions) if (!s.active && !this.#eligible(s)) {
       s.closed = true; this.#rejectPending(s); this.#release(s);
     }
-    const waiting = () => [...this.sessions].filter(s => s.pending && !s.closed);
-    for (const [key, r] of this.resources) {
+    const waiting = () => this.#waiting();
+    for (const r of this.resources.values()) {
       const s = r.owner;
       if (!s || s.lane !== 'enrich') continue;
-      const competing = waiting().some(w => w.key === key && w.lane === 'curate');
-      const due = s.calls >= ENRICH_TURN_CALLS || this.now() - s.since >= ENRICH_TURN_MS;
+      const { competing, due } = this.#handover(s);
       if (!s.active && competing && due) this.#release(s);
       else if (competing && !due && s.timer === null) {
         s.timer = this.setTimer(() => { s.timer = null; this.#wake(); }, Math.max(0, ENRICH_TURN_MS - (this.now() - s.since)));

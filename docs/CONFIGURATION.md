@@ -11,9 +11,9 @@ data paths, and `APP_PASSWORD` are deliberately environment-only.
 ### Settings map
 
 - **Server** owns the Immich connection.
-- **AI Providers** owns reusable provider credentials, endpoints, and
-  provider-default model identifiers, separated into Local Models and Cloud
-  Models.
+- **AI Providers** owns reusable provider credentials, endpoints,
+  provider-default model identifiers, and **AI requests at once** for Enrich,
+  separated into Local Models and Cloud Models.
 - The **Enrich page** chooses the active provider and profile for new runs.
   **Settings → Enrich** owns processing behavior, Daily Enrich,
   history retention, and the shared live Curate review
@@ -143,6 +143,11 @@ defaults. `TAXONOMY_PATH` and `PROMPTS_DIR` are intentional exceptions: a
 custom container path is meaningless without a matching bind mount, so add
 both the mount and the environment override to Compose when using custom
 files.
+
+**AI requests at once** has no environment variable. Set it per provider under
+Settings → AI Providers: a whole number from 1 to 16, 1 by default. It applies
+to Enrich only, from the next run on. See
+[Sending several photos at once](ENRICH.md#sending-several-photos-at-once).
 
 | Variable | Default | Notes |
 | --- | --- | --- |

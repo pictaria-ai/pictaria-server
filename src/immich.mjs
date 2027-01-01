@@ -12,7 +12,7 @@ import { UpstreamPaginationError, createTraversalBudget, parseProgressingPage } 
 // Original files are legitimately large (a RAW-derived JPEG can run tens of
 // MB), so original requests get a higher ceiling than the 32MB default that
 // bounds JSON and thumbnail responses.
-const ORIGINAL_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+export const ORIGINAL_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 // A real Immich error payload is a short JSON message; anything bigger is a
 // misrouted endpoint or a proxy error page, and it must not buffer unbounded

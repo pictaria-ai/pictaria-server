@@ -138,7 +138,7 @@ test('v10 settings migrate without altering existing selections or adding a Clau
     enrich: { veniceModel: 'existing-model', defaultProvider: 'venice' }, curate: { refereeProvider: 'cloud_openai' }, voice: { proseProvider: 'local_ollama' } };
   const before = structuredClone(legacy);
   const result = migrateSettingsState(legacy);
-  assert.equal(result.state.version, 12);
+  assert.equal(result.state.version, 13);
   for (const section of ['server', 'enrich', 'curate', 'voice']) assert.deepEqual(result.state[section], before[section]);
   assert.deepEqual(legacy, before);
   assert.throws(() => migrateSettingsState({ version: SETTINGS_VERSION + 1 }), /newer than/);
@@ -266,7 +266,7 @@ test('an existing settings file is loaded without being rewritten or gaining a s
   const dir = mkdtempSync(join(tmpdir(), 'pictaria-settings-'));
   try {
     const path = join(dir, 'settings.json');
-    const original = '{"version":12,"credentialBindings":{},"voice":{"openAiTtsVoice":"ash"}}\n';
+    const original = `{"version":${SETTINGS_VERSION},"credentialBindings":{},"voice":{"openAiTtsVoice":"ash"}}\n`;
     writeFileSync(path, original, { mode: 0o600 });
 
     const config = makeConfig();
@@ -1362,8 +1362,8 @@ test('unknown same-version fields fail with downgrade-safe guidance', () => {
   );
 });
 
-test('the persisted settings contract matches the frozen version 12 snapshot', () => {
-  const expected = JSON.parse(readFileSync(new URL('./fixtures/upgrades/settings-contract-v12.json', import.meta.url), 'utf8'));
+test('the persisted settings contract matches the frozen version 13 snapshot', () => {
+  const expected = JSON.parse(readFileSync(new URL('./fixtures/upgrades/settings-contract-v13.json', import.meta.url), 'utf8'));
   assert.deepEqual(settingsContract(), expected);
 });
 
@@ -1433,7 +1433,7 @@ test('only historical settings formats accept retired fields and only with their
       const state = (version, v = value) => ({ version, credentialBindings: {}, [section]: { [key]: v } });
       for (let version = since; version <= 11; version++) {
         const migrated = migrateSettingsState(state(version)).state;
-        assert.equal(migrated.version, 12);
+        assert.equal(migrated.version, 13);
         assert.equal(Object.hasOwn(migrated[section], key), false);
         assert.throws(() => migrateSettingsState(state(version, 1)));
       }
@@ -1474,4 +1474,58 @@ test('no legacy preference or retired environment value opts an installation int
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+const REQUEST_LIMITS = { lmStudioRequestLimit: 'local_lmstudio', openAiCompatibleRequestLimit: 'openai_compatible', ollamaLocalRequestLimit: 'local_ollama',
+  ollamaRequestLimit: 'cloud_ollama', openAiRequestLimit: 'cloud_openai', openRouterRequestLimit: 'openrouter', veniceRequestLimit: 'venice',
+  anthropicRequestLimit: 'cloud_anthropic' };
+
+test('each AI provider has its own number of requests at once: 1 to 16, 1 when absent', () => {
+  withStore((store, config) => {
+    const limits = () => Object.fromEntries(Object.values(REQUEST_LIMITS).map(name => [name, config.providers[name].requestLimit]));
+    const ones = Object.fromEntries(Object.values(REQUEST_LIMITS).map(name => [name, 1]));
+    assert.deepEqual(limits(), ones);
+    for (const [key, provider] of Object.entries(REQUEST_LIMITS)) {
+      assert.equal(store.describe().enrich[key].value, 1);
+      assert.equal(store.describe().enrich[key].source, 'default');
+      for (const value of [1, 2, 16, '8']) {
+        store.update({ enrich: { [key]: value } });
+        assert.deepEqual(limits(), { ...ones, [provider]: Number(value) });
+        assert.equal(store.describe().enrich[key].value, Number(value));
+      }
+      for (const value of [0, -1, 17, 1.5, '1.5', '', 'many', NaN, Infinity, {}]) {
+        assert.throws(() => store.update({ enrich: { [key]: value } }), SettingsError);
+        assert.equal(config.providers[provider].requestLimit, 8, 'a refused number changes nothing');
+      }
+      store.update({ enrich: { [key]: null } });
+      assert.deepEqual(limits(), ones);
+      assert.equal(Object.hasOwn(store.overrides.enrich, key), false);
+    }
+  });
+});
+
+test('version 12 migrates to 13 without inventing a number of AI requests, and a bad stored number is refused', () => {
+  const state = { version: 12, credentialBindings: {}, enrich: { defaultProvider: 'venice' } };
+  const migrated = migrateSettingsState(state);
+  assert.deepEqual(migrated.state, { ...state, version: 13 });
+  assert.equal(migrated.migrated, true);
+  for (const value of ['4', 0, 17, 2.5, null, true]) {
+    assert.throws(() => migrateSettingsState({ version: 13, credentialBindings: {}, enrich: { veniceRequestLimit: value } }),
+      error => /veniceRequestLimit/.test(error.message));
+  }
+});
+
+test('no environment variable sets the number of AI requests', async () => {
+  const { loadConfig } = await import('../src/config.mjs');
+  const names = Object.keys(REQUEST_LIMITS).map(key => key.replace(/[A-Z]/g, letter => `_${letter}`).toUpperCase());
+  const env = Object.fromEntries(names.map(name => [name, '9']));
+  const dir = mkdtempSync(join(tmpdir(), 'settings-limit-'));
+  try {
+    const config = loadConfig(env);
+    const store = new SettingsStore({ filePath: join(dir, 'settings.json'), config, env }).load();
+    for (const [key, provider] of Object.entries(REQUEST_LIMITS)) {
+      assert.equal(config.providers[provider].requestLimit, 1);
+      assert.equal(store.describe().enrich[key].source, 'default');
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

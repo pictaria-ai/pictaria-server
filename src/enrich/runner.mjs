@@ -1,4 +1,8 @@
 import { AiConnectionPaused } from '../ai/connections.mjs';
+import { RequestGate } from '../ai/requestGate.mjs';
+import { DEFAULT_MAX_RESPONSE_BYTES } from '../fetchWithTimeout.mjs';
+import { ImageRoom } from './imageRoom.mjs';
+import { stoppedMessage } from './requestLimitText.mjs';
 import { timingErrorKind } from './timing.mjs';
 import { beginPhotoWrite } from './photoWriters.mjs';
 import { EnrichDiscovery } from './discovery.mjs';
@@ -9,7 +13,7 @@ import { OutputValidationError, validateAiOutput } from './schema.mjs';
 import { captureClient, captureRunConfiguration } from './runConfiguration.mjs';
 export { buildUserPrompt } from './runConfiguration.mjs';
 import { mapOutputToTags } from './mapTags.mjs';
-import { ImmichClient, ImmichApiError, tagId, tagValue } from '../immich.mjs';
+import { ImmichClient, ImmichApiError, ORIGINAL_MAX_RESPONSE_BYTES, tagId, tagValue } from '../immich.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 import { createTraversalBudget } from '../pagination.mjs';
 
@@ -163,7 +167,7 @@ export async function analyzeWithValidationRetry(provider, image, {
         };
         const request = () => {
           if (shouldStop() || signal?.aborted) throw new RetryWaitCancelledError();
-          return photoTiming ? photoTiming.analyze(analyze) : analyze();
+          return photoTiming ? photoTiming.analyze(analyze, aiConnections?.onStatus) : analyze();
         };
         return await (aiSession ? aiSession.run(request) : request());
       } catch (error) {
@@ -249,6 +253,8 @@ async function executeBatch({
   timingSession,
   aiSession = null,
   aiConnections = null,
+  requestLimit = 1,
+  onRequestGate = () => {},
 }) {
   immich = captureClient(immich);
   if (provider) provider = captureClient(provider);
@@ -294,11 +300,15 @@ async function executeBatch({
     timingSession.id ??= repo.timings?.startRun(configuration) ?? null;
   }
 
+  let gate = null;
+  // Above 1 another photo can end the run while this one is looked up.
+  const ended = () => shouldStop() || gate?.closed === true;
+
   // A budgeted whole-library sweep uses a durable inventory. Explicit offsets,
   // metadata-only CLI scans, and custom list-only adapters retain their bounded
   // window semantics; targeted queue/retry runs keep their existing path.
   const discovery = !assetIds && !skipAi && offset === 0 && maxAnalyzed !== null && immich instanceof ImmichClient
-    ? new EnrichDiscovery(repo, immich, { shouldStop, log, maxValidations: Math.max(10000, maxAnalyzed + 1000) }) : null;
+    ? new EnrichDiscovery(repo, immich, { shouldStop: ended, log, maxValidations: Math.max(10000, maxAnalyzed + 1000) }) : null;
   timingSession.discovery = discovery;
   if (discovery) await discovery.prepare();
 
@@ -343,10 +353,10 @@ async function executeBatch({
       // the retry strip; upsertAsset un-stamps any photo that reappears.
       repo.markAssetsMissing(targeted.missingIds);
     } else {
-      if (shouldStop()) return { assets: [], fetchedCount: 0, stopped: true };
+      if (ended()) return { assets: [], fetchedCount: 0, stopped: true };
       traversal.beginPage();
       fetched = await chargeImmichFetch(
-        () => immich.listImageAssets({ limit, offset: windowOffset, shouldStop }),
+        () => immich.listImageAssets({ limit, offset: windowOffset, shouldStop: ended }),
       );
       traversal.recordItems(fetched.length);
       log(`fetched ${fetched.length} image assets starting at offset ${windowOffset}`);
@@ -359,7 +369,7 @@ async function executeBatch({
     for (const asset of uniqueAssets) {
       repo.upsertAsset(asset);
     }
-    return { assets: uniqueAssets, fetchedCount: fetched.length, stopped: shouldStop() };
+    return { assets: uniqueAssets, fetchedCount: fetched.length, stopped: ended() };
   };
 
   let windowOffset = offset;
@@ -388,6 +398,10 @@ async function executeBatch({
   // success proves recovery and re-enables the polite retry policy.
   let exhaustedOverloadPhotos = 0;
   let overloadRetriesSuppressed = false;
+  const stopEarly = (message) => {
+    if (!stopped) log(message);
+    stopped = true;
+  };
   const noteProviderResponse = () => {
     if (overloadRetriesSuppressed) {
       log('provider responded — overload retries re-enabled');
@@ -396,240 +410,313 @@ async function executeBatch({
     overloadRetriesSuppressed = false;
   };
 
-  while (true) {
-    const scanTotal = discovery ? maxAnalyzed : scanned + assets.length;
-    for (const [index, asset] of assets.entries()) {
-      if (shouldStop()) {
-        log('stopping early: cancellation requested');
-        stopped = true;
-        break;
-      }
-      const assetId = asset.id;
-      const position = `[${scanned + index + 1}/${scanTotal}]`;
+  // Above 1, this one object decides when a photo may send its request. At 1
+  // there is none, and each photo uses the scheduler session by itself.
+  gate = requestLimit > 1 && aiSession && aiConnections
+    ? new RequestGate({ session: aiSession, connections: aiConnections, provider, limit: requestLimit }) : null;
+  const room = gate ? new ImageRoom(Math.min(provider.maxImageBytes ?? Infinity,
+    imageSource === 'original' ? ORIGINAL_MAX_RESPONSE_BYTES : DEFAULT_MAX_RESPONSE_BYTES)) : null;
+  if (gate) {
+    onRequestGate(gate);
+    signal?.addEventListener('abort', () => gate.close(), { once: true });
+    if (signal?.aborted) gate.close();
+  }
 
-      if (skipAnySuccessful && repo.hasAnySuccessfulRun(assetId)) {
-        counters.skippedSuccessful += 1;
-        recordSkip('already_succeeded');
-        // Explicit targeted selections may still send existing results to Curate.
-        if (assetIds && listForReview) listedForReview += repo.reviewListAdd([assetId], 'enrich');
-        continue;
-      }
-      if (!reprocess && repo.hasSuccessfulRun({ assetId, ...runKey })) {
-        counters.skippedSuccessful += 1;
-        recordSkip('already_succeeded');
-        if (assetIds && listForReview) listedForReview += repo.reviewListAdd([assetId], 'enrich');
-        continue;
-      }
-      // A human discard is unconditional — it holds even for retry runs
-      // and reprocessing; Restore is the one door back in.
-      if (repo.isAssetDiscarded(assetId)) {
-        counters.skippedDiscarded += 1;
-        recordSkip('human_discard');
-        log(`${position} skipping ${assetId}; discarded from enrichment`);
-        continue;
-      }
-      if (
-        !reprocess &&
-        maxFailuresPerAsset > 0 &&
-        repo.failureCount({ assetId, ...runKey }) >= maxFailuresPerAsset
-      ) {
-        counters.skippedFailureLimit += 1;
-        recordSkip('failure_limit');
-        log(`${position} skipping ${assetId}; reached ${maxFailuresPerAsset} failed run(s)`);
-        continue;
-      }
-      if (maxAnalyzed !== null && analyzed >= maxAnalyzed) {
-        log(`stopped after ${analyzed} analyzed asset(s)`);
-        stopped = true;
-        break;
-      }
-
-      const photoTiming = repo.timings?.startPhoto(timingSession.id, assetId);
-      let photoOutcome = 'failed';
-      let photoErrorKind = null;
-      let processingRunId = null;
-      let stage = 'download';
-      analyzed += 1;
-      counters.analyzed += 1;
-      log(`${position} analyzing ${assetId}`);
-      const overloadRetryLimit = overloadRetriesSuppressed ? 0 : PROVIDER_OVERLOAD_RETRY_LIMIT;
-      try {
-        let image;
-        // Preserve the existing original → preview fallback. A provider with
-        // a tighter image-byte ceiling also bounds previews and may degrade
-        // once more to thumbnail, before any paid request is made.
-        const sources = imageSource === 'original' ? ['original', 'preview'] : [imageSource];
-        if (provider.maxImageBytes && imageSource !== 'thumbnail') sources.push('thumbnail');
-        for (const [rung, source] of sources.entries()) {
-          if (shouldStop()) break;
-          try {
-            image = await fetchImage(immich, assetId, source, { maxBytes: provider.maxImageBytes ?? null });
-            break;
-          } catch (fetchError) {
-            // Size alone should not consume an allowance when a smaller
-            // rendition is available. Never retry other download failures.
-            const next = sources[rung + 1];
-            if (fetchError?.name !== 'ResponseTooLargeError' || !next) throw fetchError;
-            log(`${position} ${source} for ${assetId} exceeds the download cap; using ${next}`);
-          }
-        }
-        // Immich calls do not yet take the run's abort signal. If Cancel
-        // arrived while the image was downloading, stop here rather than
-        // manufacturing a provider cancellation for a request never sent.
+  // The one place that picks photos. Every worker asks this generator, and a
+  // generator answers one call at a time, so no photo is handed out twice.
+  async function* selectPhotos() {
+    while (true) {
+      const scanTotal = discovery ? maxAnalyzed : scanned + assets.length;
+      for (const [index, asset] of assets.entries()) {
         if (shouldStop()) {
-          photoOutcome = 'cancelled';
-          log('stopping early: cancellation requested after image download');
+          log('stopping early: cancellation requested');
           stopped = true;
           break;
         }
-        stage = 'provider';
-        const { normalized, decisions, retryCount } = await analyzeWithValidationRetry(
-          provider,
-          { data: image.data, mimeType: image.contentType, assetId },
-          {
-            systemPrompt,
-            userPrompt,
-            jsonSchema,
-            taxonomy,
-            log,
-            shouldStop,
-            retrySleep,
-            overloadRetryLimit,
-            onProviderResponse: noteProviderResponse,
-            signal,
-            photoTiming,
-            aiSession,
-            aiConnections,
-          },
-        );
-        // One transaction: a run may never read as 'succeeded' without its
-        // tags, caption index, review listing, and caption-writeback marker.
-        // A failure at any write rolls the whole asset back to unprocessed.
-        stage = 'persistence';
-        listedForReview += repo.transaction(() => {
-          processingRunId = repo.recordProcessingRun({
-            assetId,
-            ...runKey,
-            status: 'succeeded',
-            normalizedOutput: normalized,
-          });
-          repo.replaceAssetTags({
-            assetId,
-            decisions,
-            model: provider.modelName,
-            taxonomyVersion: taxonomy.version,
-          });
-          if (syncAiTags) repo.aiTagSync.enqueue(assetId, processingRunId);
-          let listed = 0;
-          if (listForReview) {
-            // "Send to Curate" on: each photo joins the review queue as it
-            // finishes, so Curate fills while a long run is still going. Only
-            // enriched photos are ever listed — failures stay with the queue
-            // item and re-enter when a later run enriches them.
-            listed = repo.reviewListAdd([assetId], 'enrich');
-          }
-          if (captionWriteback && typeof normalized.caption === 'string' && normalized.caption.trim()) {
-            repo.captionWritebackEnqueue([assetId]);
-          }
-          return listed;
-        });
-        if (syncAiTags) {
-          // Waking is best effort; the durable worker also polls after restart.
-          try { onTagsQueued(); } catch {}
-          log('  AI tags queued for Immich');
+        const assetId = asset.id;
+        const position = `[${scanned + index + 1}/${scanTotal}]`;
+
+        if (skipAnySuccessful && repo.hasAnySuccessfulRun(assetId)) {
+          counters.skippedSuccessful += 1;
+          recordSkip('already_succeeded');
+          // Explicit targeted selections may still send existing results to Curate.
+          if (assetIds && listForReview) listedForReview += repo.reviewListAdd([assetId], 'enrich');
+          continue;
         }
-        photoOutcome = 'succeeded';
-        assetDecisions[assetId] = decisions;
-        counters.succeeded += 1;
-        counters.retried += retryCount;
-        log(`  tags: ${decisions.map((decision) => decision.tag).join(', ') || '(none)'}`);
-        log(`  caption: ${typeof normalized.caption === 'string' && normalized.caption ? normalized.caption : '(none)'}`);
-      } catch (error) {
-        photoErrorKind = stage === 'provider' ? timingErrorKind(error) : `${stage}_error`;
-        if (error?.cancelled || error instanceof RetryWaitCancelledError) photoOutcome = 'cancelled';
-        if (error instanceof RetryWaitCancelledError || error?.code === 'ai_schedule_cancelled') {
-          log(error?.code === 'ai_schedule_cancelled'
-            ? 'stopping early: cancellation requested while waiting for an AI turn'
-            : 'stopping early: cancellation requested during provider retry wait');
+        if (!reprocess && repo.hasSuccessfulRun({ assetId, ...runKey })) {
+          counters.skippedSuccessful += 1;
+          recordSkip('already_succeeded');
+          if (assetIds && listForReview) listedForReview += repo.reviewListAdd([assetId], 'enrich');
+          continue;
+        }
+        // A human discard is unconditional — it holds even for retry runs
+        // and reprocessing; Restore is the one door back in.
+        if (repo.isAssetDiscarded(assetId)) {
+          counters.skippedDiscarded += 1;
+          recordSkip('human_discard');
+          log(`${position} skipping ${assetId}; discarded from enrichment`);
+          continue;
+        }
+        if (
+          !reprocess &&
+          maxFailuresPerAsset > 0 &&
+          repo.failureCount({ assetId, ...runKey }) >= maxFailuresPerAsset
+        ) {
+          counters.skippedFailureLimit += 1;
+          recordSkip('failure_limit');
+          log(`${position} skipping ${assetId}; reached ${maxFailuresPerAsset} failed run(s)`);
+          continue;
+        }
+        if (maxAnalyzed !== null && analyzed >= maxAnalyzed) {
+          log(`stopped after ${analyzed} analyzed asset(s)`);
           stopped = true;
           break;
         }
-        // Denied work was never submitted. Keep it queued without a failed-photo strike.
-        if (error instanceof AiConnectionPaused) throw error;
-        const cancelledMidRequest = error?.name === 'ProviderRequestError' && error.cancelled === true;
-        if (overloadRetryLimit > 0 && isRetryableProviderOverload(error)) {
-          exhaustedOverloadPhotos += 1;
-          if (exhaustedOverloadPhotos >= PROVIDER_OVERLOAD_EXHAUSTION_LIMIT) {
-            overloadRetriesSuppressed = true;
-            log(
-              `provider remained overloaded after retries on ${exhaustedOverloadPhotos} photos — `
-              + 'skipping further overload waits until a request succeeds',
-            );
-          }
+
+        analyzed += 1;
+        yield { assetId, position };
+        if (stopped) break;
+      }
+      scanned += assets.length;
+
+      // A window is only a page of the scan, not the unit of work: while an
+      // analysis budget remains unfilled, keep fetching the next window. Without
+      // a budget (or with targeted assetIds), one window is the whole request.
+      if (stopped || window.stopped || assetIds || maxAnalyzed === null || analyzed >= maxAnalyzed) {
+        break;
+      }
+      if (!discovery && window.fetchedCount < limit) {
+        log(`no more assets to scan; analyzed ${analyzed} of ${maxAnalyzed} requested`);
+        break;
+      }
+      windowOffset += window.fetchedCount;
+      window = await fetchWindow(windowOffset);
+      assets = window.assets;
+      if (window.fetchedCount === 0) {
+        if (!gate?.closed) log(`no more assets to scan; analyzed ${analyzed} of ${maxAnalyzed} requested`);
+        break;
+      }
+    }
+  }
+
+  const processPhoto = async ({ assetId, position }, space) => {
+    const seat = gate?.seat();
+    // Results of several photos mix in the log, so each says which it is.
+    const which = gate ? ` ${position}` : '';
+    const photoTiming = repo.timings?.startPhoto(timingSession.id, assetId);
+    let photoOutcome = 'failed';
+    let photoErrorKind = null;
+    let processingRunId = null;
+    let stage = 'download';
+    counters.analyzed += 1;
+    log(`${position} analyzing ${assetId}`);
+    // Above 1 a refused request ends the run instead of waiting.
+    const overloadRetryLimit = gate || overloadRetriesSuppressed ? 0 : PROVIDER_OVERLOAD_RETRY_LIMIT;
+    try {
+      let image;
+      // Preserve the existing original → preview fallback. A provider with
+      // a tighter image-byte ceiling also bounds previews and may degrade
+      // once more to thumbnail, before any paid request is made.
+      const sources = imageSource === 'original' ? ['original', 'preview'] : [imageSource];
+      if (provider.maxImageBytes && imageSource !== 'thumbnail') sources.push('thumbnail');
+      for (const [rung, source] of sources.entries()) {
+        if (shouldStop()) break;
+        try {
+          image = await fetchImage(immich, assetId, source, {
+            maxBytes: provider.maxImageBytes ?? null, signal: gate ? signal : null,
+          });
+          break;
+        } catch (fetchError) {
+          // Size alone should not consume an allowance when a smaller
+          // rendition is available. Never retry other download failures.
+          const next = sources[rung + 1];
+          if (fetchError?.name !== 'ResponseTooLargeError' || !next) throw fetchError;
+          log(`${position} ${source} for ${assetId} exceeds the download cap; using ${next}`);
         }
-        const infrastructure = isInfrastructureFailure(error)
-          || (stage === 'provider' && aiConnections && ['paused', 'cooldown'].includes(aiConnections.status(provider).state));
-        const diagnostic = sanitizeDiagnostic(error instanceof Error ? error.message : error, {
-          secrets: diagnosticSecrets,
-        });
+      }
+      space?.loaded(image?.data.length);
+      // At a limit of 1 the download does not take the run's abort signal. If
+      // Cancel arrived while the image was downloading, stop here rather than
+      // manufacturing a provider cancellation for a request never sent.
+      if (shouldStop()) {
+        photoOutcome = 'cancelled';
+        stopEarly('stopping early: cancellation requested after image download');
+        return;
+      }
+      stage = 'provider';
+      const { normalized, decisions, retryCount } = await analyzeWithValidationRetry(
+        provider,
+        { data: image.data, mimeType: image.contentType, assetId },
+        {
+          systemPrompt,
+          userPrompt,
+          jsonSchema,
+          taxonomy,
+          log: gate ? message => log(`  ${message}${which}`) : log,
+          shouldStop,
+          retrySleep,
+          overloadRetryLimit,
+          onProviderResponse: noteProviderResponse,
+          signal,
+          photoTiming,
+          aiSession: seat?.session ?? aiSession,
+          aiConnections: seat?.connections ?? aiConnections,
+        },
+      );
+      // One transaction: a run may never read as 'succeeded' without its
+      // tags, caption index, review listing, and caption-writeback marker.
+      // A failure at any write rolls the whole asset back to unprocessed.
+      stage = 'persistence';
+      listedForReview += repo.transaction(() => {
         processingRunId = repo.recordProcessingRun({
           assetId,
           ...runKey,
-          status: infrastructure ? 'failed_infra' : 'failed',
-          error: diagnostic,
+          status: 'succeeded',
+          normalizedOutput: normalized,
         });
-        counters.failed += 1;
-        if (infrastructure) {
-          infraFailed += 1;
+        repo.replaceAssetTags({
+          assetId,
+          decisions,
+          model: provider.modelName,
+          taxonomyVersion: taxonomy.version,
+        });
+        if (syncAiTags) repo.aiTagSync.enqueue(assetId, processingRunId);
+        let listed = 0;
+        if (listForReview) {
+          // "Send to Curate" on: each photo joins the review queue as it
+          // finishes, so Curate fills while a long run is still going. Only
+          // enriched photos are ever listed — failures stay with the queue
+          // item and re-enter when a later run enriches them.
+          listed = repo.reviewListAdd([assetId], 'enrich');
         }
-        if (cancelledMidRequest) {
-          log(`${position} cancelled mid-request; photo will retry next run`);
-          stopped = true;
-          break;
+        if (captionWriteback && typeof normalized.caption === 'string' && normalized.caption.trim()) {
+          repo.captionWritebackEnqueue([assetId]);
         }
-        log(`  failed: ${diagnostic}`);
-        // A shared connection failure stops the run, retaining its queue item.
-        // Do not discover a dead provider again on each remaining photo.
-        if (stage === 'provider' && aiConnections) aiConnections.assertAvailable(provider);
-        // Every photo failing from the start means the provider is down or
-        // misconfigured, not that the photos are hard — stop before burning
-        // a per-asset failure strike on the whole slice. A retry batch is
-        // known-hard photos, so content failures are the expected outcome
-        // there: in retry mode only infrastructure failures (unreachable,
-        // 5xx) count toward the abort, keeping dead-provider protection
-        // without tripping on the photos being themselves.
-        const abortFailures = retryFailureLimited ? infraFailed : counters.failed;
-        if (counters.succeeded === 0 && abortFailures >= PROVIDER_DOWN_FAILURE_LIMIT) {
-          throw new Error(
-            `the first ${counters.failed} photos all failed — the provider looks unreachable or misconfigured `
-            + `(last error: ${diagnostic}). `
-            + 'Nothing succeeded, so the job can simply be run again once the provider is back.',
+        return listed;
+      });
+      if (syncAiTags) {
+        // Waking is best effort; the durable worker also polls after restart.
+        try { onTagsQueued(); } catch {}
+        log('  AI tags queued for Immich');
+      }
+      photoOutcome = 'succeeded';
+      assetDecisions[assetId] = decisions;
+      counters.succeeded += 1;
+      counters.retried += retryCount;
+      log(`  tags${which}: ${decisions.map((decision) => decision.tag).join(', ') || '(none)'}`);
+      log(`  caption${which}: ${typeof normalized.caption === 'string' && normalized.caption ? normalized.caption : '(none)'}`);
+    } catch (error) {
+      // Above 1 a photo can be left unsent because another one stopped the
+      // run, and Cancel ends a download. Neither is a failed photo.
+      if (gate && (error?.code === 'ai_schedule_cancelled' ? !shouldStop() : stage === 'download' && signal?.aborted)) {
+        photoOutcome = 'cancelled';
+        stopped = true;
+        return;
+      }
+      photoErrorKind = stage === 'provider' ? timingErrorKind(error) : `${stage}_error`;
+      if (error?.cancelled || error instanceof RetryWaitCancelledError) photoOutcome = 'cancelled';
+      if (error instanceof RetryWaitCancelledError || error?.code === 'ai_schedule_cancelled') {
+        stopEarly(error?.code === 'ai_schedule_cancelled'
+          ? 'stopping early: cancellation requested while waiting for an AI turn'
+          : 'stopping early: cancellation requested during provider retry wait');
+        return;
+      }
+      // Denied work was never submitted. Keep it queued without a failed-photo strike.
+      if (error instanceof AiConnectionPaused) throw error;
+      const cancelledMidRequest = error?.name === 'ProviderRequestError' && error.cancelled === true;
+      if (overloadRetryLimit > 0 && isRetryableProviderOverload(error)) {
+        exhaustedOverloadPhotos += 1;
+        if (exhaustedOverloadPhotos >= PROVIDER_OVERLOAD_EXHAUSTION_LIMIT) {
+          overloadRetriesSuppressed = true;
+          log(
+            `provider remained overloaded after retries on ${exhaustedOverloadPhotos} photos — `
+            + 'skipping further overload waits until a request succeeds',
           );
         }
-      } finally {
-        photoTiming?.finish(photoOutcome, photoErrorKind, processingRunId ?? null);
       }
+      const infrastructure = isInfrastructureFailure(error)
+        || (stage === 'provider' && aiConnections && (seat ? seat.problem() !== null
+          : ['paused', 'cooldown'].includes(aiConnections.status(provider).state)));
+      const diagnostic = sanitizeDiagnostic(error instanceof Error ? error.message : error, {
+        secrets: diagnosticSecrets,
+      });
+      processingRunId = repo.recordProcessingRun({
+        assetId,
+        ...runKey,
+        status: infrastructure ? 'failed_infra' : 'failed',
+        error: diagnostic,
+      });
+      counters.failed += 1;
+      if (infrastructure) {
+        infraFailed += 1;
+      }
+      if (cancelledMidRequest) {
+        log(`${position} cancelled mid-request; photo will retry next run`);
+        stopped = true;
+        return;
+      }
+      log(`  failed${which}: ${diagnostic}`);
+      // A shared connection failure stops the run, retaining its queue item.
+      // Do not discover a dead provider again on each remaining photo.
+      // Above 1 the stored problem decides, not the clock: a short wait can
+      // run out while the other open requests finish.
+      if (seat) { if (seat.problem()) throw new AiConnectionPaused(seat.problem()); }
+      else if (stage === 'provider' && aiConnections) aiConnections.assertAvailable(provider);
+      // Every photo failing from the start means the provider is down or
+      // misconfigured, not that the photos are hard — stop before burning
+      // a per-asset failure strike on the whole slice. A retry batch is
+      // known-hard photos, so content failures are the expected outcome
+      // there: in retry mode only infrastructure failures (unreachable,
+      // 5xx) count toward the abort, keeping dead-provider protection
+      // without tripping on the photos being themselves.
+      const abortFailures = retryFailureLimited ? infraFailed : counters.failed;
+      if (counters.succeeded === 0 && abortFailures >= PROVIDER_DOWN_FAILURE_LIMIT) {
+        throw new Error(
+          `the first ${counters.failed} photos all failed — the provider looks unreachable or misconfigured `
+          + `(last error: ${diagnostic}). `
+          + 'Nothing succeeded, so the job can simply be run again once the provider is back.',
+        );
+      }
+    } finally {
+      photoTiming?.finish(photoOutcome, photoErrorKind, processingRunId ?? null);
     }
-    scanned += assets.length;
+  };
 
-    // A window is only a page of the scan, not the unit of work: while an
-    // analysis budget remains unfilled, keep fetching the next window. Without
-    // a budget (or with targeted assetIds), one window is the whole request.
-    if (stopped || window.stopped || assetIds || maxAnalyzed === null || analyzed >= maxAnalyzed) {
-      break;
+  // One photo at a time until the first success, so an unreachable provider
+  // costs no more than before. Then as many workers as the limit allows.
+  const photos = selectPhotos();
+  const workers = [];
+  let fatal = null;
+  const work = async () => {
+    try {
+      while (!stopped && !fatal) {
+        const space = await room?.enter();
+        try {
+          const next = stopped || fatal ? { done: true } : await photos.next();
+          // The run may have ended while the next photo was looked up.
+          if (next.done || stopped || fatal) return;
+          await processPhoto(next.value, space);
+        } finally { space?.leave(); }
+        while (gate && counters.succeeded > 0 && !stopped && !fatal && workers.length < requestLimit) workers.push(work());
+      }
+    } catch (error) {
+      fatal ??= error;
+      gate?.close();
     }
-    if (!discovery && window.fetchedCount < limit) {
-      log(`no more assets to scan; analyzed ${analyzed} of ${maxAnalyzed} requested`);
-      break;
-    }
-    windowOffset += window.fetchedCount;
-    window = await fetchWindow(windowOffset);
-    assets = window.assets;
-    if (window.fetchedCount === 0) {
-      log(`no more assets to scan; analyzed ${analyzed} of ${maxAnalyzed} requested`);
-      break;
-    }
+  };
+  workers.push(work());
+  for (const worker of workers) await worker;
+  gate?.close();
+  // Requests that were still open may have met something worse than the
+  // problem that stopped the run, such as a rejected key.
+  if (fatal instanceof AiConnectionPaused && gate?.problem) {
+    // Name the number only when several requests were really open and one of
+    // them met the problem, not a connection check in between.
+    const several = gate.problem.state === 'cooldown' && gate.peak > 1 && !(gate.cause instanceof AiConnectionPaused);
+    fatal = new AiConnectionPaused(gate.problem, several ? stoppedMessage(provider.providerName, requestLimit, gate.cause) : undefined);
   }
+  fatal ??= gate?.fault ?? null;
+  if (fatal) throw fatal;
 
   if (!stopped && !window.stopped && analyzed === 0 && !counters.skippedFailureLimit && !counters.skippedDiscarded) {
     log(discovery ? 'No eligible photos found in the current inventory; periodic reconciliation checks for changes.' : 'No photos needed enrichment in the scanned selection.');

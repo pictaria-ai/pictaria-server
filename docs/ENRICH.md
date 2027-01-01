@@ -422,6 +422,36 @@ light even on remote links.
   than retrying automatically; after correcting the problem, start a manual
   run if you do not want to wait.
 
+### Sending several photos at once
+
+Enrich sends one photo at a time. To send more, raise **AI requests at once**
+for your provider under Settings → AI Providers. Each provider has its own
+number, from 1 to 16. A change applies to the next run.
+
+Pictaria cannot look up the best number for you. To find it:
+
+1. Check what your provider allows. See the list in
+   [Recommended AI models](RECOMMENDED-MODELS.md#ai-requests-at-once-what-each-provider-allows).
+2. Set 2 and run about 20 photos. Compare the time with a run of the same size
+   at 1.
+3. Raise the number while runs keep getting faster. Go back one step when they
+   stop.
+4. If runs time out or stop at a rate limit, lower it.
+
+**If the number is too high:** a local model server does not get faster, and
+photos that wait too long for an answer time out and stop the run. If a
+provider refuses a request, the run stops. Finished photos are kept. Run it
+again after the wait.
+
+**You may see fewer requests than your number.** Photos are loaded from Immich
+one at a time, so fast answers or slow downloads leave places free. With very
+large images, Pictaria also sends fewer at once to protect its memory. This
+matters most when Image source is **original**.
+
+**Connection checks** still take turns with Enrich. When it is their turn, they
+wait until every open Enrich request has finished, so they can wait longer than
+before. The Curate referee still starts only when no Enrich run is active.
+
 ### Library discovery and freshness
 
 The first budgeted sweep builds an Enrich-owned inventory in 1,000-record
@@ -783,6 +813,14 @@ in the standard SQLite backup and restore.
   Cancelling a recovery request, shutting down or restarting during recovery
   also starts the 15-minute cooldown, without refunding dispatched attempts.
 
+  With **AI requests at once** above 1, the same rules apply to the run as a
+  whole. The first photo goes alone until one succeeds. After a shared failure
+  nothing new is sent, and requests that are already open finish and are saved.
+  A 429/503 also stops the run, even when the wait is short. Refused photos can
+  run again. At 1, a run still waits up to five minutes and goes on by itself.
+  If a rejected key and a provider wait arrive together, the key can be
+  verified after the wait. A different key can be verified right away.
+
   Settings → AI Providers shows the pause reason and **Verify connection**.
   Cooldown messages in Settings and Enrich include the end time in your browser's
   local timezone.
@@ -1104,6 +1142,8 @@ inference inputs can share a group even if their name or review policy changed;
 the label/revision shown is from the most recent run. Run size and processing
 options do not fragment the comparison. They can affect real-world throughput
 and reliability, so use each run's saved settings when investigating a change.
+**AI requests at once** is one of these options. **View details** and **View run
+settings** name it for a run above 1.
 Unknown inference identity or missing job/host attribution stays isolated by
 run rather than implying equivalent setups.
 

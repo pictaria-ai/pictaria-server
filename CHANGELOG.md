@@ -5,6 +5,24 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ## Unreleased
 
+### Added
+
+- **Enrich can send several photos at once.** Each AI provider has its own
+  number, **AI requests at once**, under Settings → AI Providers. It goes from
+  1 to 16 and is 1 until you change it, which works exactly as before. Curate
+  and voice do not use it. See
+  [Sending several photos at once](docs/ENRICH.md#sending-several-photos-at-once)
+  (PIC-506).
+- Above 1, the Enrich page shows how many AI requests are in progress. If a
+  provider refuses a request, the run stops and the page says why (PIC-506).
+
+### Upgrade
+
+- Settings move from version 12 to 13 and saved state from version 30 to 31.
+  The Enrich database stays at schema 24. To return to 1.4.0,
+  [restore the complete pre-migration snapshot](docs/UPGRADING.md#ai-requests-at-once-unreleased).
+  This discards later Pictaria changes, including decisions (PIC-506).
+
 ## 1.4.0 - 2026-12-31
 
 ### Changed

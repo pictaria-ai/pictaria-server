@@ -28,6 +28,40 @@ CREATE TABLE IF NOT EXISTS curate_ai_backends (
 );
 `;
 
+// What one answer says about the connection. `row` is what was known before the
+// request: its state, its reason and whether it was a recovery request.
+function connectionOutcome(row, error, now) {
+  let state = 'ready', reason = null, retryAt = null;
+  if (error instanceof ProviderRequestError) {
+    if ([401, 403].includes(error.status)) { state = 'paused'; reason = 'auth'; }
+    else if (error.connectionReason === 'configuration' || [404, 405].includes(error.status)) { state = 'paused'; reason = 'configuration'; }
+    else if (error.invalidResponse) { /* Answer failure, not an outage. */ }
+    else if (error.cancelled) {
+      if (row.state === 'paused' && row.reason !== 'unavailable') {
+        state = 'paused'; reason = row.reason;
+      } else if (row.recovering) {
+        state = 'cooldown'; reason = 'interrupted';
+        retryAt = now + AI_RECOVERY_COOLDOWN_MS;
+      }
+    } else if (error.infrastructure) {
+      // A failed explicit verification cannot turn an unresolved auth,
+      // configuration or legacy interrupted pause into automatic work.
+      if (row.state === 'paused' && row.reason !== 'unavailable') {
+        state = 'paused'; reason = row.reason;
+      } else {
+        reason = 'unavailable'; state = 'cooldown';
+        retryAt = now + Math.max(row.recovering ? AI_RECOVERY_COOLDOWN_MS : AI_RECOVERY_DELAY_MS, error.retryAfterMs ?? 0);
+        if (!Number.isSafeInteger(retryAt)) { state = 'paused'; reason = 'configuration'; retryAt = null; }
+      }
+    }
+  } else if (error) {
+    // Unknown transport/programming failure: do not walk the queue to find
+    // out whether it is global. Correct the adapter/configuration first.
+    state = 'paused'; reason = 'configuration';
+  }
+  return { state, reason, retryAt };
+}
+
 export class ProviderLimits {
   constructor(repo, { now = Date.now } = {}) { this.repo = repo; this.now = now; }
 
@@ -42,7 +76,8 @@ export class ProviderLimits {
       const retryAt = row.retry_at ?? row.updated_ms + AI_RECOVERY_COOLDOWN_MS;
       return { state: this.now() < retryAt ? 'cooldown' : 'recovery-ready', reason: row.reason, retryAt };
     }
-    return { state: row.state, reason: row.reason };
+    // Several requests at once can leave a pause together with a wait.
+    return { state: row.state, reason: row.reason, ...(row.retry_at > this.now() ? { retryAt: row.retry_at } : {}) };
   }
 
   // Verification is deliberate; it may cross a terminal pause, never an active
@@ -51,7 +86,7 @@ export class ProviderLimits {
     return this.repo.transaction(() => {
       const provider = this.providerStatus(backendKey);
       if (!['ready', 'recovery-ready'].includes(provider.state)
-          && !(verification && provider.state === 'paused')) return { state: `provider-${provider.state}` };
+          && !(verification && provider.state === 'paused' && !provider.retryAt)) return { state: `provider-${provider.state}` };
       const ticket = { state: 'started', backendKey, token: randomUUID() };
       this.#ownProvider(ticket, verification || provider.state === 'recovery-ready');
       return ticket;
@@ -72,42 +107,40 @@ export class ProviderLimits {
       const row = this.repo.db.prepare('SELECT state,reason,recovering FROM curate_ai_backends WHERE backend_key=? AND token=?')
         .get(ticket.backendKey, ticket.token);
       if (!row) return false;
-      let state = 'ready', reason = null, retryAt = null;
-      if (error instanceof ProviderRequestError) {
-        if ([401, 403].includes(error.status)) { state = 'paused'; reason = 'auth'; }
-        else if (error.connectionReason === 'configuration' || [404, 405].includes(error.status)) { state = 'paused'; reason = 'configuration'; }
-        else if (error.invalidResponse) { /* Answer failure, not an outage. */ }
-        else if (error.cancelled) {
-          if (row.state === 'paused' && row.reason !== 'unavailable') {
-            state = 'paused'; reason = row.reason;
-          } else if (row.recovering) {
-            state = 'cooldown'; reason = 'interrupted';
-            retryAt = this.now() + AI_RECOVERY_COOLDOWN_MS;
-          }
-        } else if (error.infrastructure) {
-          // A failed explicit verification cannot turn an unresolved auth,
-          // configuration or legacy interrupted pause into automatic work.
-          if (row.state === 'paused' && row.reason !== 'unavailable') {
-            state = 'paused'; reason = row.reason;
-          } else {
-            reason = 'unavailable'; state = 'cooldown';
-            retryAt = this.now() + Math.max(row.recovering ? AI_RECOVERY_COOLDOWN_MS : AI_RECOVERY_DELAY_MS, error.retryAfterMs ?? 0);
-            if (!Number.isSafeInteger(retryAt)) { state = 'paused'; reason = 'configuration'; retryAt = null; }
-          }
-        }
-      } else if (error) {
-        // Unknown transport/programming failure: do not walk the queue to find
-        // out whether it is global. Correct the adapter/configuration first.
-        state = 'paused'; reason = 'configuration';
-      }
+      const { state, reason, retryAt } = connectionOutcome(row, error, this.now());
       this.repo.db.prepare(`UPDATE curate_ai_backends SET state=?,reason=?,retry_at=?,token=NULL,recovering=0,updated_ms=?
         WHERE backend_key=? AND token=?`).run(state, reason, retryAt, this.now(), ticket.backendKey, ticket.token);
       return true;
     });
   }
 
+  // One ticket can cover several requests. Store each connection problem while
+  // the ticket is still out, and return it with release() after the last one.
+  // The stored state only gets worse: a pause stays and the latest deadline
+  // wins, so a late answer cannot hide an earlier problem. Returns what this
+  // request said about the connection and what is stored now.
+  record(ticket, error) {
+    return this.repo.transaction(() => {
+      const row = this.repo.db.prepare('SELECT state,reason,retry_at FROM curate_ai_backends WHERE backend_key=? AND token=?')
+        .get(ticket.backendKey, ticket.token);
+      const own = connectionOutcome({ state: 'ready', reason: null, recovering: 0 }, error, this.now());
+      if (!row || own.state === 'ready') return { own, stored: null };
+      const { state, reason } = row.state === 'paused' ? row : own;
+      const retryAt = Math.max(row.retry_at ?? 0, own.retryAt ?? 0) || null;
+      this.repo.db.prepare('UPDATE curate_ai_backends SET state=?,reason=?,retry_at=?,updated_ms=? WHERE backend_key=? AND token=?')
+        .run(state, reason, retryAt, this.now(), ticket.backendKey, ticket.token);
+      return { own, stored: { state, reason, ...(retryAt ? { retryAt } : {}) } };
+    });
+  }
+
+  release(ticket) {
+    this.repo.db.prepare('UPDATE curate_ai_backends SET token=NULL,updated_ms=? WHERE backend_key=? AND token=?')
+      .run(this.now(), ticket.backendKey, ticket.token);
+  }
+
   // Only the server owner performs recovery. Reopening a database for a
   // backup or a second reader must leave active leases and deadlines alone.
+  // A wait stored while other requests were open is kept if it ends later.
   recoverInterrupted() {
     return this.repo.transaction(() => {
       const now = this.now();
@@ -115,7 +148,7 @@ export class ProviderLimits {
         state=CASE WHEN state='paused' AND reason!='unavailable' THEN 'paused' ELSE 'cooldown' END,
         reason=CASE WHEN state='paused' AND reason!='unavailable' THEN reason ELSE 'interrupted' END,
         retry_at=CASE WHEN state='paused' AND reason!='unavailable' THEN retry_at
-          WHEN recovering=1 THEN ? ELSE ? END,
+          WHEN recovering=1 THEN MAX(COALESCE(retry_at,0),?) ELSE MAX(COALESCE(retry_at,0),?) END,
         token=NULL,recovering=0,updated_ms=? WHERE token IS NOT NULL`)
         .run(now + AI_RECOVERY_COOLDOWN_MS, now + AI_RECOVERY_DELAY_MS, now);
     });

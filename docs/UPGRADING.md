@@ -287,6 +287,25 @@ pre-flight checklist — see
 Do not upgrade both on the same day. If something breaks afterwards, you want
 to know which upgrade caused it.
 
+## AI requests at once (Unreleased)
+
+From 1.4.0, settings move from version **12** to **13** and persistent state
+from **30** to **31**. The Enrich database stays at schema **24**. The
+migration adds no value: every provider keeps sending one photo at a time
+until you raise **AI requests at once** under Settings → AI Providers.
+
+A run that is in progress when you upgrade stops, as before. Finished photos
+are kept. The photos that were open are analyzed again on the next run.
+
+**Returning to 1.4.0** requires a restore. The old Server refuses to open
+version 31. Stop Server and follow [Rolling back](#rolling-back) using the
+entire `pre-migration-v30-to-v31` snapshot, including `persistent-state.json`.
+You lose decisions and other local changes made after the snapshot.
+Restoring Pictaria does not undo writes already made in Immich.
+
+If you only want the old behavior back, you do not need the old Server. Set
+the number to 1.
+
 ## Upgrading to v1.4.0
 
 If you are upgrading from v1.2.7 or earlier, read the
