@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Repository } from '../../src/enrich/repository.mjs';
 import { sampleOutput } from '../enrich/helpers.mjs';
 import { bootServer, findChrome, launchChrome } from './harness.mjs';
 
@@ -32,7 +33,10 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
     for await (const _ of request);
     const json = value => { response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
     if (path.endsWith('/chat/completions')) {
-      const answer = () => json({ choices: [{ message: { content: JSON.stringify(sampleOutput()) } }] });
+      const answer = (refuse = false) => {
+        if (refuse) { response.writeHead(429); return response.end('rate limit'); }
+        json({ choices: [{ message: { content: JSON.stringify(sampleOutput()) } }] });
+      };
       return hold ? held.push(answer) : answer();
     }
     if (path.includes('/thumbnail')) { response.writeHead(200, { 'Content-Type': 'image/jpeg' }); return response.end(Buffer.from('synthetic photo')); }
@@ -49,6 +53,13 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
     rmSync(dir, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${fake.address().port}`;
+  const repo = new Repository(join(dir, 'enrichment.sqlite'));
+  try {
+    repo.initSchema();
+    repo.recordJobRun({ title: 'Older run', provider: 'local_lmstudio', model: 'synthetic-model',
+      promptVersion: 'v1', taxonomyVersion: 'v1', status: 'failed', error: 'Connection failed',
+      startedAt: '2026-01-01T12:00:00Z', finishedAt: '2026-01-01T12:01:00Z', counters: null, log: [] });
+  } finally { repo.close(); }
   server = await bootServer(dir, { env: { ENRICH_ENABLED: 'true', IMMICH_BASE_URL: base, IMMICH_API_KEY: 'synthetic',
     DEFAULT_PROVIDER: 'local_lmstudio', LMSTUDIO_BASE_URL: `${base}/v1`, LMSTUDIO_MODEL: 'synthetic-model' } });
   browser = await launchChrome(); const page = await browser.newPage();
@@ -113,8 +124,9 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
   // --- Enrich page: a run with four requests open ---
   await page.navigate(`${server.base}/enrich.html`);
   await page.waitFor('document.querySelector("#enrichStatusLine")?.textContent.startsWith("Idle")');
-  const started = await page.evaluate(`fetch('/api/enrich/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:'local_lmstudio',assetIds:${JSON.stringify(ids)},sendToCurate:false})}).then(r=>r.status)`);
-  assert.equal(started, 202);
+  await page.waitFor('document.querySelector("#runsList .detail")?.textContent.includes("Counts unavailable")');
+  const start = photos => page.evaluate(`fetch('/api/enrich/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:'local_lmstudio',assetIds:${JSON.stringify(photos)},sendToCurate:false})}).then(r=>r.status)`);
+  assert.equal(await start(ids), 202);
   const waitHeld = async count => { for (let i = 0; i < 200 && held.length < count; i++) await new Promise(resolve => setTimeout(resolve, 25)); assert.equal(held.length, count); };
   await waitHeld(1);
   await page.evaluate('refresh()');
@@ -140,10 +152,29 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
     await shot(page, `request-limit-${name}-${size}`);
   } });
   const stop = 'Rate limit reached with 4 AI requests at once. If this repeats, lower that number for LM Studio in Settings → AI Providers.';
+  const deadline = Date.now() + 30_000;
   await show({ running: false, finishedAt: new Date().toISOString(), error: stop, aiRequests: { limit: 4, open: 0 },
-    aiConnection: { state: 'cooldown', reason: 'unavailable', retryAt: Date.now() + 60_000, message: 'x' } }, 'stopped');
+    counters: { succeeded: 10, failed: 2, stopped: { failed: 1, refused: 1, interrupted: 0, notStarted: 8 } },
+    aiConnection: { state: 'cooldown', reason: 'unavailable', retryAt: deadline, message: 'x' } }, 'stopped');
   assert.ok((await page.evaluate('document.querySelector("#enrichStatusLine").textContent')).startsWith(`Last run: failed: ${stop}`));
-  assert.match(await page.evaluate('document.querySelector("#aiConnectionNote").textContent'), /^AI connection is cooling down until .+\. Eligible work can try again afterward\. AI Providers settings$/);
+  const localTime = await page.evaluate(`new Date(${deadline}).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'medium'})`);
+  assert.equal(await page.evaluate('document.querySelector("#aiConnectionNote").textContent'),
+    `AI connection is cooling down until ${localTime}. Eligible work can try again afterward. AI Providers settings`);
+  assert.equal(await page.evaluate('document.querySelector("#enrichStatusLine2").textContent'),
+    '10 enriched and saved · 1 failed · 1 refused (can retry) · 8 not started');
+  assert.equal(await page.evaluate("enrichFormat.photoOutcomes({succeeded:11,failed:1}, 'finished')"), '11 enriched · 1 failed');
+  assert.equal(await page.evaluate("enrichFormat.photoOutcomes({succeeded:1,failed:6,stopped:{failed:0,interrupted:6}}, 'cancelled')"),
+    '1 enriched and saved · 6 interrupted (can retry)');
+  for (const [state, message] of [
+    ['paused', 'AI connection paused: check the API key, then verify the connection in Settings → AI Providers.'],
+    ['busy', 'AI request in progress.'],
+  ]) {
+    await show({ running: false, finishedAt: new Date().toISOString(), title: 'Library sweep', error: message,
+      aiConnection: { state, message } }, state);
+    assert.equal(await page.evaluate('document.querySelector("#aiConnectionNote").hidden'), state === 'busy');
+    assert.equal(await page.evaluate('document.querySelector("#enrichStatusLine").textContent'),
+      state === 'busy' ? `Last run: failed: ${message} · Library sweep` : 'Last run: failed · Library sweep');
+  }
 
   // --- The run ends; its details name the number ---
   hold = false; for (const answer of held.splice(0)) answer();
@@ -152,4 +183,25 @@ test('AI requests at once: set per provider in Settings, shown on the Enrich pag
   assert.equal(run.requestLimit, 4);
   await page.navigate(`${server.base}/enrich-performance.html#run=${run.id}`);
   await page.waitFor('document.querySelector(".run-metrics")?.textContent.includes("AI requests at once4")');
+
+  // A real stop against the fixture provider, from Last run through View details.
+  await page.navigate(`${server.base}/enrich.html`);
+  await page.waitFor('document.querySelector("#enrichStatusLine")?.textContent.startsWith("Last run: finished")');
+  hold = true;
+  const more = ids.map(id => id.replace(/^0/, '1'));
+  ids.push(...more);
+  assert.equal(await start(more), 202);
+  await waitHeld(1); held.shift()();
+  await waitHeld(4);
+  for (const answer of held.splice(0)) answer(true);
+  await page.waitFor('(async()=>{await refresh();return document.querySelector("#enrichStatusLine").textContent.startsWith("Last run: failed: Rate limit")})()');
+  const counts = '1 enriched and saved · 4 refused (can retry) · 7 not started';
+  assert.equal(await page.evaluate('document.querySelector("#enrichStatusLine2").textContent'), counts);
+  await page.waitFor('document.querySelector("#runsList .run-retry")?.textContent === "Retry 4 photos"');
+  assert.equal(await page.evaluate('document.querySelector("#runsList .run-counts").textContent'), counts);
+  const href = await page.evaluate('document.querySelector("#runsList .qitem a").href');
+  await page.navigate(href);
+  await page.waitFor('document.querySelector(".run-metrics")');
+  assert.equal(await page.evaluate('document.querySelector(".run-metrics dd:nth-of-type(2)").textContent'), counts);
+  assert.equal(await page.evaluate('document.querySelector("#performanceRuns .run-status + div").textContent'), counts);
 });

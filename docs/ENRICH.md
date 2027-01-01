@@ -823,7 +823,7 @@ in the standard SQLite backup and restore.
 
   Settings → AI Providers shows the pause reason and **Verify connection**.
   Cooldown messages in Settings and Enrich include the end time in your browser's
-  local timezone.
+  local timezone. The time includes seconds when five minutes or less remain.
   Save corrected settings first. Verification sends one synthetic image, uses
   the saved model/timeout and may incur a provider charge; no library photo is
   used. Once verified, run the stopped Enrich job again. Verification does not
@@ -893,11 +893,12 @@ in the standard SQLite backup and restore.
   (e.g. LM Studio's server not running — the app being open is not the
   same thing) shouldn't spend anyone's strikes. Fix the provider and run
   the job again.
-- **Cancel or restart mid-run**: results already produced are saved
-  per-photo the moment they finish. A cancelled run leaves its queue item
-  in place; a server restart records exactly one *interrupted* run and leaves
-  its queue item in place even if abandoned provider work later settles.
-  Either way, running the item again continues where it left off.
+- **Cancel or restart mid-run**: Pictaria saves each result as it finishes.
+  The job stays in the queue. A restart records the run as **Cancelled** if
+  it finishes cancelling in time, or **Interrupted** if Server has to stop
+  waiting. Open requests count as interrupted photos either way. After a
+  restart, look in **Recent runs** for the counts. Run the item again to
+  continue where it left off.
 
 ## Run history
 
@@ -952,12 +953,32 @@ the label that applied when it started, so changing it never rewrites earlier
 comparisons. Leading, trailing, and repeated whitespace is normalized so the
 stored label matches what the run card displays.
 
-The failed counter includes infrastructure failures
-(rate limits, timeouts, outages), which don't count against the photos and
-retry on the next run — see "When things go wrong" above for the split.
+When a run stops early, **Last run**, **Recent runs** and **View details**
+show what happened to the photos. For example, a run marked **Failed** can
+show “10 enriched and saved · 7 refused (can retry) · 43 not started”.
 
-A card with failures that still need work offers **Re-run N failed photos**.
-This starts a normal targeted run through the original provider (using that
+- **Enriched and saved** includes photos that finished while the run was
+  stopping. Their results are available immediately.
+- **Failed** includes unusable answers and failed downloads. **Refused**
+  includes requests the provider declined because of a rate limit, a
+  rejected key or a service error. **Interrupted** includes timeouts, lost
+  connections and requests cut short by Cancel or shutdown. Refusals and
+  interruptions do not count against a photo’s failure limit.
+- **Not started** appears when the selection is known. The Photos setting
+  for a library sweep is a maximum, so it alone cannot tell you how many
+  eligible photos were left.
+
+Completed runs and older history keep their previous counts, which can
+include infrastructure failures in **Failed**. Older runs without saved
+counts still show **Counts unavailable**.
+
+A card with eligible photos offers **Retry N photos** when the retry
+includes refusals or interruptions, or **Re-run N failed photos** for
+failures. Wait for any cooldown to end or verify a corrected connection
+before retrying. If shutdown left a request without a result, run the
+original job again to include that photo.
+
+The retry button starts a targeted run through the original provider (using that
 provider's current connection and model settings) with the selected profile's
 current revision at execution start, including both content and
 infrastructure failures. The server recalculates the set when you click: a

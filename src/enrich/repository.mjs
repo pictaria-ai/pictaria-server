@@ -2329,7 +2329,7 @@ export class Repository {
     if (!Number.isSafeInteger(runId) || runId < 1) return null;
     const run = this.db.prepare(`
       SELECT id, title, provider, model, prompt_version, taxonomy_version, configuration_id,
-             started_at, finished_at
+             started_at, finished_at, timing_run_id
       FROM job_runs WHERE id = ?
     `).get(runId);
     if (!run) return null;
@@ -2339,7 +2339,13 @@ export class Repository {
       : 10000;
     const rows = this.db.prepare(`
       WITH candidates AS (
-        SELECT f.asset_id, MIN(f.id) AS first_failure_id
+        SELECT f.asset_id, MIN(f.id) AS first_failure_id,
+          -- A failed download can also be failed_infra. Keep it in the
+          -- retry set, but don't label it as an interrupted AI request.
+          MAX(f.status = 'failed_infra' AND f.id NOT IN (
+            SELECT processing_run_id FROM enrich_photo_executions
+            WHERE timing_run_id = ? AND error_kind = 'download_error' AND processing_run_id IS NOT NULL
+          )) AS provider_issue
         FROM processing_runs f
         WHERE f.status IN ('failed', 'failed_infra')
           AND f.provider IS ? AND f.model IS ?
@@ -2357,11 +2363,12 @@ export class Repository {
           )
         GROUP BY f.asset_id
       )
-      SELECT asset_id, COUNT(*) OVER() AS total
+      SELECT asset_id, COUNT(*) OVER() AS total, MAX(provider_issue) OVER() AS has_provider_issue
       FROM candidates
       ORDER BY first_failure_id ASC
       LIMIT ?
     `).all(
+      boundedLimit === 0 ? run.timing_run_id : null,
       run.provider,
       run.model,
       run.prompt_version,
@@ -2382,6 +2389,9 @@ export class Repository {
       promptVersion: run.prompt_version,
       taxonomyVersion: run.taxonomy_version,
       count,
+      // The retry label follows the photos still eligible, even if a later
+      // run has already enriched some of a mixed set.
+      ...(boundedLimit === 0 ? { hasProviderIssue: Boolean(rows[0]?.has_provider_issue) } : {}),
       assetIds,
       // A zero-id query is the cheap count-only mode used by history cards,
       // not a page callers can meaningfully describe as truncated.
@@ -2432,9 +2442,7 @@ export class Repository {
     // Modern completed runs record failed=0 authoritatively. Avoid a
     // historical-window query for those overwhelmingly common clean cards;
     // legacy/interrupted rows with absent counters still get reconstructed.
-    const retryableFailures = Number.isFinite(counters?.failed) && counters.failed === 0
-      ? 0
-      : this.jobRunRetryFailures(id, { limit: 0 })?.count ?? 0;
+    const retry = counters?.failed === 0 ? null : this.jobRunRetryFailures(id, { limit: 0 });
     const requestLimit = this.configurationRequestLimit(row.configuration_id);
     return {
       id,
@@ -2458,7 +2466,9 @@ export class Repository {
       startedAt: row.started_at,
       finishedAt: row.finished_at,
       throughput: jobRunThroughput(counters, row.started_at, row.finished_at),
-      retryableFailures,
+      retryableFailures: retry?.count ?? 0,
+      ...(counters?.stopped && retry?.hasProviderIssue && (counters.stopped.refused || counters.stopped.interrupted)
+        ? { retryIncludesInterruptedOrRefused: true } : {}),
     };
   }
 

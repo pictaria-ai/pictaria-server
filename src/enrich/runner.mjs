@@ -126,6 +126,7 @@ export async function analyzeWithValidationRetry(provider, image, {
   retrySleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   overloadRetryLimit = PROVIDER_OVERLOAD_RETRY_LIMIT,
   onProviderResponse = () => {},
+  onSubmit = null,
   signal = null,
   photoTiming = null,
   aiSession = null,
@@ -147,12 +148,15 @@ export async function analyzeWithValidationRetry(provider, image, {
       let recoveringConnection = false;
       try {
         const analyze = async () => {
-          const submit = () => provider.analyzeImage(image, {
-            systemPrompt,
-            userPrompt: prompts[attemptIndex],
-            jsonSchema,
-            signal,
-          });
+          const submit = () => {
+            onSubmit?.();
+            return provider.analyzeImage(image, {
+              systemPrompt,
+              userPrompt: prompts[attemptIndex],
+              jsonSchema,
+              signal,
+            });
+          };
           // Read inside the scheduled turn, directly before synchronous
           // admission. A failed recovery must stop this run, not wait out the
           // longer cooldown or consume another photo as a provider probe.
@@ -255,6 +259,7 @@ async function executeBatch({
   aiConnections = null,
   requestLimit = 1,
   onRequestGate = () => {},
+  report = null,
 }) {
   immich = captureClient(immich);
   if (provider) provider = captureClient(provider);
@@ -385,7 +390,7 @@ async function executeBatch({
 
   const assetDecisions = {};
   const recordSkip = reason => repo.timings?.skip(timingSession.id, reason);
-  const counters = emptyCounters();
+  const counters = report?.counters ?? emptyCounters();
   let analyzed = 0;
   let scanned = 0;
   let stopped = false;
@@ -420,6 +425,25 @@ async function executeBatch({
     onRequestGate(gate);
     signal?.addEventListener('abort', () => gate.close(), { once: true });
     if (signal?.aborted) gate.close();
+  }
+
+  // Only a stopped job asks for this count. A partial fetch or one page
+  // of a budgeted scan cannot tell us how many eligible photos are left.
+  if (report && !window.stopped && (discovery || assetIds || maxAnalyzed === null)) {
+    report.selectionSize = () => {
+      if (discovery) {
+        // Live validation may have rejected the last candidates while
+        // other requests were open. Use only the buffer still in hand.
+        return !discovery.reconciled && analyzed + discovery.buffer.length >= maxAnalyzed ? maxAnalyzed : null;
+      }
+      // Fixed selections can include already enriched photos, especially
+      // on re-open. Check only the unvisited part, locally, after the stop.
+      const skipped = counters.skippedSuccessful + counters.skippedFailureLimit + counters.skippedDiscarded;
+      if (analyzed + skipped === assets.length || analyzed === maxAnalyzed) return analyzed;
+      const tail = assets.slice(analyzed + skipped).map(asset => asset.id);
+      const { needy } = repo.assetIdsNeedingWork(tail, { runKey, skipAnySuccessful, maxFailuresPerAsset });
+      return Math.min(analyzed + needy.size, maxAnalyzed ?? assets.length);
+    };
   }
 
   // The one place that picks photos. Every worker asks this generator, and a
@@ -507,6 +531,7 @@ async function executeBatch({
     let photoOutcome = 'failed';
     let photoErrorKind = null;
     let processingRunId = null;
+    let submitted = false;
     let stage = 'download';
     counters.analyzed += 1;
     log(`${position} analyzing ${assetId}`);
@@ -556,6 +581,12 @@ async function executeBatch({
           shouldStop,
           retrySleep,
           overloadRetryLimit,
+          // Count a photo once, even if it waits for a retry or is still
+          // open at shutdown. A download or denied turn never gets here.
+          onSubmit: () => {
+            if (report && !submitted) report.pending++;
+            submitted = true;
+          },
           onProviderResponse: noteProviderResponse,
           signal,
           photoTiming,
@@ -602,6 +633,7 @@ async function executeBatch({
       photoOutcome = 'succeeded';
       assetDecisions[assetId] = decisions;
       counters.succeeded += 1;
+      if (report && submitted) report.pending--;
       counters.retried += retryCount;
       log(`  tags${which}: ${decisions.map((decision) => decision.tag).join(', ') || '(none)'}`);
       log(`  caption${which}: ${typeof normalized.caption === 'string' && normalized.caption ? normalized.caption : '(none)'}`);
@@ -647,6 +679,13 @@ async function executeBatch({
         error: diagnostic,
       });
       counters.failed += 1;
+      if (report && submitted) {
+        report.pending--;
+        if (infrastructure && stage === 'provider') {
+          if (cancelledMidRequest || error?.timeout || error?.status == null) report.interrupted++;
+          else report.refused++;
+        }
+      }
       if (infrastructure) {
         infraFailed += 1;
       }

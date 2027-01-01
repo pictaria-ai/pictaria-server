@@ -72,6 +72,7 @@
     .qitem .opts label { color: var(--p-muted); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
     .qitem .detail { color: var(--p-muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
     .qitem .detail.bad { color: var(--p-danger); }
+    .es-line.run-counts, .qitem .detail.run-counts { color: var(--p-ink); }
     /* Per-run log popup */
     .log-backdrop {
       position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 60;
@@ -468,6 +469,10 @@
         applyEnabled(status);
         el('enrichDot').className = status.running ? 'p-dot ok' : status.error ? 'p-dot bad' : 'p-dot';
         const analyzed = status.liveCounters.succeeded + status.liveCounters.failed;
+        const connectionText = aiConnectionMessage(status.aiConnection);
+        const connectionNote = el('aiConnectionNote');
+        connectionNote.hidden = !['paused', 'cooldown', 'recovery-ready', 'not-configured'].includes(status.aiConnection?.state);
+        connectionNote.querySelector('span').textContent = connectionText;
         // Two lines: what's running (or ran) on top, its numbers below —
         // long titles wrap without tangling with the counters.
         let statusLine1;
@@ -490,8 +495,10 @@
           ].filter(Boolean).join(' · ');
           if (!status.options?.targeted && !status.progress && !status.cancelRequested) statusLine2 = 'Finding photos to enrich…';
         } else if (status.finishedAt) {
+          // A rejected key can put the same explanation in the connection line.
+          const failure = !connectionNote.hidden && status.error === connectionText ? 'failed' : `failed: ${status.error}`;
           statusLine1 = 'Last run: ' + [
-            status.cancelled ? 'cancelled' : status.error ? `failed: ${status.error}` : 'finished',
+            status.cancelled ? 'cancelled' : status.error ? failure : 'finished',
             status.title,
           ].filter(Boolean).join(' · ');
           statusLine2 = status.counters
@@ -500,14 +507,12 @@
         } else {
           statusLine1 = 'Idle — ready to analyze photos';
         }
-        const connectionNote = el('aiConnectionNote');
-        connectionNote.hidden = !['paused', 'cooldown', 'recovery-ready', 'not-configured'].includes(status.aiConnection?.state);
-        connectionNote.querySelector('span').textContent = aiConnectionMessage(status.aiConnection);
         el('enrichStatusLine').textContent = statusLine1;
         el('enrichStatusLine').title = status.running && status.cancelRequested
           ? 'Stopping the active model request. An interrupted photo and the queue item stay for the next run.'
           : '';
         el('enrichStatusLine2').textContent = statusLine2;
+        el('enrichStatusLine2').classList.toggle('run-counts', Boolean(status.counters?.stopped));
         el('enrichStatusLine2').hidden = !statusLine2;
         el('viewConfigurationBtn').hidden = !status.configurationId;
         el('viewConfigurationBtn').textContent = status.running ? 'View run settings' : 'View last run settings';
@@ -1123,7 +1128,10 @@
           retryBtn.dataset.provider = run.provider;
           retryBtn.dataset.runId = String(run.id);
           retryBtn.disabled = true; // enabled below once provider state is known
-          retryBtn.textContent = `Re-run ${run.retryableFailures.toLocaleString()} failed photo${run.retryableFailures === 1 ? '' : 's'}`;
+          const photos = `photo${run.retryableFailures === 1 ? '' : 's'}`;
+          retryBtn.textContent = run.retryIncludesInterruptedOrRefused
+            ? `Retry ${run.retryableFailures.toLocaleString()} ${photos}`
+            : `Re-run ${run.retryableFailures.toLocaleString()} failed ${photos}`;
           retryBtn.addEventListener('click', () => void retryRunFailures(run, retryBtn));
         }
         if (run.configurationId) {
@@ -1148,6 +1156,8 @@
         // two end-to-end runs. Full version detail lives in the log popup.
         const c = run.counters;
         const counts = enrichFormat.photoOutcomes(c, run.status);
+        const reason = c?.stopped && run.error?.startsWith('AI connection paused:')
+          ? 'AI connection paused' : String(run.error ?? '').replace(/ If this repeats, .*$/, '').slice(0, 80);
         const detail = document.createElement('div');
         detail.className = 'detail';
         detail.textContent = [
@@ -1158,12 +1168,18 @@
           run.configurationId ? null : 'Configuration unknown (legacy run)',
           run.retrySourceRunId ? `Retry of run #${run.retrySourceRunId} with settings at retry start` : null,
           // The advice after the reason is in View details.
-          enrichFormat.status(run.status) + (run.error ? `: ${String(run.error).replace(/ If this repeats, .*$/, '').slice(0, 80)}` : ''),
-          counts,
+          enrichFormat.status(run.status) + (reason ? `: ${reason}` : ''),
+          c?.stopped ? null : counts,
         ].filter(Boolean).join(' · ');
         if (run.status === 'failed') detail.classList.add('bad');
 
         card.append(top, detail);
+        if (c?.stopped) {
+          const outcomes = document.createElement('div');
+          outcomes.className = 'detail run-counts';
+          outcomes.textContent = counts;
+          card.append(outcomes);
+        }
         const detailsLink = document.createElement('a');
         detailsLink.className = 'p-btn quiet';
         detailsLink.href = `/enrich-performance.html#run=${encodeURIComponent(run.id)}`;
@@ -1234,9 +1250,10 @@
         }
         const targeted = body.retryTargeted ?? 0;
         const total = body.retryableFailures ?? targeted;
+        const label = run.retryIncludesInterruptedOrRefused ? 'photo' : 'failed photo';
         toast(body.retryTruncated
-          ? `Re-running ${targeted.toLocaleString()} of ${total.toLocaleString()} failed photos`
-          : `Re-running ${targeted.toLocaleString()} failed photo${targeted === 1 ? '' : 's'}`);
+          ? `Re-running ${targeted.toLocaleString()} of ${total.toLocaleString()} ${label}s`
+          : `Re-running ${targeted.toLocaleString()} ${label}${targeted === 1 ? '' : 's'}`);
         await refresh();
       } catch (error) {
         toast(error.message, true);

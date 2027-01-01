@@ -16,6 +16,13 @@ All notable changes to Pictaria Server are documented here. This project follows
 - Above 1, the Enrich page shows how many AI requests are in progress. If a
   provider refuses a request, the run stops and the page says why (PIC-506).
 
+### Fixed
+
+- Enrich keeps photo counts when a run stops with an error. It shows saved
+  results and counts refused or interrupted photos separately from failures,
+  including after Cancel or a restart. Short AI connection waits now show
+  seconds (PIC-615, PIC-614).
+
 ### Upgrade
 
 - Settings move from version 12 to 13 and saved state from version 30 to 31.
