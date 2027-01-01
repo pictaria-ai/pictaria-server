@@ -59,7 +59,7 @@ test('a new installation records the current state baseline without creating an 
   });
 });
 
-test('contract 30 snapshots v10 settings before adding Claude and refuses a contract 27 downgrade', async () => {
+test('contract 31 snapshots v10 settings before adding Claude and refuses a contract 27 downgrade', async () => {
   await withInstallation(async ({ config, guard: initialGuard }) => {
     const legacy = { version: 10, credentialBindings: {}, enrich: { defaultProvider: 'venice', veniceModel: 'existing-model' } };
     writeFileSync(config.settingsPath, JSON.stringify(legacy));
@@ -69,13 +69,13 @@ test('contract 30 snapshots v10 settings before adding Claude and refuses a cont
     const prepared = await preparePersistentStateUpgrade({ guard: upgrade, config,
       currentServerVersion: '1.2.3', now: new Date('2026-11-22T02:00:00Z') });
     assert.equal(prepared.action, 'create');
-    assert.equal(prepared.fromStateVersion, 27); assert.equal(prepared.toStateVersion, 30);
+    assert.equal(prepared.fromStateVersion, 27); assert.equal(prepared.toStateVersion, 31);
     const saved = JSON.parse(readFileSync(join(config.backup.dir, prepared.snapshotName, 'settings.json'), 'utf8'));
     assert.deepEqual(saved, legacy);
     const settings = new SettingsStore({ filePath: config.settingsPath, config, env: {} }).load();
     assert.equal(config.defaultProvider, 'venice');
     settings.update({ enrich: { anthropicApiKey: 'synthetic-credential', anthropicModel: 'claude-sonnet-5-5', defaultProvider: 'cloud_anthropic' } });
-    upgrade.seal({ successfulStateVersion: 30, successfulServerVersion: '1.2.3' });
+    upgrade.seal({ successfulStateVersion: 31, successfulServerVersion: '1.2.3' });
     const downgrade = upgradeGuard(config, '2026-11-22T03:00:00Z'); downgrade.preflight();
     await assert.rejects(preparePersistentStateUpgrade({ guard: downgrade, config, currentStateVersion: 27,
       currentServerVersion: '1.2.3' }), { code: 'persistent_state_downgrade_refused' });
@@ -104,7 +104,7 @@ test('the activity schema contract creates a recovery point before changing an e
       currentServerVersion: '0.1.0-with-activity',
       now: new Date('2026-08-08T02:00:00Z'),
     });
-    assert.equal(PERSISTENT_STATE_VERSION, 30);
+    assert.equal(PERSISTENT_STATE_VERSION, 31);
     assert.equal(prepared.action, 'create');
 
     const snapshot = new DatabaseSync(join(config.backup.dir, prepared.snapshotName, 'enrichment.sqlite'), {
@@ -121,7 +121,7 @@ test('the activity schema contract creates a recovery point before changing an e
       successfulStateVersion: PERSISTENT_STATE_VERSION,
       successfulServerVersion: '0.1.0-with-activity',
     });
-    assert.equal(sealed.upgrade.stateVersion, 30);
+    assert.equal(sealed.upgrade.stateVersion, 31);
     assert.equal(sealed.upgrade.recoveryPoint.snapshotName, prepared.snapshotName);
   });
 });
@@ -141,7 +141,7 @@ test('a zero-model v2 installation creates a complete schedule-confirmation reco
       now: new Date('2026-08-08T02:00:00Z'),
     });
 
-    assert.equal(PERSISTENT_STATE_VERSION, 30);
+    assert.equal(PERSISTENT_STATE_VERSION, 31);
     assert.deepEqual({
       action: prepared.action,
       fromStateVersion: prepared.fromStateVersion,
@@ -149,7 +149,7 @@ test('a zero-model v2 installation creates a complete schedule-confirmation reco
     }, {
       action: 'create',
       fromStateVersion: 2,
-      toStateVersion: 30,
+      toStateVersion: 31,
     });
     assert.equal(
       readFileSync(join(config.backup.dir, prepared.snapshotName, 'smart-albums.json'), 'utf8'),
@@ -171,7 +171,7 @@ test('a zero-model v2 installation creates a complete schedule-confirmation reco
       purpose: {
         type: 'pre-migration',
         fromStateVersion: 2,
-        toStateVersion: 30,
+        toStateVersion: 31,
         fromServerVersion: '0.1.0-before-schedule-confirmation',
         toServerVersion: '0.1.0-with-schedule-confirmation',
       },

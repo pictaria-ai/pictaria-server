@@ -29,6 +29,7 @@ export class RequestGate {
     onWait = () => {}, onStepDown = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
     Object.assign(this, { session, connections, provider, limit, waitCapMs, isOverload, onWait, onStepDown, setTimer, clearTimer });
     this.problem = null; // the connection problem as last stored
+    this.cause = null; // the answer that ended the run
     this.fault = null; // an error of our own, such as a failed database write
     this.peak = 0;
   }
@@ -156,8 +157,9 @@ export class RequestGate {
     turn.problem = true;
     seat.waits = !recovering && this.isOverload(error) && this.problem.state === 'cooldown'
       && this.problem.retryAt - this.connections.limits.now() <= this.waitCapMs;
-    if (seat.waits) seat.refused = true;
-    else turn.stops = true;
+    if (seat.waits) { seat.refused = true; return; }
+    turn.stops = true;
+    this.cause ??= error;
   }
 
   #end(turn) {

@@ -23,6 +23,9 @@ service to finish.
 The scheduler groups requests by service origin. Models or keys at one
 origin share a turn. Enrich gets up to ten calls or five minutes before
 yielding to a waiting eligible Curate request. A Curate turn is one call.
+With [several AI requests at once](ENRICH.md#sending-several-photos-at-once),
+Enrich sends nothing new after ten calls or five minutes, and Curate starts
+when all open Enrich requests have finished.
 Retries release the service during their wait. Separate origins can work
 independently. The scheduler keeps no persistent job queue.
 

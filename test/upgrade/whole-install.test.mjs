@@ -151,7 +151,7 @@ test('contract 10 upgrade snapshots queue pins before clearing them and retains 
     writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
 
     const upgraded = await openInstallation(config, 'verify');
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 30);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 31);
     assert.deepEqual(semanticSnapshot(upgraded), before);
     assert.equal(upgraded.profiles.activeProfile().id, travel.id);
     assert.equal(upgraded.enrichment.db.prepare('SELECT COUNT(*) AS n FROM enrich_queue WHERE profile_revision_id IS NOT NULL').get().n, 0);
@@ -226,7 +226,7 @@ test('contract 14 upgrade snapshots schema 11 before tag sync and does not backf
       assert.equal(getUserVersion(snapshot), 11);
       assert.equal(snapshot.prepare("SELECT name FROM sqlite_master WHERE name='ai_tag_sync'").get(), undefined);
     } finally { snapshot.close(); }
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 30);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 31);
     closeInstallation(upgraded);
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
@@ -245,8 +245,8 @@ test('contract 13 upgrade snapshots version 6 settings and history before adopti
     const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath, 'utf8'));
     inventory.upgrade.stateVersion = 13; writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
     const upgraded = await openInstallation(config, 'verify');
-    assert.equal(upgraded.inventory.upgrade.stateVersion, 30);
-    assert.equal(JSON.parse(readFileSync(config.settingsPath, 'utf8')).version, 12);
+    assert.equal(upgraded.inventory.upgrade.stateVersion, 31);
+    assert.equal(JSON.parse(readFileSync(config.settingsPath, 'utf8')).version, 13);
     assert.equal(config.enrichHistoryRuns, 100); assert.equal(config.enrichHistoryLogs, 100);
     const snapshotDir = join(config.backup.dir, upgraded.inventory.upgrade.recoveryPoint.snapshotName);
     assert.equal(JSON.parse(readFileSync(join(snapshotDir, 'settings.json'), 'utf8')).version, 6);
@@ -564,8 +564,8 @@ test('fresh install adds photo owners without new tables', async t => {
     const db = first.enrichment.db;
     assert.equal(first.enrichmentMigration.fresh, true);
     assert.equal(getUserVersion(db), 24);
-    assert.equal(first.inventory.upgrade.stateVersion, 30);
-    assert.equal(JSON.parse(readFileSync(config.settingsPath)).version, 12);
+    assert.equal(first.inventory.upgrade.stateVersion, 31);
+    assert.equal(JSON.parse(readFileSync(config.settingsPath)).version, 13);
     assert.deepEqual(objects(db, 'table'), releasedSchema().tables);
     assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
     assert.equal(config.curateRefereeEnabled, false);
@@ -574,7 +574,7 @@ test('fresh install adds photo owners without new tables', async t => {
 });
 
 for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
-  test(`sealed ${schema}/${settings}/${state} → 24/12/30 preserves recovery and active state`, async t => {
+  test(`sealed ${schema}/${settings}/${state} → 24/13/31 preserves recovery and active state`, async t => {
     const workspace = mkdtempSync(join(tmpdir(), 'sealed-13-'));
     t.after(() => rmSync(workspace, { recursive: true, force: true }));
     const root = join(workspace, 'source');
@@ -591,7 +591,7 @@ for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
     const point = first.inventory.upgrade.recoveryPoint;
     try {
       assert.deepEqual(first.enrichmentMigration.applied, [23, 24]);
-      assert.equal(first.inventory.upgrade.stateVersion, 30);
+      assert.equal(first.inventory.upgrade.stateVersion, 31);
       assert.equal(point.fromStateVersion, state);
       const db = first.enrichment.db;
       assert.equal(getUserVersion(db), 24);
@@ -599,7 +599,7 @@ for (const [state, schema, settings] of [[15, 12, 7], [28, 22, 11]]) {
       assert.deepEqual(objects(db, 'trigger'), releasedSchema().triggers);
       assert.deepEqual(objects(db, 'index').filter(name => name.startsWith('idx_curate_source_')), []);
       const saved = JSON.parse(readFileSync(config.settingsPath));
-      assert.equal(saved.version, 12);
+      assert.equal(saved.version, 13);
       assert.deepEqual(saved.curate, { burstGrouping: true, refereeEnabled: state === 15, refereeModel: 'test-vision' });
       assert.equal(config.curateRefereeEnabled, state === 15);
       assert.deepEqual(Object.keys(saved.enrich).filter(k => k.startsWith('embeddings')), []);
@@ -691,7 +691,7 @@ test('an interruption after settings migration reuses the original v15 recovery 
   guard.preflight();
   const point = await preparePersistentStateUpgrade({ guard, config, currentServerVersion: '1.0.0-fixture' });
   new SettingsStore({ filePath: config.settingsPath, config, env: {} }).load();
-  assert.equal(JSON.parse(readFileSync(config.settingsPath)).version, 12);
+  assert.equal(JSON.parse(readFileSync(config.settingsPath)).version, 13);
   assert.equal(databaseContents(config.databasePath).version, 12);
   const resumed = await openInstallation(fixtureConfig(root), 'verify');
   try {
@@ -749,6 +749,8 @@ test('1.3.1 upgrade keeps single-account work, reads no library, does not analyz
   inventory.upgrade.stateVersion = 29;
   inventory.upgrade.serverVersion = '1.3.1';
   writeFileSync(config.persistentState.inventoryPath,JSON.stringify(inventory));
+  const settings = JSON.parse(readFileSync(config.settingsPath));
+  writeFileSync(config.settingsPath,JSON.stringify({...settings,version:12}));
   const prior = installationContents(config);
   const install = await openInstallation(config,'verify');
   const point = install.inventory.upgrade.recoveryPoint;
@@ -757,8 +759,8 @@ test('1.3.1 upgrade keeps single-account work, reads no library, does not analyz
     assert.deepEqual(install.enrichmentMigration.applied,[24]);
     assert.equal(repo.db.prepare('SELECT COUNT(*) n FROM enrich_discovery').get().n,0);
     assert.equal(point.fromStateVersion,29);
-    assert.equal(install.inventory.upgrade.stateVersion,30);
-    assert.equal(readFileSync(config.settingsPath,'utf8'),prior['settings.json']);
+    assert.equal(install.inventory.upgrade.stateVersion,31);
+    assert.deepEqual(JSON.parse(readFileSync(config.settingsPath)),settings);
     assert.equal(repo.assetOwner(id),'');
     assert.equal(repo.captionWritebackNext()[0].caption,'Saved caption');
     assert.equal(repo.nextSyncJob().action,'approve');
@@ -808,4 +810,63 @@ test('1.3.1 upgrade keeps single-account work, reads no library, does not analyz
   guard.preflight();
   assert.equal((await preparePersistentStateUpgrade({guard,config:restored,currentStateVersion:29,
     currentServerVersion:'1.3.1'})).action,'none');
+});
+
+test('1.4.0 upgrade adds the AI requests setting at 1, changes nothing else, and leaves a usable v30 snapshot', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'request-limit-upgrade-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = fixtureConfig(join(root, 'source'));
+  cpSync(join(WHOLE_INSTALL_FIXTURE, 'wake-word-models-v1'), config.wakeWordModelsDir, { recursive: true });
+  const before = await openInstallation(config, 'initialize');
+  try {
+    // The last run was cut off by the upgrade, and another connection is paused.
+    before.enrichment.aiLimits.startProvider('a'.repeat(64));
+    before.enrichment.aiLimits.finish(before.enrichment.aiLimits.startProvider('b'.repeat(64)), new Error('synthetic'));
+  } finally { closeInstallation(before); }
+  const settings = { ...JSON.parse(readFileSync(config.settingsPath)), version: 12,
+    enrich: { defaultProvider: 'venice', veniceModel: 'example-model', scheduledEnabled: true } };
+  writeFileSync(config.settingsPath, JSON.stringify(settings));
+  const inventory = JSON.parse(readFileSync(config.persistentState.inventoryPath));
+  inventory.upgrade.stateVersion = 30;
+  inventory.upgrade.serverVersion = '1.4.0';
+  writeFileSync(config.persistentState.inventoryPath, JSON.stringify(inventory));
+  const prior = installationContents(config);
+
+  const install = await openInstallation(config, 'verify');
+  const point = install.inventory.upgrade.recoveryPoint;
+  let snapshot;
+  try {
+    assert.equal(point.fromStateVersion, 30);
+    assert.equal(install.inventory.upgrade.stateVersion, 31);
+    assert.deepEqual(install.enrichmentMigration.applied, []);
+    assert.deepEqual(JSON.parse(readFileSync(config.settingsPath)), { ...settings, version: 13 });
+    assert.deepEqual(databaseContents(config.databasePath), prior['enrichment.sqlite']);
+    for (const provider of Object.values(config.providers)) assert.equal(provider.requestLimit, 1);
+    install.settings.update({ enrich: { veniceRequestLimit: 4 } });
+    snapshot = await runBackup(config);
+    assert.equal(snapshot.complete, true);
+  } finally { closeInstallation(install); }
+
+  // An ordinary backup keeps the number.
+  const restored = fixtureConfig(join(root, 'restored'));
+  restoreSnapshot(snapshot.dir, restored);
+  const reopened = await openInstallation(restored, 'verify');
+  try {
+    assert.equal(restored.providers.venice.requestLimit, 4);
+    assert.equal(restored.providers.cloud_openai.requestLimit, 1);
+    assert.equal(restored.defaultProvider, 'venice');
+  } finally { closeInstallation(reopened); }
+
+  // 1.4.0 refuses the upgraded folder, and starts on the recovery point.
+  const older = cutGuard(config);
+  older.preflight();
+  await assert.rejects(preparePersistentStateUpgrade({ guard: older, config, currentStateVersion: 30,
+    currentServerVersion: '1.4.0' }), { code: 'persistent_state_downgrade_refused' });
+  const rollback = fixtureConfig(join(root, 'rollback'));
+  restoreSnapshot(join(config.backup.dir, point.snapshotName), rollback);
+  assert.deepEqual(installationContents(rollback), prior);
+  const old = cutGuard(rollback);
+  old.preflight();
+  assert.equal((await preparePersistentStateUpgrade({ guard: old, config: rollback, currentStateVersion: 30,
+    currentServerVersion: '1.4.0' })).action, 'none');
 });

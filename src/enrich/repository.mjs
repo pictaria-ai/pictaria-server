@@ -927,6 +927,12 @@ export class Repository {
     return row ? { id: row.profile_id, revisionId: row.id, revision: row.revision, name: row.name } : null;
   }
 
+  // The AI requests at once of a run, or null for a run that sent one at a time.
+  configurationRequestLimit(id) {
+    return this.db.prepare(`SELECT json_extract(snapshot_json, '$.processing.requestLimit') AS n
+      FROM enrich_configurations WHERE id = ?`).get(id)?.n ?? null;
+  }
+
   getRunConfiguration(id) {
     if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) return null;
     const row = this.db.prepare(`
@@ -2429,11 +2435,13 @@ export class Repository {
     const retryableFailures = Number.isFinite(counters?.failed) && counters.failed === 0
       ? 0
       : this.jobRunRetryFailures(id, { limit: 0 })?.count ?? 0;
+    const requestLimit = this.configurationRequestLimit(row.configuration_id);
     return {
       id,
       title: row.title,
       provider: row.provider,
       model: row.model,
+      ...(requestLimit ? { requestLimit } : {}),
       promptVersion: row.prompt_version,
       taxonomyVersion: row.taxonomy_version,
       inferenceHostLabel: jobRunHostLabel(row.inference_host_label),

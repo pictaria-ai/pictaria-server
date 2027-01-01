@@ -2187,8 +2187,8 @@ test('admin UI smoke: gate, Insights lens, Curate, Smart Albums', { timeout: 120
     );
     assert.equal(
       await page.evaluate('document.querySelectorAll("#fields-providers .field").length'),
-      18,
-      'all provider key/model/URL fields live in AI Providers',
+      26,
+      'all provider key/model/URL/request-limit fields live in AI Providers',
     );
     assert.ok(
       await page.evaluate('!!document.querySelector("#fields-providers #f2-providers-openAiApiKey")'),

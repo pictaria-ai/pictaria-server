@@ -2020,7 +2020,7 @@ test('retired Curate work stays unreachable through idle boot, Enrich and restar
   await assertIdle();
   const { upgrade } = JSON.parse(readFileSync(join(dir, 'persistent-state.json')));
   assert.equal(upgrade.recoveryPoint.fromStateVersion, 28);
-  assert.equal(upgrade.stateVersion, 30);
+  assert.equal(upgrade.stateVersion, 31);
   assert.deepEqual(calls, []);
   assert.deepEqual(downloads, []);
   const run = await request('/api/enrich/run', 'POST', { assetIds: ids, sendToCurate: true });

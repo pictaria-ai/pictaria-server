@@ -2,6 +2,7 @@ import { AiConnectionPaused } from '../ai/connections.mjs';
 import { RequestGate } from '../ai/requestGate.mjs';
 import { DEFAULT_MAX_RESPONSE_BYTES } from '../fetchWithTimeout.mjs';
 import { ImageRoom } from './imageRoom.mjs';
+import { steppedDownNotice, stoppedMessage } from './requestLimitText.mjs';
 import { timingErrorKind } from './timing.mjs';
 import { beginPhotoWrite } from './photoWriters.mjs';
 import { EnrichDiscovery } from './discovery.mjs';
@@ -416,7 +417,8 @@ async function executeBatch({
   const gate = requestLimit > 1 && aiSession && aiConnections
     ? new RequestGate({ session: aiSession, connections: aiConnections, provider, limit: requestLimit,
       waitCapMs: PROVIDER_RETRY_AFTER_CAP_MS, isOverload: isRetryableProviderOverload,
-      onWait: ms => log(`AI connection is cooling down — retrying in ${formatRetryDelay(ms)}`), onStepDown })
+      onWait: ms => log(`AI connection is cooling down — retrying in ${formatRetryDelay(ms)}`),
+      onStepDown: () => { log(steppedDownNotice(provider.providerName, requestLimit)); onStepDown(); } })
     : null;
   const room = gate ? new ImageRoom(Math.min(provider.maxImageBytes ?? Infinity,
     imageSource === 'original' ? ORIGINAL_MAX_RESPONSE_BYTES : DEFAULT_MAX_RESPONSE_BYTES)) : null;
@@ -718,7 +720,11 @@ async function executeBatch({
   gate?.close();
   // Requests that were still open may have met something worse than the
   // problem that stopped the run, such as a rejected key.
-  if (fatal instanceof AiConnectionPaused && gate?.problem) fatal = new AiConnectionPaused(gate.problem);
+  if (fatal instanceof AiConnectionPaused && gate?.problem) {
+    // Name the number only when several requests were really open.
+    const several = gate.problem.state === 'cooldown' && gate.peak > 1 && !gate.steppedDown;
+    fatal = new AiConnectionPaused(gate.problem, several ? stoppedMessage(provider.providerName, requestLimit, gate.cause) : undefined);
+  }
   fatal ??= gate?.fault ?? null;
   if (fatal) throw fatal;
 

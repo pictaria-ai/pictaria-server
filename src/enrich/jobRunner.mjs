@@ -2,6 +2,7 @@ import { connectionMessage } from '../ai/connections.mjs';
 import { awaitDrain } from '../lifecycle.mjs';
 import { runBatch, loadPrompts, emptyCounters } from './runner.mjs';
 import { createProvider } from './providers.mjs';
+import { steppedDownNotice, waitingHint } from './requestLimitText.mjs';
 import { captureClient, captureRunConfiguration } from './runConfiguration.mjs';
 import { configuredSecrets, sanitizeDiagnostic } from '../diagnostics.mjs';
 
@@ -24,6 +25,7 @@ export class EnrichJobRunner {
     this.activeProvider = null;
     this.aiSession = null;
     this.requestGate = null; // only while a run may send several requests
+    this.reached = null; // likewise: how far that run has come
     this.state = idleState();
     this.runPromise = null;
     this.runLifecycle = null;
@@ -48,7 +50,7 @@ export class EnrichJobRunner {
     }
     return {
       ...this.state,
-      ...(this.state.aiRequests ? { aiRequests: { ...this.state.aiRequests, open: this.requestGate?.open ?? 0 } } : {}),
+      ...(this.state.aiRequests ? { aiRequests: this.#aiRequests(aiConnection) } : {}),
       aiConnection,
       scheduling: this.aiSession?.status() ?? { state: 'idle', reason: null },
       activeProfile: this.profiles?.list().find(p => p.isActive) ?? null,
@@ -425,6 +427,7 @@ export class EnrichJobRunner {
     // Fail before claiming the runner if durable timing cannot be started.
     const timingRunId = this.repo.timings?.startRun(configuration) ?? null;
     const { requestLimit } = configuration.snapshot.processing;
+    this.reached = requestLimit > 1 ? { position: 0, total: 0, open: 0 } : null;
     this.state = {
       ...idleState(),
       // Only for a run that may send several requests at once.
@@ -616,8 +619,18 @@ export class EnrichJobRunner {
     }
   }
 
+  // What the page shows about a run that may send several requests at once.
+  #aiRequests(aiConnection) {
+    const { limit, steppedDown } = this.state.aiRequests, { provider, running } = this.state;
+    return {
+      limit, steppedDown, open: this.requestGate?.open ?? 0,
+      hint: running && !steppedDown && aiConnection?.state === 'cooldown' ? waitingHint(provider) : null,
+      notice: steppedDown ? steppedDownNotice(provider, limit) : null,
+    };
+  }
+
   #onProgress(message) {
-    const match = /^\[(\d+)\/(\d+)\]/.exec(message);
+    const match = /^\[(\d+)\/(\d+)\]( analyzing)?/.exec(message);
     if (match) {
       this.state.progress = { position: Number(match[1]), total: Number(match[2]) };
     }
@@ -625,6 +638,13 @@ export class EnrichJobRunner {
     if (counterMatch) {
       const key = counterMatch[1] === 'tags' ? 'succeeded' : 'failed';
       this.state.liveCounters[key] += 1;
+    }
+    // Above 1 the photos that are still open do not count as reached yet.
+    const { reached } = this;
+    if (reached && (match || counterMatch)) {
+      if (match) { reached.position = Math.max(reached.position, Number(match[1])); reached.total = Number(match[2]); }
+      reached.open += (match?.[3] ? 1 : 0) - (counterMatch ? 1 : 0);
+      this.state.progress = { position: Math.max(0, reached.position - reached.open), total: reached.total };
     }
     this.#log(message);
   }

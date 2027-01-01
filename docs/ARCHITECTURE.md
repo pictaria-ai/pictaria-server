@@ -67,6 +67,17 @@ data/               all persistent state (gitignored): enrichment.sqlite,
 
 The [Curate referee](CURATE-AI.md) consumes the same annotated review rows as
 the page. Enrich and the referee share one scheduler and provider pause state.
+
+An Enrich run with **AI requests at once** above 1 sends through `RequestGate`
+(`ai/requestGate.mjs`). The gate holds one scheduler turn and one connection
+ticket for all open requests, tops them up, and returns both when none is open.
+It records a connection problem while other requests are still open, then
+waits once for the whole run and lets one recovery request go alone. Recovery
+requests, and every request after the step down to one at a time, use the same
+single-request call as Curate. `ImageRoom` (`enrich/imageRoom.mjs`) loads images
+one at a time and keeps the loaded ones within 96 MiB, except that one image may
+always be open. A run at 1 uses neither class.
+
 The [shared decision layer](CURATE-DECISIONS.md) now records Curate/Frame intent,
 operation receipts and conditional Undo in the same SQLite transaction as the
 existing durable sync queue.

@@ -62,6 +62,15 @@ const SERVER_FIELDS = {
   },
 };
 
+// How many requests one Enrich run may have open at once with this provider.
+// Absent means 1. Curate and voice do not use it.
+const requestLimit = provider => ({
+  label: 'AI requests at once',
+  number: { min: 1, max: 16, integer: true },
+  read: config => config.providers[provider]?.requestLimit ?? 1,
+  apply: (config, value) => { (config.providers[provider] ??= {}).requestLimit = value; },
+});
+
 const ENRICH_FIELDS = {
   historyRuns: {
     env: 'ENRICH_HISTORY_RUNS', label: 'Run summaries to keep',
@@ -169,6 +178,7 @@ const ENRICH_FIELDS = {
       config.providers.cloud_openai.modelName = value;
     },
   },
+  openAiRequestLimit: requestLimit('cloud_openai'),
   lmStudioBaseUrl: {
     env: 'LMSTUDIO_BASE_URL',
     label: 'LM Studio base URL',
@@ -186,6 +196,7 @@ const ENRICH_FIELDS = {
       config.providers.local_lmstudio.modelName = value;
     },
   },
+  lmStudioRequestLimit: requestLimit('local_lmstudio'),
   openAiCompatibleBaseUrl: {
     env: 'OPENAI_COMPATIBLE_BASE_URL',
     label: 'OpenAI-compatible base URL',
@@ -212,6 +223,7 @@ const ENRICH_FIELDS = {
       config.providers.openai_compatible.modelName = value;
     },
   },
+  openAiCompatibleRequestLimit: requestLimit('openai_compatible'),
   ollamaLocalBaseUrl: {
     env: 'OLLAMA_LOCAL_BASE_URL',
     label: 'Ollama (local) base URL',
@@ -229,6 +241,7 @@ const ENRICH_FIELDS = {
       config.providers.local_ollama.modelName = value;
     },
   },
+  ollamaLocalRequestLimit: requestLimit('local_ollama'),
   openRouterApiKey: {
     env: 'OPENROUTER_API_KEY',
     label: 'OpenRouter API key',
@@ -246,6 +259,7 @@ const ENRICH_FIELDS = {
       config.providers.openrouter.modelName = value;
     },
   },
+  openRouterRequestLimit: requestLimit('openrouter'),
   ollamaApiKey: {
     env: 'OLLAMA_API_KEY',
     label: 'Ollama API key',
@@ -263,6 +277,7 @@ const ENRICH_FIELDS = {
       config.providers.cloud_ollama.modelName = value;
     },
   },
+  ollamaRequestLimit: requestLimit('cloud_ollama'),
   veniceApiKey: {
     env: 'VENICE_API_KEY',
     label: 'Venice API key',
@@ -280,6 +295,7 @@ const ENRICH_FIELDS = {
       config.providers.venice.modelName = value;
     },
   },
+  veniceRequestLimit: requestLimit('venice'),
   anthropicApiKey: {
     env: 'ANTHROPIC_API_KEY',
     label: 'Claude API key',
@@ -297,6 +313,7 @@ const ENRICH_FIELDS = {
       (config.providers.cloud_anthropic ??= {}).modelName = value;
     },
   },
+  anthropicRequestLimit: requestLimit('cloud_anthropic'),
   // Prompt overrides. Empty means the built-in prompt files (prompts/ dir)
   // are used; a run with either override set records prompt version
   // "<version>-custom" so history stays honest.
@@ -578,7 +595,7 @@ const SECTIONS = {
 
 const PROTOTYPE_SPECIAL_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
-export const SETTINGS_VERSION = 12;
+export const SETTINGS_VERSION = 13;
 
 // Only credentials whose destination authority can vary belong here. Fixed
 // public APIs (OpenAI, ElevenLabs, Geoapify) do not need a stored binding.
@@ -732,6 +749,8 @@ const SETTINGS_MIGRATIONS = new Map([
     migrated.version = 12;
     return migrated;
   }],
+  // Adds the optional number of AI requests at once per provider. Absent is 1.
+  [12, (state) => ({ ...structuredClone(state), version: 13 })],
 ]);
 
 // The persisted contract intentionally excludes labels and help copy: those

@@ -129,7 +129,10 @@ for (const [name, { limit, photos, refused, atOnce = Infinity, waits }] of Objec
     await world.start();
     await world.serve({ refuse: (request, busy) => refused.includes(request.photo) || busy >= atOnce });
     assert.equal(world.runner.isRunning(), false);
-    assert.match(world.runner.status().error, /cooling down/);
+    // After the step down the run ends like a run with a limit of 1.
+    assert.match(world.runner.status().error, world.runner.status().aiRequests.steppedDown
+      ? /cooling down/ : new RegExp(`^Rate limit reached with ${limit} AI requests at once\\. If this repeats, lower that number`));
+    assert.equal(world.runner.status().aiRequests.steppedDown, atOnce < limit);
     assert.ok(world.waits <= waits, `${world.waits} waits`);
     assert.equal(world.strikes(), 0);
     assert.equal(world.results().failed_infra, 1);
@@ -158,10 +161,12 @@ test('after three refused tries in a row the run finishes one at a time', async 
   assert.deepEqual(world.results(), { succeeded: 40 });
   assert.equal(world.twice(), 0);
   assert.deepEqual(world.connection(), ready);
-  assert.deepEqual(world.runner.status().aiRequests, { limit: world.limit, steppedDown: true, open: 0 });
+  const { limit, steppedDown, open, notice } = world.runner.status().aiRequests;
+  assert.deepEqual({ limit, steppedDown, open }, { limit: world.limit, steppedDown: true, open: 0 });
+  assert.match(notice, /kept refusing requests with \d+ at once, so the rest of this run went one at a time\./);
   // The next run tries the number from Settings again.
   await world.start({ skipAnySuccessful: false, assetIds: ['n1', 'n2', 'n3'] });
-  assert.deepEqual(world.runner.status().aiRequests, { limit: world.limit, steppedDown: false, open: 1 });
+  assert.deepEqual(world.runner.status().aiRequests, { limit: world.limit, steppedDown: false, open: 1, hint: null, notice: null });
 }));
 
 test('tries that are not in a row do not add up', async () => each([4], { photos: 120 }, async world => {

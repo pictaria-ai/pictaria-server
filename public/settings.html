@@ -62,6 +62,9 @@
     .setting-text { flex: 1; min-width: 0; }
     .setting-title { font-weight: 700; font-size: 14px; }
     .setting-desc { color: var(--p-muted); font-size: 12.5px; margin-top: 2px; }
+    .request-limit-note { color: var(--p-gold); font-size: 12.5px; margin-top: 3px; line-height: 1.45; }
+    .p-input[data-type="requests"][aria-invalid="true"] { border-color: var(--p-danger); }
+    .request-limit-note.bad { color: var(--p-danger); }
     .credential-warning { color: var(--p-danger); font-size: 12.5px; margin-top: 5px; line-height: 1.45; }
     .field { display: grid; gap: 4px; padding: 9px 0; }
     .field label { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 8px; }
@@ -765,6 +768,24 @@
       cloud_anthropic: 'Claude (Anthropic)',
     };
 
+    // How many requests one Enrich run may send at once. The note below the
+    // field appears only above 1.
+    const REQUEST_LIMIT_NOTES = {
+      local: 'Applies to Enrich only. More requests at once need more memory on your model server. With very large images, fewer are sent. If runs time out or keep pausing, lower this number.',
+      cloud: 'Applies to Enrich only. More requests at once reach your provider’s rate limits sooner. The price per photo stays the same. With very large images, fewer are sent. If runs keep pausing, lower this number.',
+    };
+    const requestLimitRow = (key, where, text, docs, docsLabel) => ({ key, sourceSection: 'enrich', type: 'requests', where, width: 80, placeholder: '1',
+      desc: `How many photos Enrich may send at once, from 1 to 16. The default is 1. ${text}`, docs, docsLabel: `${docsLabel} ↗` });
+    function showRequestLimit(row, input) {
+      const raw = input.value.trim(), value = Number(raw);
+      const invalid = input.validity.badInput || (raw !== '' && (!Number.isInteger(value) || value < 1 || value > 16));
+      const message = el(`${input.id}-message`);
+      input.setAttribute('aria-invalid', String(invalid));
+      message.className = invalid ? 'request-limit-note bad' : 'request-limit-note';
+      message.textContent = invalid ? 'Enter a whole number from 1 to 16.' : value > 1 ? REQUEST_LIMIT_NOTES[row.where] : '';
+      message.hidden = !message.textContent;
+    }
+
     // Field layout for the generated sections. Labels come from the server;
     // descriptions, order, and control types live here.
     const SPEC = {
@@ -783,29 +804,37 @@
         { head: 'LM Studio' },
         { key: 'lmStudioBaseUrl', sourceSection: 'enrich', type: 'text', placeholder: 'http://127.0.0.1:1234/v1', desc: 'The address of LM Studio’s OpenAI-compatible server.' },
         { key: 'lmStudioModel', sourceSection: 'enrich', type: 'text', desc: 'The model identifier exactly as LM Studio lists it — swap it here when trying out models.' },
+        requestLimitRow('lmStudioRequestLimit', 'local', 'Set it no higher than Max Concurrent Predictions, which you choose in LM Studio when you load the model.', 'https://lmstudio.ai/docs/app/advanced/parallel-requests', 'LM Studio’s docs'),
         { head: 'OpenAI-compatible' },
         { key: 'openAiCompatibleBaseUrl', sourceSection: 'enrich', type: 'text', placeholder: 'http://llama-host:8080/v1', desc: 'The base URL of a compatible chat-completions server, including its API prefix. Tested first with llama.cpp.' },
         { key: 'openAiCompatibleApiKey', sourceSection: 'enrich', type: 'secret', desc: 'Optional. Leave blank when the endpoint does not require a bearer API key.' },
         { key: 'openAiCompatibleModel', sourceSection: 'enrich', type: 'text', desc: 'The vision-capable model identifier the endpoint accepts.' },
+        requestLimitRow('openAiCompatibleRequestLimit', 'local', 'Set it no higher than the number your server handles at once. For llama.cpp, that is its --parallel option.', 'https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md', 'llama.cpp’s docs'),
         { head: 'Ollama' },
         { key: 'ollamaLocalBaseUrl', sourceSection: 'enrich', type: 'text', placeholder: 'http://127.0.0.1:11434', desc: 'The address of your local Ollama server.' },
         { key: 'ollamaLocalModel', sourceSection: 'enrich', type: 'text', desc: 'The model identifier exactly as Ollama lists it — swap it here when trying out models.' },
+        requestLimitRow('ollamaLocalRequestLimit', 'local', 'Set it no higher than OLLAMA_NUM_PARALLEL on your Ollama server. Until you set that, Ollama usually handles one at a time.', 'https://docs.ollama.com/faq#how-does-ollama-handle-concurrent-requests', 'Ollama’s docs'),
         { division: 'Cloud Models', separated: true },
         { head: 'Ollama Cloud' },
         { key: 'ollamaApiKey', sourceSection: 'enrich', type: 'secret' },
         { key: 'ollamaModel', sourceSection: 'enrich', type: 'text' },
+        requestLimitRow('ollamaRequestLimit', 'cloud', 'Your Ollama plan decides how many can run at once.', 'https://ollama.com/pricing', 'Ollama’s plans'),
         { head: 'OpenAI' },
         { key: 'openAiApiKey', sourceSection: 'server', type: 'secret' },
         { key: 'openAiModel', sourceSection: 'enrich', type: 'text' },
+        requestLimitRow('openAiRequestLimit', 'cloud', 'OpenAI limits how much you send per minute, not how many at once. Your limits depend on your account.', 'https://developers.openai.com/api/docs/guides/rate-limits', 'OpenAI’s docs'),
         { head: 'OpenRouter' },
         { key: 'openRouterApiKey', sourceSection: 'enrich', type: 'secret' },
         { key: 'openRouterModel', sourceSection: 'enrich', type: 'text' },
+        requestLimitRow('openRouterRequestLimit', 'cloud', 'OpenRouter limits free models and new accounts per minute. Other limits depend on the model.', 'https://openrouter.ai/docs/api_reference/limits', 'OpenRouter’s docs'),
         { head: 'Venice' },
         { key: 'veniceApiKey', sourceSection: 'enrich', type: 'secret', desc: 'Venice offers private models. Choose one marked “private” for contractual zero retention; “anonymized” only removes your identity.', docs: 'https://docs.venice.ai/overview/privacy' },
         { key: 'veniceModel', sourceSection: 'enrich', type: 'text', placeholder: 'e.g. qwen3-vl-235b-a22b' },
+        requestLimitRow('veniceRequestLimit', 'cloud', 'Venice limits how much you send per minute, not how many at once. Your limits depend on the model.', 'https://docs.venice.ai/api-reference/rate-limiting', 'Venice’s docs'),
         { head: 'Claude (Anthropic)' },
         { key: 'anthropicApiKey', sourceSection: 'enrich', type: 'secret', desc: 'Use a Claude Console API key scoped to one workspace, with API billing enabled. A Claude.ai Pro or Max subscription does not include API usage. Anthropic receives the prompts and images you send.', docs: 'https://platform.claude.com/docs/en/manage-claude/authentication' },
         { key: 'anthropicModel', sourceSection: 'enrich', type: 'text', placeholder: 'Enter a Claude model ID', desc: 'Defaults to Claude Haiku 5.5. You can enter another model ID that supports images and structured output; see the Claude model documentation.', docs: 'https://platform.claude.com/docs/en/models/overview' },
+        requestLimitRow('anthropicRequestLimit', 'cloud', 'Anthropic limits how much you send per minute, not how many at once. Your limits depend on your account.', 'https://platform.claude.com/docs/en/api/rate-limits', 'Anthropic’s docs'),
         { head: 'ElevenLabs' },
         { key: 'elevenLabsApiKey', sourceSection: 'voice', type: 'secret', desc: 'Used for text-to-speech in Pictaria Frame. Select ElevenLabs as the TTS provider under Voice TTS.' },
       ],
@@ -1050,7 +1079,7 @@
           } else {
             input = document.createElement('input');
             input.className = 'p-input';
-            input.type = row.type === 'secret' ? 'password' : row.type === 'number' ? 'number' : row.type === 'time' ? 'time' : 'text';
+            input.type = row.type === 'secret' ? 'password' : row.type === 'number' || row.type === 'requests' ? 'number' : row.type === 'time' ? 'time' : 'text';
             input.autocomplete = 'off';
             if (row.placeholder) input.placeholder = row.placeholder;
             if (row.width) input.style.width = `${row.width}px`;
@@ -1087,6 +1116,16 @@
             wrap.append(input, toggle);
             field.append(wrap);
           } else if (row.type !== 'switch') field.append(input);
+          if (row.type === 'requests') {
+            Object.assign(input, { min: 1, max: 16, step: 1 });
+            const message = document.createElement('div');
+            message.id = `${id}-message`;
+            message.setAttribute('role', 'status');
+            message.hidden = true;
+            input.setAttribute('aria-describedby', message.id);
+            input.addEventListener('input', () => showRequestLimit(row, input));
+            field.append(message);
+          }
           if (row.builtinPrompt) {
             const load = document.createElement('button');
             load.type = 'button';
@@ -1131,7 +1170,7 @@
               docsLink.href = row.docs;
               docsLink.target = '_blank';
               docsLink.rel = 'noopener';
-              docsLink.textContent = 'More in the docs ↗';
+              docsLink.textContent = row.docsLabel ?? 'More in the docs ↗';
               docsLink.style.color = 'var(--p-accent)';
               desc.append(' ', docsLink);
             }
@@ -1183,6 +1222,7 @@
             input.checked = Boolean(meta.value);
           } else {
             input.value = meta.value ?? '';
+            if (row.type === 'requests') showRequestLimit(row, input);
           }
           el(`src2-${section}-${row.key}`).hidden = meta.source !== 'environment';
           const credentialWarning = el(`credential-warning-${section}-${row.key}`);
@@ -1531,6 +1571,15 @@
     async function saveSection(section) {
       const patch = {};
       const clean = cleanState[section] ?? {};
+      const invalid = el(`fields-${section}`).querySelector('[data-type="requests"][aria-invalid="true"]');
+      if (invalid) {
+        const note = el(`note-${section}`);
+        note.classList.remove('warn');
+        note.classList.add('bad');
+        note.textContent = 'Not saved. Check the number above.';
+        invalid.focus();
+        return;
+      }
       for (const row of SPEC[section]) {
         if (row.head) continue;
         const input = el(`f2-${section}-${row.key}`);
@@ -1548,6 +1597,8 @@
           values[row.key] = input.checked;
         } else if (row.type === 'textarea') {
           values[row.key] = input.value.trim() ? input.value : null;   // empty = back to built-in
+        } else if (row.type === 'requests') {
+          values[row.key] = input.value.trim() ? Number(input.value) : null;   // empty = back to 1
         } else {
           values[row.key] = input.value;
         }
