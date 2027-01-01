@@ -308,9 +308,12 @@ Pictaria uses `coral` in place of `fable`, `nova` and `onyx`. Speeds above
 1.5 count as 1.5. OpenAI speech is always WAV. `OPENAI_TTS_FORMAT` no
 longer has an effect. ElevenLabs is unchanged.
 
-**Going back to v1.5.0.** Stop Server and start v1.5.0 with the same data.
-You do not need to restore a backup. OpenAI speech stops working on
-v1.5.0 on January 6, 2027.
+**Going back to v1.5.0.** Version 1.5.0 cannot use `gpt-realtime-2.1-mini`.
+If you entered that model in Settings → Voice TTS or `OPENAI_TTS_MODEL`,
+change it back to `gpt-4o-mini-tts` there before you go back.
+
+Stop Server and start v1.5.0 with the same data. You do not need to
+restore a backup. OpenAI speech stops working on v1.5.0 on January 6, 2027.
 
 ## Upgrading to v1.5.0
 
