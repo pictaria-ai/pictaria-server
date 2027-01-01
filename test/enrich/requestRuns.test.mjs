@@ -221,6 +221,68 @@ test('a refused request that was open alone says nothing about the number', asyn
   });
 });
 
+// What counts as a refused try, step by step. `N` is the number from Settings.
+// Each step ends with the count that the run must have then.
+const refuse = async (world, ...requests) => { for (const request of requests) request.fail(429); await settle(); for (const request of world.open()) { request.ok(); await settle(6); } await settle(); };
+const good = async (world, answers) => { for (let i = 0; i < answers; i++) { world.open()[0].ok(); await settle(); } };
+const recover = async world => { await world.advance(31_000); assert.equal(world.inFlight(), 1, 'one recovery request alone'); world.open()[0].ok(); await settle(); };
+const holdDownloads = world => { const held = []; world.download = () => new Promise(resolve => held.push(() => resolve())); return held; };
+const letGo = async (world, held) => { world.download = null; for (const go of held.splice(0)) go(); await settle(); };
+const allRefused = async world => { await refuse(world, ...world.open()); };
+const cases = {
+  'every group is refused': [4, [[allRefused, 1], [recover, 1], [allRefused, 2], [recover, 2], [allRefused, 3]]],
+  'only the fourth of four is refused, each time': [4, [1, 2, 3].flatMap(count => [[world => refuse(world, world.open()[3]), count], [recover, count]])],
+  'two photos fail before the first success': [2, [
+    [async world => { await refuse(world, ...world.open()); }, 1], [recover, 1], [allRefused, 2], [recover, 2], [allRefused, 3]], [400, 400]],
+  'the first two succeed and the third is refused, each time': [2, [1, 2, 3, 4].flatMap(() => [
+    [async world => { await good(world, 1); await refuse(world, world.open()[1]); }, 0], [recover, 0]])],
+  'the first one is refused after many later ones succeeded': [2, [
+    [async world => { const [slow] = world.open(); for (let i = 0; i < 6; i++) { world.open().find(request => request !== slow).ok(); await settle(); } await refuse(world, slow); }, 1],
+    [recover, 1], [allRefused, 2]]],
+  'many good answers, and then one that is refused alone': [2, [
+    [allRefused, 1], [recover, 1], [allRefused, 2], [recover, 2], [world => good(world, 22), 2],
+    [async world => {
+      const held = holdDownloads(world);
+      await good(world, 2); held.shift()(); await settle();
+      assert.equal(world.inFlight(), 1); await refuse(world, world.open()[0]); await letGo(world, held);
+    }, 0], [recover, 0], [allRefused, 1]]],
+  'one that is refused alone, before several were open': [2, [
+    [allRefused, 1],
+    [async world => {
+      const held = holdDownloads(world);
+      await recover(world);
+      assert.equal(world.inFlight(), 1); await refuse(world, world.open()[0]); await letGo(world, held);
+    }, 1], [recover, 1], [allRefused, 2]]],
+  'a connection check tests the connection in place of the recovery request': [2, [
+    [allRefused, 1], [recover, 1], [world => good(world, 4), 1],
+    [async world => {
+      const check = checkConnection(world);
+      const [first, second] = world.open();
+      first.fail(429); await settle(); await world.advance(31_000); second.ok(); await settle();
+      await check.passes();
+    }, 0], [allRefused, 1]]],
+  'a discarded photo takes no place': [2, [
+    [allRefused, 1],
+    [async world => { world.repo.db.prepare("UPDATE assets SET enrich_discarded_at='2026-01-01' WHERE asset_id='p003'").run(); await recover(world); }, 1],
+    [world => refuse(world, world.open()[1]), 2]]],
+};
+for (const [name, [limit, steps, before = []]] of Object.entries(cases)) {
+  test(`counting refused tries: ${name}`, async () => requestWorld({ limit, photos: 90 }, async world => {
+    await world.start();
+    for (const status of before) { world.open()[0].fail(status); await settle(); }
+    world.open()[0].ok(); await settle();
+    assert.equal(world.inFlight(), limit);
+    for (const [i, [step, count]] of steps.entries()) {
+      await step(world);
+      assert.equal(world.runner.requestGate.refusedTries, count, `after step ${i + 1}`);
+      assert.equal(world.runner.status().aiRequests.steppedDown, count >= 3);
+    }
+    await world.finish();
+    assert.equal(world.twice(), 0);
+    assert.equal(world.runner.status().error, null);
+  }));
+}
+
 test('tries that are not in a row do not add up', async () => each([4], { photos: 120 }, async world => {
   let refusals = 0, healthy = 0;
   await world.start();
@@ -509,4 +571,53 @@ test('a group whose ticket cannot be claimed sends nothing at all', async () => 
   assert.match(world.runner.status().error, /made-up disk error/);
   assert.equal(world.strikes(), 0);
   assert.deepEqual(world.connection(), ready);
+}));
+
+test('an error of our own while a single request of a run above 1 is stored ends the run with that error', async () => {
+  // The recovery request, as the last photo and with more to come, and a
+  // request after the step down.
+  for (const photos of [3, 40]) for (const answer of ['ok', 429]) await requestWorld({ limit: 2, photos }, async world => {
+    const [first, second] = await world.ramp();
+    first.fail(429); await settle(); second.ok(); await settle();
+    await world.advance(31_000);
+    failOnce(world.repo.aiLimits, 'finish');
+    if (answer === 'ok') world.open()[0].ok(); else world.open()[0].fail(answer);
+    await settle(60);
+    assert.equal(world.runner.isRunning(), false);
+    assert.equal(world.runner.status().error, 'made-up disk error');
+    assert.deepEqual(world.results(), { succeeded: 2 }, 'no photo is blamed');
+    assert.equal(world.connection().held, true, 'closed until the next start, as at 1');
+  });
+  await each(LIMITS, {}, async world => {
+    await stepDown(world);
+    world.open()[0].ok(); await settle();
+    const { succeeded } = world.results();
+    failOnce(world.repo.aiLimits, 'finish');
+    world.open()[0].ok(); await settle(60);
+    assert.equal(world.runner.status().error, 'made-up disk error');
+    assert.deepEqual(world.results(), { succeeded });
+  });
+});
+
+test('an error of our own while a connection check is stored stops the run as at 1 and blames neither photo nor number', async () => each([2, 4], {}, async world => {
+  // A refused photo waits, and the check is next because the wait ran out.
+  const open = await world.ramp();
+  const check = world.connections.verify('provider:openai_compatible');
+  open[0].fail(429); await settle(); await world.advance(31_000);
+  for (const request of open.slice(1)) { request.ok(); await settle(8); }
+  failOnce(world.repo.aiLimits, 'finish');
+  world.open()[0].ok({ ok: true }); await check; await settle(60);
+  assert.equal(world.runner.isRunning(), false);
+  assert.equal(world.runner.status().error, 'AI request in progress.');
+  assert.deepEqual(world.results(), { failed_infra: 1, succeeded: world.limit });
+}));
+
+test('an error of our own while a waiting photo is checked for a discard ends the run and blames no photo', async () => each(LIMITS, {}, async world => {
+  for (const request of await world.ramp()) { request.fail(429); await settle(6); }
+  failOnce(world.repo, 'isAssetDiscarded');
+  await world.advance(31_000); await settle(60);
+  assert.equal(world.runner.isRunning(), false);
+  assert.equal(world.runner.status().error, 'made-up disk error');
+  assert.equal(world.strikes(), 0);
+  assert.equal(world.connection().held, false);
 }));

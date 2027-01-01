@@ -2,6 +2,7 @@
 // what its kind does in a run that sends one request at a time.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ImmichClient } from '../../src/immich.mjs';
 import { killedRun, photoIds, requestWorld, settle } from './requestWorld.mjs';
 
 const LIMITS = [2, 4, 16];
@@ -285,6 +286,83 @@ test('a run that ends while it looks for more photos loads and blames none of th
     assert.equal(world.runner.isRunning(), false);
     assert.deepEqual(loaded, ['p001', 'p002', 'p003']);
     assert.deepEqual(world.results(), { failed_infra: 1, succeeded: 2 });
+  });
+});
+
+test('a photo that is discarded while it waits is not sent, also if it was refused before', async () => {
+  for (const which of ['refused', 'waiting']) await each([2, 4], { photos: 12 }, async world => {
+    // Only a photo that failed before can be discarded.
+    for (const id of world.ids) world.repo.upsertAsset({ id, originalPath: `${id}.jpg` });
+    for (const id of world.ids) world.repo.recordProcessingRun({ assetId: id, provider: 'openai_compatible', model: 'another-model',
+      promptVersion: 'v1', taxonomyVersion: 'v1', status: 'failed', error: 'made-up failure' });
+    const open = await world.ramp(), refused = open[0].photo;
+    open[0].fail(429); await settle();
+    for (const request of open.slice(1)) { request.ok(); await settle(8); }
+    const sent = world.sent.map(request => request.photo);
+    const photo = which === 'refused' ? refused : world.ids.find(id => !sent.includes(id));
+    assert.equal(world.repo.discardAssets([photo]).discarded, 1);
+    const before = world.sent.length;
+    await world.advance(31_000);
+    assert.equal(world.inFlight(), 1, 'another photo is the recovery request');
+    await world.finish();
+    assert.ok(!world.sent.slice(before).some(request => request.photo === photo), which);
+    assert.deepEqual(world.results(), { failed: 12, succeeded: 11 });
+    assert.ok(world.log().some(line => line.endsWith(`skipping ${photo}; discarded from enrichment`)));
+    const { analyzed, succeeded, failed, skippedDiscarded } = world.runner.status().counters;
+    assert.deepEqual({ analyzed, succeeded, failed, skippedDiscarded }, { analyzed: 11, succeeded: 11, failed: 0, skippedDiscarded: 1 });
+    assert.deepEqual(world.connection(), { state: 'ready', reason: null, wait: null, held: false });
+  });
+});
+
+test('a refused photo is recorded when a connection check finds a rejected key before its next try', async () => each([2, 4], {}, async world => {
+  const open = await world.ramp();
+  const check = world.connections.verify('provider:openai_compatible');
+  open[0].fail(429); await settle();
+  // The wait runs out while another photo is still open, so the check is next.
+  await world.advance(31_000);
+  for (const request of open.slice(1)) { request.ok(); await settle(8); }
+  assert.equal(world.inFlight(), 1);
+  assert.equal(world.open()[0].photo, undefined, 'the check, not a photo');
+  world.open()[0].fail(401); await check; await settle(60);
+  assert.equal(world.runner.isRunning(), false);
+  assert.match(world.runner.status().error, /check the API key/);
+  assert.deepEqual(world.results(), { failed_infra: 1, succeeded: world.limit });
+  assert.equal(world.repo.listJobRuns()[0].retryableFailures, 1);
+  assert.equal(world.strikes(), 0);
+}));
+
+test('a library sweep asks Immich for nothing more once the run has ended', async () => {
+  const ids = photoIds(120), asked = { photos: 0, pages: 0 };
+  let list = null; // while set, answers about photos wait
+  const asset = id => ({ id, ownerId: 'made-up-owner', type: 'IMAGE', visibility: 'timeline', isTrashed: false, originalPath: `${id}.jpg`,
+    fileCreatedAt: new Date(1_700_000_000_000 - Number(id.slice(1)) * 1000).toISOString(), updatedAt: '2026-01-01T00:00:00.000Z' });
+  const immich = new ImmichClient({ baseUrl: 'http://immich.test/api', apiKey: 'made-up-key', fetchImpl: async (input, init) => {
+    const url = String(input), id = /assets\/(p\d+)/.exec(url)?.[1];
+    if (url.includes('/search/metadata')) {
+      asked.pages++;
+      const { visibility, updatedAfter } = JSON.parse(init.body);
+      return Response.json({ assets: { items: visibility === 'timeline' && !updatedAfter ? ids.map(asset) : [], nextPage: null } });
+    }
+    if (url.includes('/thumbnail')) return new Response(`image-of-${id}`, { headers: { 'content-type': 'image/jpeg' } });
+    asked.photos++;
+    await list;
+    // All but the first three have gone to the trash since the list was made.
+    return Response.json({ ...asset(id), isTrashed: Number(id.slice(1)) > 3 });
+  } });
+  await requestWorld({ limit: 2, photos: 120, immich }, async world => {
+    await world.start({ assetIds: undefined, maxAnalyzed: 100 });
+    for (let i = 0; i < 40 && !world.inFlight(); i++) await world.advance(250);
+    world.open()[0].ok(); await settle(60);
+    let answer;
+    list = new Promise(resolve => { answer = resolve; });
+    world.open()[0].ok(); await settle(60);
+    world.open()[0].fail(401); await settle(60);
+    const before = { ...asked };
+    answer(); await settle(200);
+    assert.equal(world.runner.isRunning(), false);
+    assert.deepEqual(asked, before);
+    assert.match(world.runner.status().error, /check the API key/);
+    assert.ok(!world.log().some(line => line.includes('no more assets to scan')), 'the key ended the run, not the library');
   });
 });
 

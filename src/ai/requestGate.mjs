@@ -4,7 +4,10 @@ import { AiSchedulingCancelled } from './scheduler.mjs';
 
 // When the first requests after a recovery are refused again, this many times
 // in a row, the number is too high for this provider.
-export const MAX_REFUSED_BURSTS = 3;
+export const MAX_REFUSED_TRIES = 3;
+
+// Someone discarded the photo while it waited here. It is not sent.
+export class PhotoDiscardedError extends Error {}
 
 // Every request of an Enrich run that may have several open at once goes
 // through here. Such a run holds one scheduler turn and one connection ticket
@@ -23,8 +26,7 @@ export class RequestGate {
   #closed = false;
   #cancelled = false;
   #photos = 0;
-  #answered = 0; // since the last shared wait
-  #refusedBursts = 0;
+  #together = 0; // requests that were open next to another one, since the last wait
 
   constructor({ session, connections, provider, limit, waitCapMs, isOverload,
     onWait = () => {}, onStepDown = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
@@ -33,15 +35,17 @@ export class RequestGate {
     this.cause = null; // the answer that ended the run
     this.fault = null; // an error of our own, such as a failed database write
     this.peak = 0;
+    this.refusedTries = 0; // in a row, see #countRefusal
   }
 
-  get open() { return this.#turn?.active ?? 0; }
-  get steppedDown() { return this.#refusedBursts >= MAX_REFUSED_BURSTS; }
+  get open() { return this.#turn?.open.size ?? 0; }
+  get closed() { return this.#closed; }
+  get steppedDown() { return this.refusedTries >= MAX_REFUSED_TRIES; }
 
   // One seat per photo, in the order the run picked them. It stands in for the
   // scheduler session and the connection guard that a single request uses.
-  seat() {
-    const seat = { order: this.#photos++, refusal: null, problem: null, waits: false, failing: false, sentAfter: 0 };
+  seat({ isDiscarded = () => false } = {}) {
+    const seat = { isDiscarded, order: this.#photos++, refusal: null, problem: null, waits: false, failing: false, place: 0 };
     return {
       session: { run: work => this.#enter(seat, work) },
       connections: {
@@ -101,8 +105,8 @@ export class RequestGate {
         return;
       }
     } catch (error) { this.#fail(error); return; }
-    const turn = this.#turn = { accepting: false, shared: false, active: 0, peak: 0, sent: 0, failing: 0,
-      ticket: null, unsaved: false, problem: false, early: false, stops: false, done: Promise.withResolvers() };
+    const turn = this.#turn = { accepting: false, shared: false, open: new Set(), sent: 0, failing: 0,
+      ticket: null, unsaved: false, problem: false, early: false, late: false, stops: false, done: Promise.withResolvers() };
     this.session.run(() => {
       turn.shared = this.limit > 1 && this.connections.status(this.provider).state === 'ready';
       turn.accepting = true;
@@ -116,36 +120,45 @@ export class RequestGate {
 
   #fill(turn) {
     while (!this.#closed && this.#queue.length && !turn.problem && !turn.failing
-      && (turn.sent === 0 || (turn.shared && turn.active < this.limit && this.session.extend()))) {
-      this.#launch(turn, this.#queue.shift());
+      && (turn.sent === 0 || (turn.shared && turn.open.size < this.limit && this.session.extend()))) {
+      const next = this.#queue.shift();
+      if (this.#mayGo(next)) this.#launch(turn, next);
     }
-    if (turn.active === 0) this.#end(turn);
+    if (turn.open.size === 0) this.#end(turn);
+  }
+
+  // A photo can wait here for minutes. A discard in that time holds.
+  #mayGo({ seat, reject }) {
+    try { if (!seat.isDiscarded()) return true; reject(new PhotoDiscardedError()); }
+    catch (error) { this.#fail(error); reject(new AiSchedulingCancelled()); }
+    return false;
   }
 
   // The request goes out before this returns. What stops the gate, such as a
   // ticket that cannot be claimed, is then known before the next photo's turn.
   #launch(turn, { seat, work, resolve, reject }) {
-    turn.sent++; turn.active++;
-    turn.peak = Math.max(turn.peak, turn.active);
-    this.peak = Math.max(this.peak, turn.active);
-    seat.sentAfter = this.#answered;
-    new Promise(started => started(work())).then(resolve, reject).then(() => { turn.active--; this.#fill(turn); });
+    turn.sent++; turn.open.add(seat);
+    this.peak = Math.max(this.peak, turn.open.size);
+    seat.place = 0;
+    if (turn.open.size > 1) for (const open of turn.open) open.place ||= ++this.#together;
+    new Promise(started => started(work())).then(resolve, reject).then(() => { turn.open.delete(seat); this.#fill(turn); });
   }
 
   async #send(seat, submit) {
     const turn = this.#turn;
-    Object.assign(seat, { refusal: null, problem: null, waits: false });
+    Object.assign(seat, { problem: null, waits: false });
+    // A photo keeps its refusal until its next try really goes out.
+    const send = () => { seat.refusal = null; return submit(); };
     if (!turn.shared) {
       const recovering = this.connections.status(this.provider).state === 'recovery-ready';
-      let answer;
-      try { answer = await this.connections.run(this.provider, submit); }
+      try { return await this.connections.run(this.provider, send); }
       catch (error) {
         const status = this.connections.status(this.provider);
+        // Still taken after the answer: our own database did not store it.
+        if (status.state === 'busy' && !(error instanceof AiConnectionPaused)) { this.#fail(error); throw new AiSchedulingCancelled(); }
         this.#note(turn, seat, error, { own: status, stored: status }, recovering);
-        throw error;
+        throw seat.refusal ?? error;
       }
-      this.#answered++;
-      return answer;
     }
     const { limits } = this.connections;
     if (!turn.ticket) {
@@ -156,8 +169,7 @@ export class RequestGate {
       if (ticket.state !== 'started') throw new AiConnectionPaused(this.connections.status(this.provider));
       turn.ticket = ticket;
     }
-    let answer;
-    try { answer = await submit(); }
+    try { return await send(); }
     catch (error) {
       try { this.#note(turn, seat, error, limits.record(turn.ticket, error)); }
       catch (fault) {
@@ -169,17 +181,21 @@ export class RequestGate {
       }
       throw error;
     } finally { if (seat.failing) { seat.failing = false; turn.failing--; } }
-    this.#answered++;
-    return answer;
   }
 
   #note(turn, seat, error, { own, stored }, recovering = false) {
-    if (!['paused', 'cooldown'].includes(own.state)) { this.#answered++; return; }
+    // A request that was not let out always means a problem with the connection.
+    if (!['paused', 'cooldown'].includes(own.state) && !(error instanceof AiConnectionPaused)) return;
     this.problem = seat.problem = stored ?? own;
     turn.problem = true;
     seat.waits = !recovering && this.isOverload(error) && this.problem.state === 'cooldown'
       && this.problem.retryAt - this.connections.limits.now() <= this.waitCapMs;
-    if (seat.waits) { seat.refusal = error; turn.early ||= seat.sentAfter <= this.limit; return; }
+    if (seat.waits) {
+      seat.refusal = error;
+      if ((seat.place || this.#together) > this.limit) turn.late = true;
+      else if (seat.place) turn.early = true;
+      return;
+    }
     turn.stops = true;
     this.cause ??= error;
   }
@@ -195,15 +211,15 @@ export class RequestGate {
     else turn.done.resolve();
   }
 
-  // The only place that turns "several at once" off for the rest of a run. A
-  // refused request counts when it was sent among the first ones, however late
-  // the refusal comes. A request that was refused alone says nothing about the
-  // number.
-  #countRefusal({ peak, early }) {
-    this.#answered = 0;
-    if (peak < 2) return;
-    this.#refusedBursts = early ? this.#refusedBursts + 1 : 0;
-    if (this.#refusedBursts < MAX_REFUSED_BURSTS) return;
+  // The only place that turns "several at once" off for the rest of a run.
+  // Requests that were open together are numbered from each wait on. A refusal
+  // of one of the first `limit` of them is a refused try. A refusal after more
+  // than that shows that the number worked, and the count starts again. One
+  // that was refused alone before that says nothing about the number.
+  #countRefusal({ early, late }) {
+    this.#together = 0;
+    if (early) this.refusedTries++; else if (late) this.refusedTries = 0;
+    if (!this.steppedDown) return;
     this.onStepDown(this.limit);
     this.limit = 1;
   }

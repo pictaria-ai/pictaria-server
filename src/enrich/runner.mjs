@@ -1,5 +1,5 @@
 import { AiConnectionPaused } from '../ai/connections.mjs';
-import { RequestGate } from '../ai/requestGate.mjs';
+import { PhotoDiscardedError, RequestGate } from '../ai/requestGate.mjs';
 import { DEFAULT_MAX_RESPONSE_BYTES } from '../fetchWithTimeout.mjs';
 import { ImageRoom } from './imageRoom.mjs';
 import { steppedDownNotice, stoppedMessage } from './requestLimitText.mjs';
@@ -306,11 +306,15 @@ async function executeBatch({
     timingSession.id ??= repo.timings?.startRun(configuration) ?? null;
   }
 
+  let gate = null;
+  // Above 1 another photo can end the run while this one is looked up.
+  const ended = () => shouldStop() || gate?.closed === true;
+
   // A budgeted whole-library sweep uses a durable inventory. Explicit offsets,
   // metadata-only CLI scans, and custom list-only adapters retain their bounded
   // window semantics; targeted queue/retry runs keep their existing path.
   const discovery = !assetIds && !skipAi && offset === 0 && maxAnalyzed !== null && immich instanceof ImmichClient
-    ? new EnrichDiscovery(repo, immich, { shouldStop, log, maxValidations: Math.max(10000, maxAnalyzed + 1000) }) : null;
+    ? new EnrichDiscovery(repo, immich, { shouldStop: ended, log, maxValidations: Math.max(10000, maxAnalyzed + 1000) }) : null;
   timingSession.discovery = discovery;
   if (discovery) await discovery.prepare();
 
@@ -358,7 +362,7 @@ async function executeBatch({
       if (shouldStop()) return { assets: [], fetchedCount: 0, stopped: true };
       traversal.beginPage();
       fetched = await chargeImmichFetch(
-        () => immich.listImageAssets({ limit, offset: windowOffset, shouldStop }),
+        () => immich.listImageAssets({ limit, offset: windowOffset, shouldStop: ended }),
       );
       traversal.recordItems(fetched.length);
       log(`fetched ${fetched.length} image assets starting at offset ${windowOffset}`);
@@ -414,7 +418,7 @@ async function executeBatch({
 
   // Above 1, this one object decides when a photo may send its request. At 1
   // there is none, and each photo uses the scheduler session by itself.
-  const gate = requestLimit > 1 && aiSession && aiConnections
+  gate = requestLimit > 1 && aiSession && aiConnections
     ? new RequestGate({ session: aiSession, connections: aiConnections, provider, limit: requestLimit,
       waitCapMs: PROVIDER_RETRY_AFTER_CAP_MS, isOverload: isRetryableProviderOverload,
       onWait: ms => log(`AI connection is cooling down — retrying in ${formatRetryDelay(ms)}`),
@@ -499,14 +503,14 @@ async function executeBatch({
       window = await fetchWindow(windowOffset);
       assets = window.assets;
       if (window.fetchedCount === 0) {
-        log(`no more assets to scan; analyzed ${analyzed} of ${maxAnalyzed} requested`);
+        if (!gate?.closed) log(`no more assets to scan; analyzed ${analyzed} of ${maxAnalyzed} requested`);
         break;
       }
     }
   }
 
   const processPhoto = async ({ assetId, position }, space) => {
-    const seat = gate?.seat();
+    const seat = gate?.seat({ isDiscarded: () => repo.isAssetDiscarded(assetId) });
     // Results of several photos mix in the log, so each says which it is.
     const which = gate ? ` ${position}` : '';
     const photoTiming = repo.timings?.startPhoto(timingSession.id, assetId);
@@ -616,6 +620,14 @@ async function executeBatch({
       if (gate && (error?.code === 'ai_schedule_cancelled' ? !shouldStop() : stage === 'download' && signal?.aborted)) {
         photoOutcome = 'cancelled';
         stopped = true;
+        return;
+      }
+      if (error instanceof PhotoDiscardedError) {
+        photoOutcome = 'cancelled';
+        counters.analyzed -= 1;
+        counters.skippedDiscarded += 1;
+        recordSkip('human_discard');
+        log(`${position} skipping ${assetId}; discarded from enrichment`);
         return;
       }
       photoErrorKind = stage === 'provider' ? timingErrorKind(error) : `${stage}_error`;
