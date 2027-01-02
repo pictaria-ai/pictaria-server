@@ -7,9 +7,10 @@ All notable changes to Pictaria Server are documented here. This project follows
 
 ### Fixed
 
-- For answers over 500 characters, Server now speaks a shorter version.
-  The on-screen text stays the same. Activity marks shortened answers and
-  records refused speech requests as failures (PIC-631).
+- Answers longer than 500 characters were not spoken at all. Server now
+  speaks them up to the last full sentence that fits in 500 characters.
+  The text on screen stays complete. Activity marks shortened answers and
+  shows refused speech requests as failed (PIC-631).
 
 ## 1.5.1 - 2027-01-01
 
