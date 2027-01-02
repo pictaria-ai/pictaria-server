@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 
+import { createActivityLog } from '../../src/activity/log.mjs';
 import { createVoiceRoutes } from '../../src/routes/voice.mjs';
 
 function jsonRequest(body = {}) {
@@ -16,7 +17,7 @@ function fakeResponse() {
   return {
     out,
     writeHead(statusCode) { out.statusCode = statusCode; },
-    end(payload) { out.body = payload ? JSON.parse(payload) : null; },
+    end(payload) { out.body = typeof payload === 'string' ? JSON.parse(payload) : payload ?? null; },
   };
 }
 
@@ -91,11 +92,60 @@ test('voice activity never receives transcripts, questions, or TTS text', async 
   assert.deepEqual(events, [
     { type: 'command', label: 'unrecognized', deviceId: 'kitchen' },
     { type: 'answer', kind: 'tell-me', provider: null, model: null, outcome: 'fallback' },
-    { type: 'tts', provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'failed' },
+    { type: 'tts', provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'failed', shortened: false },
   ]);
   assert.deepEqual(usage, [{ label: 'unrecognized', deviceId: 'kitchen' }]);
   assert.doesNotMatch(JSON.stringify(events), /PRIVATE SPOKEN WORDS/);
   assert.doesNotMatch(JSON.stringify(usage), /PRIVATE SPOKEN WORDS/);
+});
+
+test('ElevenLabs receives only the spoken text and Activity records one safe entry per request', async () => {
+  const events = [];
+  const activityLog = createActivityLog({
+    repo: {
+      pruneActivityEvents() {},
+      recordActivityEvent(event) { events.push(event); },
+    },
+  });
+  const spoken = [];
+  const audio = Buffer.from([1, 2, 3]);
+  const voice = {
+    ttsProvider: 'elevenlabs',
+    elevenLabsApiKey: 'made-up-key',
+    elevenLabsVoiceId: 'test-voice',
+    elevenLabsTtsModel: 'test-model',
+    elevenLabsOutputFormat: 'mp3_44100_128',
+    async fetchImpl(url, options) {
+      spoken.push(JSON.parse(options.body).text);
+      return new Response(audio);
+    },
+  };
+  const handler = createVoiceRoutes({ activityLog, config: { voice } });
+  const post = async (body) => {
+    const response = fakeResponse();
+    await handler(jsonRequest(body), response, new URL('http://x/api/voice/tts'));
+    return response.out;
+  };
+
+  const first = 'PRIVATE HEAD.';
+  const long = `${first} ${'PRIVATE TAIL '.repeat(50)}`;
+  assert.deepEqual(await post({ text: first }), { statusCode: 200, body: audio });
+  assert.deepEqual(await post({ text: long }), { statusCode: 200, body: audio });
+  voice.fetchImpl = async () => new Response(null, { status: 503 });
+  assert.equal((await post({ text: long })).statusCode, 503);
+  assert.deepEqual(await post({ text: '  ' }), {
+    statusCode: 400,
+    body: { error: { code: 'invalid_tts_request', message: 'Text is required.' } },
+  });
+  assert.deepEqual(spoken, [first, first]);
+  assert.deepEqual(events.map(({ type, provider, model, outcome, summary }) =>
+    [type, provider, model, outcome, summary]), [
+    ['voice.tts', 'elevenlabs', 'test-model', 'succeeded', 'Voice answer synthesized'],
+    ['voice.tts', 'elevenlabs', 'test-model', 'succeeded', 'Voice answer synthesized (shortened)'],
+    ['voice.tts', 'elevenlabs', 'test-model', 'failed', 'Voice answer synthesized'],
+    ['voice.tts', null, null, 'failed', 'Voice answer synthesized'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(events), /PRIVATE|HEAD|TAIL|made-up-key/);
 });
 
 test('favorite and never-show activity follows the final Immich mutation outcome', async () => {

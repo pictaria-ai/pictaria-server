@@ -167,7 +167,7 @@ export function createVoiceRoutes({ immich, config, requireImmich, voiceMetrics 
     }
 
     if (request.method === 'POST' && url.pathname === '/api/voice/tts') {
-      await sendTts(response, await readJsonBody(request));
+      await sendTts(request, response);
       return true;
     }
 
@@ -315,27 +315,31 @@ export function createVoiceRoutes({ immich, config, requireImmich, voiceMetrics 
     return false;
   };
 
-  async function sendTts(response, requestBody) {
-    const validation = validateTtsRequest(requestBody);
-    if (validation.error) {
-      sendError(response, 400, 'invalid_tts_request', validation.error);
-      return;
-    }
-    const identity = resolveTtsIdentity(voiceConfig, validation.value);
+  async function sendTts(request, response) {
+    let identity;
+    let outcome = 'failed';
+    let shortened = false;
     try {
+      const validation = validateTtsRequest(await readJsonBody(request));
+      if (validation.error) {
+        sendError(response, 400, 'invalid_tts_request', validation.error);
+        return;
+      }
+      identity = resolveTtsIdentity(voiceConfig, validation.value);
       const result = await synthesizeSpeech({ config: voiceConfig, ...validation.value });
-      activityLog?.voiceTts({ provider: result.provider, model: result.model, outcome: 'succeeded' });
       sendAudio(response, 200, result);
+      outcome = 'succeeded';
+      shortened = validation.shortened;
     } catch (error) {
       if (error instanceof TtsProviderError) {
-        activityLog?.voiceTts({ ...identity, outcome: 'failed' });
         sendError(response, error.status, 'tts_provider_error', sanitizeDiagnostic(error.message, {
           secrets: configuredSecrets(config, immich),
         }));
         return;
       }
-      activityLog?.voiceTts({ ...identity, outcome: 'failed' });
       throw error;
+    } finally {
+      activityLog?.voiceTts({ ...identity, outcome, shortened });
     }
   }
 

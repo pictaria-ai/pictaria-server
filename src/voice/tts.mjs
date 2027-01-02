@@ -3,6 +3,7 @@ import { configuredSecrets, sanitizeDiagnostic, structuredUpstreamDiagnostic } f
 import { OpenAiSpeechError, resolveOpenAiSpeech, speakWithOpenAi } from './openAiSpeech.mjs';
 
 const SUPPORTED_PROVIDERS = new Set(['openai', 'elevenlabs']);
+const MAX_SPOKEN_LENGTH = 500;
 
 // Pictaria Frame stops waiting for speech after 30 seconds. Answering earlier
 // lets it show why speech failed.
@@ -62,19 +63,34 @@ export function validateTtsRequest(body) {
     return { error: 'Text is required.' };
   }
 
-  if (text.length > 500) {
-    return { error: 'Text is too long for a brief photo-frame response.' };
-  }
-
+  const shortened = text.length > MAX_SPOKEN_LENGTH;
   return {
+    shortened,
     value: {
-      text,
+      text: shortened ? shortenSpeech(text) : text,
       provider: typeof body.provider === 'string' ? body.provider : undefined,
       model: typeof body.model === 'string' ? body.model : undefined,
       voice: typeof body.voice === 'string' ? body.voice : undefined,
       format: typeof body.format === 'string' ? body.format : undefined,
     },
   };
+}
+
+function shortenSpeech(text) {
+  // Look one character past the limit. A mark at 500 can end a sentence,
+  // but it can also be the dot in a decimal or precede a closing quote.
+  const window = text.slice(0, MAX_SPOKEN_LENGTH + 1);
+  // Both Unicode quote categories can close a sentence, as in German „…“.
+  const ends = window.matchAll(/[.!?…．！？。]["'＂＇\p{Pi}\p{Pf}\p{Pe}]*(?=\s)/gu);
+  const last = [...ends].at(-1);
+  if (last) return text.slice(0, last.index + last[0].length);
+
+  const prefix = text.slice(0, MAX_SPOKEN_LENGTH);
+  const lastSpace = prefix.search(/\s+\S*$/u);
+  if (lastSpace >= 0) return prefix.slice(0, lastSpace);
+
+  // The limit counts UTF-16 code units. Keep a surrogate pair together.
+  return text.codePointAt(MAX_SPOKEN_LENGTH - 1) > 0xffff ? prefix.slice(0, -1) : prefix;
 }
 
 // OpenAI speech is always WAV, so a requested format has no effect here.

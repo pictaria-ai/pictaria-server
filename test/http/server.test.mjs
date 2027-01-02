@@ -685,6 +685,34 @@ test('HTTP surface with a password set', async (t) => {
     assert.equal(noProvider.status, 503);
   });
 
+  await t.test('only authenticated speech requests reach Activity, including invalid bodies', async () => {
+    const headers = { 'X-App-Password': 'test-secret' };
+    const entries = async () => {
+      const response = await fetch(`${server.base}/api/activity?type=voice.tts`, { headers });
+      assert.equal(response.status, 200);
+      return (await response.json()).items;
+    };
+    const post = (body, auth) => fetch(`${server.base}/api/voice/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...auth },
+      body,
+    });
+    const before = await entries();
+    assert.equal((await post('{}')).status, 401);
+    assert.deepEqual(await entries(), before);
+
+    const missing = await post('{}', headers);
+    assert.equal(missing.status, 400);
+    assert.deepEqual((await missing.json()).error, { code: 'invalid_tts_request', message: 'Text is required.' });
+    const malformed = await post('{"text":"PRIVATE', headers);
+    assert.equal(malformed.status, 400);
+    assert.equal((await malformed.json()).error.code, 'invalid_json');
+    const after = await entries();
+    assert.equal(after.length, before.length + 2);
+    assert.deepEqual(after.slice(0, 2).map((event) => event.outcome), ['failed', 'failed']);
+    assert.doesNotMatch(JSON.stringify(after), /PRIVATE/);
+  });
+
   await t.test('voice TTS is POST-only and GET cannot dispatch provider work', async () => {
     const headers = { 'X-App-Password': 'test-secret' };
     const retiredGet = await fetch(`${server.base}/api/voice/tts?text=chargeable`, { headers });

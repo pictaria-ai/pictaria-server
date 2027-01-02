@@ -214,6 +214,13 @@ say" }`. A successful response is the provider's audio payload; the
 `X-TTS-Provider` and optional `X-TTS-Voice` response headers describe it.
 `GET /api/voice/tts` is not supported and never dispatches provider work.
 
+Server trims the text and returns HTTP 400 if it is empty. For answers over
+500 characters, Server sends OpenAI or ElevenLabs only the sentences that
+fit within that limit. If no sentence fits, it stops at the last whitespace
+within the limit. With no whitespace, it cuts at 500 UTF-16 code units,
+keeping surrogate pairs intact. The answer shown in Pictaria Frame stays
+complete.
+
 ## Documentation
 
 - [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) — the first-run checklist, from login to a configured frame.

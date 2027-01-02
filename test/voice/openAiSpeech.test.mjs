@@ -539,8 +539,8 @@ test('a missing OpenAI key is reported without opening a connection', async () =
 });
 
 test('the speech route sends WAV, and keeps the answer and the key out of activity and errors', async (t) => {
-  const speak = async (onRequest) => {
-    const { webSocketImpl } = await fakeOpenAi(t, onRequest);
+  const speak = async (onRequest, text = ANSWER) => {
+    const { seen, webSocketImpl } = await fakeOpenAi(t, onRequest);
     const activity = [];
     const handler = createVoiceRoutes({
       activityLog: { voiceTts: (event) => activity.push(event) },
@@ -553,7 +553,7 @@ test('the speech route sends WAV, and keeps the answer and the key out of activi
       immich: {},
       requireImmich: () => true,
     });
-    const request = Readable.from([Buffer.from(JSON.stringify({ text: ANSWER }))]);
+    const request = Readable.from([Buffer.from(JSON.stringify({ text }))]);
     request.method = 'POST';
     request.headers = { 'content-type': 'application/json' };
     const sent = {};
@@ -561,7 +561,7 @@ test('the speech route sends WAV, and keeps the answer and the key out of activi
       writeHead(status, headers) { Object.assign(sent, { status, headers }); },
       end(body) { sent.body = body; },
     }, new URL('http://x/api/voice/tts'));
-    return { ...sent, activity };
+    return { ...sent, activity, input: seen.events[1].response.input[0].content[0].text };
   };
 
   const spoken = await speak((api) => api.say(audio(1, 2), done()));
@@ -570,23 +570,33 @@ test('the speech route sends WAV, and keeps the answer and the key out of activi
   assert.equal(spoken.headers['X-TTS-Model'], 'gpt-realtime-2.1-mini');
   assert.equal(spoken.headers['X-TTS-Voice'], 'coral');
   assert.equal(spoken.body.length, 46);
+  assert.equal(spoken.input, ANSWER);
   assert.deepEqual(spoken.activity, [
-    { provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'succeeded' },
+    { provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'succeeded', shortened: false },
+  ]);
+
+  const long = `${ANSWER} ${'PRIVATE TAIL '.repeat(50)}`;
+  const shortened = await speak((api) => api.say(audio(1, 2), done()), long);
+  assert.equal(shortened.status, 200);
+  assert.equal(shortened.headers['Content-Type'], 'audio/wav');
+  assert.equal(shortened.input, ANSWER);
+  assert.deepEqual(shortened.activity, [
+    { provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'succeeded', shortened: true },
   ]);
 
   const failed = await speak((api) => api.say({
     type: 'error',
     error: { code: 'invalid_api_key', message: `Incorrect key ${KEY} for: ${ANSWER}` },
-  }));
+  }), long);
   assert.equal(failed.status, 502);
   assert.deepEqual(JSON.parse(failed.body), {
     error: { code: 'tts_provider_error', message: KEY_REJECTED },
   });
   assert.deepEqual(failed.activity, [
-    { provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'failed' },
+    { provider: 'openai', model: 'gpt-realtime-2.1-mini', outcome: 'failed', shortened: false },
   ]);
-  for (const { headers, body, activity } of [spoken, failed]) {
+  for (const { headers, body, activity } of [spoken, shortened, failed]) {
     const visible = JSON.stringify([headers, body.toString('latin1'), activity]);
-    assert.ok(!visible.includes(KEY) && !visible.includes(ANSWER));
+    assert.ok(!visible.includes(KEY) && !visible.includes(ANSWER) && !visible.includes('PRIVATE TAIL'));
   }
 });
