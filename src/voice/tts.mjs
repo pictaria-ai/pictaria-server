@@ -80,7 +80,8 @@ function shortenSpeech(text) {
   // Look one character past the limit. A mark at 500 can end a sentence,
   // but it can also be the dot in a decimal or precede a closing quote.
   const window = text.slice(0, MAX_SPOKEN_LENGTH + 1);
-  const ends = window.matchAll(/[.!?…．！？。]["'＂＇\p{Pf}\p{Pe}]*(?=\s)/gu);
+  // Both Unicode quote categories can close a sentence, as in German „…“.
+  const ends = window.matchAll(/[.!?…．！？。]["'＂＇\p{Pi}\p{Pf}\p{Pe}]*(?=\s)/gu);
   const last = [...ends].at(-1);
   if (last) return text.slice(0, last.index + last[0].length);
 

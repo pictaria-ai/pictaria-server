@@ -58,6 +58,13 @@ test('a sentence must fit with its closing marks and have a real boundary', () =
   assertShortened('He said "in 1998." She '.padEnd(600, 'x'), 'He said "in 1998."');
 });
 
+test('speech keeps closing quotes used in German at the limit', () => {
+  for (const [open, close] of [['„', '“'], ['‚', '‘'], ['»', '«'], ['›', '‹']]) {
+    const sentence = `Ja. ${open}`.padEnd(498, 'x') + `.${close}`;
+    assertShortened(`${sentence} Weiter.`, sentence);
+  }
+});
+
 test('without a complete sentence speech stops at whitespace or a whole character', () => {
   const words = 'word '.repeat(99).trimEnd();
   assertShortened(`${words} \t\nlongerword`, words);
