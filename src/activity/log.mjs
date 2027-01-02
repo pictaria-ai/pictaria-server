@@ -166,7 +166,7 @@ export function createActivityLog({
         summary: safeKind === 'interesting' ? 'Interesting answer requested' : 'Tell Me answer requested',
       });
     },
-    voiceTts({ provider, model, outcome } = {}) {
+    voiceTts({ provider, model, outcome, shortened } = {}) {
       return record({
         category: 'voice',
         type: 'voice.tts',
@@ -174,7 +174,9 @@ export function createActivityLog({
         provider,
         model,
         outcome: SAFE_VOICE_OUTCOMES.has(outcome) ? outcome : 'failed',
-        summary: 'Voice answer synthesized',
+        summary: outcome === 'succeeded' && shortened
+          ? 'Voice answer synthesized (shortened)'
+          : 'Voice answer synthesized',
       });
     },
     assetFavorited({ assetId, outcome = 'succeeded' } = {}) {

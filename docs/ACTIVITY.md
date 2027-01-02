@@ -39,7 +39,7 @@ The capture layer uses a fixed vocabulary:
 | Frame | `frame.command` | validated command, optional target device, delivery count |
 | Voice | `voice.command` | allowlisted command label, optional device, and the honest `reported` outcome (local execution is not observable) |
 | Voice | `voice.tell-me`, `voice.interesting` | success/fallback/failure, and provider/model when resolved; photo ID only for Interesting |
-| Voice | `voice.tts` | success/failure and provider/model when resolved |
+| Voice | `voice.tts` | one entry per request that reaches the speech route, with provider/model when resolved. Successful entries note when the spoken answer was shortened. Requests without text and provider errors count as failures. |
 | Curation | `curation.favorite`, `curation.never-show` | photo ID and success/failure |
 | Curation | `curation.discard`, `curation.restore` | aggregate count, single photo ID when applicable, and bounded skip counts |
 

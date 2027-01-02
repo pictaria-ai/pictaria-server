@@ -5,6 +5,7 @@ import { normalizeProvider, synthesizeSpeech, validateTtsRequest } from '../../s
 
 test('validates brief tts requests', () => {
   assert.deepEqual(validateTtsRequest({ text: '  Hello there. ', provider: 'openai' }), {
+    shortened: false,
     value: {
       text: 'Hello there.',
       provider: 'openai',
@@ -21,10 +22,48 @@ test('rejects missing tts text', () => {
   });
 });
 
-test('rejects long tts text', () => {
-  assert.deepEqual(validateTtsRequest({ text: 'x'.repeat(501) }), {
-    error: 'Text is too long for a brief photo-frame response.',
-  });
+test('speech keeps the entire trimmed answer through 500 characters', () => {
+  for (const length of [300, 500]) {
+    const text = 'First. '.padEnd(length, 'x');
+    const result = validateTtsRequest({ text: `  ${text}\n` });
+    assert.equal(result.shortened, false);
+    assert.equal(result.value.text, text);
+  }
+});
+
+function assertShortened(text, expected) {
+  const request = { text };
+  const result = validateTtsRequest(request);
+  assert.equal(result.shortened, true);
+  assert.equal(result.value.text, expected);
+  assert.equal(request.text, text);
+}
+
+test('long speech stops at the last complete sentence, even a short one', () => {
+  assertShortened('Yes. '.padEnd(501, 'x'), 'Yes.');
+  assertShortened(`Yes. ${'x'.repeat(599)}.`, 'Yes.');
+  const four = 'One. Two! Three? '.padEnd(459, 'x') + '.';
+  const five = `${four} `.padEnd(609, 'y') + '.';
+  assertShortened(`${five} `.padEnd(700, 'z'), four);
+});
+
+test('a sentence must fit with its closing marks and have a real boundary', () => {
+  for (const end of ['.', '!', '?', '…', '．', '！', '？', '。', '."', '?”', '!)', '…»]', '。」']) {
+    const sentence = 'First. In 1998'.padStart(500 - end.length, 'x') + end;
+    assertShortened(`${sentence}\nNext.`, sentence);
+  }
+  const atLimit = 'First. '.padEnd(498, 'x') + '3.';
+  assertShortened(`${atLimit}5 km away.`, 'First.');
+  assertShortened(`${atLimit}" Next.`, 'First.');
+  assertShortened('He said "in 1998." She '.padEnd(600, 'x'), 'He said "in 1998."');
+});
+
+test('without a complete sentence speech stops at whitespace or a whole character', () => {
+  const words = 'word '.repeat(99).trimEnd();
+  assertShortened(`${words} \t\nlongerword`, words);
+  assertShortened('x'.repeat(501), 'x'.repeat(500));
+  assertShortened(`${'x'.repeat(499)}🌕`, 'x'.repeat(499));
+  assertShortened(`${'x'.repeat(498)}🌕x`, `${'x'.repeat(498)}🌕`);
 });
 
 test('normalizes provider names', () => {
